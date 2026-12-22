@@ -1,0 +1,77 @@
+# Generated output
+**/bin/
+**/obj/
+**/__pycache__/
+artifacts/
+runtime/
+Work/
+dist/
+.vs/
+*.user
+
+# Local configuration and private handoff
+config/local.json
+*.local.json
+Client100Profile.json
+PRIVATE_HANDOFF.md
+Handoff/
+*.bundle
+*.zip
+*.7z
+*.pem
+*.key
+
+# External binaries and game assets
+*.exe
+*.dll
+*.pdb
+*.pvf
+*.npk
+sk.dat
+client/
+private-client/
+private-inputs/
+private-launcher/
+private-evidence/
+
+# Databases and raw observations
+*.db
+*.db-*
+*.db3
+*.db3-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.pcap
+*.pcapng
+*.dmp
+*.dump
+*.etl
+
+**/artifacts/
+**/runtime/
+**/config/local.json
+**/Data/Pvf/
+ClientTools/LocalTools/
+ClientTools/client-start/
+
+# Server runtime data inputs (new layout: Server/DNFServer/Data).
+# Script.pvf, sk.dat and profile binaries are local inputs and must remain untracked.
+Server/DNFServer/Data/
+!Server/DNFServer/Data/
+Server/DNFServer/Data/*
+!Server/DNFServer/Data/README.md
+!Server/DNFServer/Data/resource-manifest.json
+!Server/DNFServer/Data/channel_info.etc
+!Server/DNFServer/Data/Client100Profile.json
+!Server/DNFServer/Data/100CN/
+!Server/DNFServer/Data/100CN/*
+!Server/DNFServer/Data/Pvf/
+Server/DNFServer/Data/Pvf/*
+!Server/DNFServer/Data/Pvf/README.md
+
+# Required build-time embedded resources (tracked despite the general *.zip ignore).
+!Tools/EmbeddedResources/CN100.ModRuntime.zip
+!Tools/EmbeddedResources/CN100.Repairs.zip
