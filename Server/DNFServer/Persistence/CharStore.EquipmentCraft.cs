@@ -20,10 +20,17 @@ public sealed partial class CharStore {
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
      bool BoundByWear=false,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-     FusionPart? Fusion=null);
+     FusionPart? Fusion=null,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     uint TitleRoll=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     ushort TitleTable=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     ushort TitleOption=0);
 
  public sealed record FusionPart(uint Item, CraftState? Source, int? Durability, string? Unsealed, string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
+ public static Dictionary<int,CraftState> GetItemEnchant(CharRow row) => GetCraftState(row);
  private static string WithCraftState(string state,Dictionary<int,CraftState> values){var root=JsonNode.Parse(state)!.AsObject();root["equipment_craft"]=JsonSerializer.SerializeToNode(values);return root.ToJsonString();}
  private static string ForgetMissingCraft(string state,List<(int Slot,long ItemId,long Count)> inv){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);foreach(var key in all.Keys.Where(k=>k<65536&&!inv.Any(i=>i.Slot==k&&i.ItemId==all[k].Item)).ToArray())all.Remove(key);return WithCraftState(state,all);}
  private static string MoveCraftRecords(string state,int src,int dst,bool swap){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);all.TryGetValue(src,out var a);all.TryGetValue(dst,out var b);all.Remove(src);all.Remove(dst);if(a!=null)all[dst]=a;if(swap&&b!=null)all[src]=b;state=WithCraftState(state,all);var ca=GetChangeAbility(row);ca.TryGetValue(src,out var caA);ca.TryGetValue(dst,out var caB);if(caA!=null||caB!=null){state=WithoutChangeAbility(WithoutChangeAbility(state,src),dst);if(caA!=null)state=WithChangeAbility(state,dst,caA.Item,caA.Packed);if(swap&&caB!=null)state=WithChangeAbility(state,src,caB.Item,caB.Packed);}return state;}

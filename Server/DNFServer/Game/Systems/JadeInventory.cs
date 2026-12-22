@@ -34,6 +34,13 @@ public static class JadeInventory
         return raw;
     }
 
+    public static bool CanOccupy(long id, int slot) => MiangCatalog.Current.FindOdd(id)?.Real switch
+    {
+        true => slot is >= 0 and < 100 or 200,
+        false => slot is >= 100 and < 200 or >= 201 and <= 208,
+        _ => false
+    };
+
     public static List<JadeItem> Read(CharRow row) => ReadState(row.StateJson);
     public static List<JadeItem> ReadState(string state)
     {

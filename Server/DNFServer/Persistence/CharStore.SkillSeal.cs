@@ -128,6 +128,37 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, moved);
     }
 
+    // 流浪武士主副武器切换按钮：C2S op19 两条 list=3 记录，交换主手(11)与
+    // 副手槽(OffHandSlot)的已穿戴武器，同时交换封印/耐久/改造等逐槽数据。
+    public CharRow? SwapEquipment(CharRow expected, int equipA, int equipB, uint expectA, uint expectB)
+    {
+        if (expected == null) return null;
+        if (!((equipA == 11 && equipB == OffHandSlot) || (equipA == OffHandSlot && equipB == 11))) return null;
+        var worn = GetEquipment(expected).ToList();
+        if (worn.Count(i => i.EquipSlot == equipA) > 1 || worn.Count(i => i.EquipSlot == equipB) > 1) return null;
+        var a = worn.FirstOrDefault(i => i.EquipSlot == equipA);
+        var b = worn.FirstOrDefault(i => i.EquipSlot == equipB);
+        if (a.ItemId != expectA || b.ItemId != expectB) return null;
+        if (a.ItemId > 0 && !CanPutOn(expected, a.ItemId, equipB)) return null;
+        if (b.ItemId > 0 && !CanPutOn(expected, b.ItemId, equipA)) return null;
+        var root = JsonNode.Parse(expected.StateJson)!.AsObject();
+        if (LockedForCraft(root, 65536 + equipA) || LockedForCraft(root, 65536 + equipB)) return null;
+        if (!TransferEquipmentRecords(root, expected, 65536 + equipA, 65536 + equipB)) return null;
+        if (a.ItemId > 0 && AmalgamationCN.NeedsBinding(a.ItemId) && !MarkWornBinding(root, 65536 + equipB, a.ItemId)) return null;
+        if (b.ItemId > 0 && AmalgamationCN.NeedsBinding(b.ItemId) && !MarkWornBinding(root, 65536 + equipA, b.ItemId)) return null;
+        var next = worn.Where(i => i.EquipSlot != equipA && i.EquipSlot != equipB).ToList();
+        if (b.ItemId > 0) next.Add((equipA, b.ItemId));
+        if (a.ItemId > 0) next.Add((equipB, a.ItemId));
+        next.Sort((x, y) => x.EquipSlot.CompareTo(y.EquipSlot));
+        var equipmentNode = new JsonArray(next.Select(e => (JsonNode)new JsonArray(e.EquipSlot, e.ItemId)).ToArray());
+        root["equipment"] = equipmentNode;
+        string state = root.ToJsonString();
+        var planned = expected with { StateJson = state };
+        if (!GetEquipment(planned).OrderBy(i => i.EquipSlot).SequenceEqual(next.OrderBy(i => i.EquipSlot))) return null;
+        state = SkillSwitchCN.Move(state, 3, ActorSlotForEquipSlot(equipA), 3, ActorSlotForEquipSlot(equipB));
+        return CommitCharacterState(expected, state);
+    }
+
     internal CharRow? CommitBagMove(CharRow expected,
         List<(int Slot,long ItemId,long Count)> inventory, int first, int second, bool moveEquipment, bool stacking)
     {

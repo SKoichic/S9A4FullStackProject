@@ -12,6 +12,11 @@ public sealed class ChannelTable
 {
 	internal const int ExtraPortStart = 20000;
 	internal const int ExtraPortLimit = 49152;
+	public const int FreeDuelPort = 10068;
+	private const uint FreeDuelGroup = 1;
+	private const uint FreeDuelId = 68;
+	private const int FreeDuelType = 13;
+	public bool FreeDuelListening { get; private set; }
 	public sealed record ChanEndpoint(ChanDef Def, int Port);
 
 	private const int FieldsPerChannel = 16;
@@ -35,16 +40,25 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> Endpoints { get; }
 
-	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; }
+	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder { get; }
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Where((uint g) => DirectoryEndpoints.Any((ChanEndpoint e) => e.Def.Group == g))
+		.Concat(DirectoryEndpoints.Where(e=>e.Def.Type is NeoDimensionCN.Channel or AeternaCN.Channel)
+			.Select(e=>e.Def.Group)).Distinct().ToArray();
+
+	internal void SetBoundGamePorts(IEnumerable<int> ports)
+	{
+		var bound = ports.ToHashSet();
+		FreeDuelListening = bound.Contains(FreeDuelPort) && Endpoints.Any(e => e.Port == FreeDuelPort);
+		DirectoryEndpoints = DirectoryEndpoints.Where(e => e.Port != FreeDuelPort || FreeDuelListening).ToArray();
+	}
 
 	// 仅在监听成功后生成本次会话的频道表。列表和进图路由共用相同的实际端口。
 	internal ChannelTable(ChannelTable source, IReadOnlyDictionary<int, int> moved)
 	{
 		ScriptText = source.ScriptText;
 		Channels = source.Channels;
-		GroupOrder = source.GroupOrder;
+		FreeDuelListening = source.FreeDuelListening;
 		ChanEndpoint Bind(ChanEndpoint e) => moved.TryGetValue(e.Port, out int port) ? e with { Port = port } : e;
 		Endpoints = source.Endpoints.Select(Bind).ToArray();
 		DirectoryEndpoints = source.DirectoryEndpoints.Select(Bind).ToArray();
@@ -134,11 +148,14 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
 		}
+		// 自由决斗频道固定使用 10068 端口，不参与自动分配，也不在目录中占额外编号。
+		var freeDuel = source.SingleOrDefault(d => d.Group == FreeDuelGroup && d.Id == FreeDuelId && d.Type == FreeDuelType);
+		if (freeDuel != null)
+		{
+			list2.Add(new ChanEndpoint(freeDuel, FreeDuelPort));
+		}
 		Endpoints = list2;
 		DirectoryEndpoints = list2.Where((ChanEndpoint e) => e.Def.Group != 98 && e.Def.Dungeon != "[stormpass]").ToArray();
-		GroupOrder = DirectoryGroupOrder.Where((uint g) => DirectoryEndpoints.Any((ChanEndpoint e) => e.Def.Group == g))
-			.Concat(DirectoryEndpoints.Where(e=>e.Def.Type is NeoDimensionCN.Channel or AeternaCN.Channel)
-				.Select(e=>e.Def.Group)).Distinct().ToArray();
 		int Assign(ChanDef c)
 		{
 			int result3;

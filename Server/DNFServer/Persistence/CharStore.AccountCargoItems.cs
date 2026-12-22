@@ -6,6 +6,23 @@ public static class AccountCargoPolicy {
 }
 public sealed partial class CharStore {
  private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","change_ability",AdventureExpiry};
+ private static string CargoAttrKey(int slot)=>(131072+slot).ToString();
+ private bool CommitAccountCargoSnapshot(CharRow expected,JsonObject before,JsonObject after){
+  if(!PostgresUp){
+   lock(_gate){
+    var saved=_file.AccountCargoItems.GetValueOrDefault(expected.AccountId,"{}");
+    if(!JsonNode.DeepEquals(JsonNode.Parse(saved),before))return false;
+    _file.AccountCargoItems[expected.AccountId]=after.ToJsonString();
+    SaveFile();return true;
+   }
+  }
+  try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
+   using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null){tx.Rollback();return false;}}
+   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002 FOR UPDATE",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);if(read.ExecuteScalar() is not byte[] bytes||!JsonNode.DeepEquals(JsonNode.Parse(bytes),before)){tx.Rollback();return false;}}
+   using(var save=new NpgsqlCommand("UPDATE settings SET body=@b WHERE account_id=@a AND kind=10002",c,tx)){save.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes(after.ToJsonString()));save.Parameters.AddWithValue("a",expected.AccountId);if(save.ExecuteNonQuery()!=1){tx.Rollback();return false;}}
+   tx.Commit();return true;
+  }catch(Exception e){_log.Write("DIAG account-cargo snapshot rejected "+e.Message);return false;}
+ }
  public JsonObject AccountCargoSnapshot(string account){
   if(!PostgresUp){lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonNode.Parse(bytes)!.AsObject():new JsonObject{["Capacity"]=0,["Gold"]=0,["Items"]=new JsonArray()};

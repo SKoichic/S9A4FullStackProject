@@ -93,6 +93,16 @@ public sealed partial class ActivityControl
     internal static DateTimeOffset Anchor(Entry entry, DateTimeOffset now) =>
         entry.StartUtc is {} from && from<=now ? from : DateTimeOffset.UnixEpoch;
 
+    public bool Active(ushort id)
+    {
+        lock(_gate)
+        {
+            var now=DateTimeOffset.UtcNow;
+            return _state.MasterEnabled && _state.Events.Any(e=>e.Id==id && e.Enabled &&
+                (!e.StartUtc.HasValue || now>=e.StartUtc) && (!e.EndUtc.HasValue || now<e.EndUtc));
+        }
+    }
+
     internal bool Enabled(ushort id)
     {
         lock (_gate) return _state.MasterEnabled && _state.Events.Any(e=>e.Id==id && e.Enabled);

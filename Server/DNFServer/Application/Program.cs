@@ -146,10 +146,21 @@ public static class Program
 				return false;
 			}
 		}
-		TcpListener Bind(int port)
+		TcpListener? Bind(int port)
 		{
 			if (port == cfg.GamePort || port < ChannelTable.ExtraPortStart)
+			{
+				if (port == ChannelTable.FreeDuelPort)
+				{
+					try { return Listen(port, listeners); }
+					catch (IOException e)
+					{
+						log.Write($"自由决斗频道端口 {port} 无法监听，本次关闭自由决斗：{e.Message}");
+						return null;
+					}
+				}
 				return Listen(port, listeners);
+			}
 			if (!reserved.Contains(port) && TryListen(port, out var original)) return original;
 			while (next < ChannelTable.ExtraPortLimit)
 			{
@@ -162,7 +173,7 @@ public static class Program
 			}
 			throw new IOException($"附加频道端口 {port} 不可用，未能分配其他本机端口。");
 		}
-		var games = ports.Select(Bind).ToArray();
+		var games = ports.Select(Bind).OfType<TcpListener>().ToArray();
 		return (moved.Count == 0 ? table : new ChannelTable(table, moved), games);
 	}
 
@@ -196,6 +207,7 @@ public static class Program
 			var bound = BindGamePorts(cfg, table, log, listeners);
 			table = bound.Table;
 			var games = bound.Games;
+			table.SetBoundGamePorts(games.Select(l => ((IPEndPoint)l.LocalEndpoint).Port));
 			var relay = Listen(cfg.RelayPort, listeners);
 			log.Write($"freshroot starting backend={store.Backend} channels={table.Channels.Count} public={cfg.PublicAddress} ports={string.Join(",", listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port))}");
 			var pending = new AuthPending();
@@ -334,6 +346,7 @@ public static class Program
 		try
 		{
 			var bound = BindGamePorts(cfg, channelTable, log, listeners);
+			bound.Table.SetBoundGamePorts(bound.Games.Select(l => ((IPEndPoint)l.LocalEndpoint).Port));
 			var ports = GamePorts(cfg, bound.Table).Concat(fixedPorts).ToArray();
 			Check("ports-unique", ports.Distinct().Count() == ports.Length, $"loopback ports={ports.Length}");
 			foreach (var port in GamePorts(cfg, bound.Table))

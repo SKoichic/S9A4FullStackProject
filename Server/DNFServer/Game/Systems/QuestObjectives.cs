@@ -274,7 +274,7 @@ public sealed partial class CharStore
         string state = NormalizeFatigueState(row.StateJson, now);
         var current = row with { StateJson = state };
         if (rule != null && (current.Level < rule.Min ||
-            (JsonNode.Parse(state)!["fatigue"]?.GetValue<int>() ?? 0) < GmPanelRates.Cost(rule.Fatigue))) return null;
+            !GmPanelRates.FreeFatigue && (JsonNode.Parse(state)!["fatigue"]?.GetValue<int>() ?? 0) < DungeonFatigue.Minimum(dungeon))) return null;
         if (LukeNormal.Is(dungeon) && (rule==null || rule.Dungeon!=dungeon || difficulty!=2 ||
             !QuestCatalog.EffectiveCompleted(current).Contains(4872u) ||
             LukeNormal.At(current,LukeNormal.Now).Next!=dungeon)) return null;
@@ -314,7 +314,8 @@ public sealed partial class CharStore
                 state = WithInventory(state, inventory);
                 if (gold != GetGold(row)) state = WithGold(state, gold);
             }
-            state = ChargeFatigueInState(state, rule.Fatigue, now).State;
+            state = ChargeFatigueInState(state,
+                DungeonFatigue.Standard(dungeon) ? Math.Abs(DungeonFatigue.Cost(dungeon)) : 0, now).State;
         }
         if (pending.Count > 0)
             state = WithAcceptedQuests(state, GetAcceptedQuests(row).Union(pending).ToList());

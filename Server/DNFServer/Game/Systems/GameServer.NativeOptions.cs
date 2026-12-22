@@ -60,6 +60,27 @@ internal sealed record NativeGameOptions
         BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is <= 2 or 0x7fff &&
         BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is <= 3 or 0x7fff;
 
+    internal static bool IsMainUpload(byte[] body) =>
+        body.Length == 4 + MainSize &&
+        BinaryPrimitives.ReadUInt32LittleEndian(body) == MainSize &&
+        ValidMain(body.AsSpan(4));
+
+    private static ushort Word(ReadOnlySpan<byte> data, int offset) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
+
+    // N343：客户端依据 3 字节通知应用转职/觉醒动作偏好。
+    internal byte[]? Appearance343(CharRow row)
+    {
+        if (Main is not { Length: MainSize } general) return null;
+        int grow = CharStore.GetGrowType(row);
+        int maxStage = ((grow >> 4) & 7) switch { 3 => 3, 2 => 2, _ => (grow & 15) != 0 ? 1 : 0 };
+        int stage = Math.Min(maxStage, (int)Word(general, 2));
+        int flags = 4 | (stage switch { 3 => 64, 2 => 32, 1 => 2, _ => 0 });
+        if (Word(general, 110) == 0) flags |= 8;
+        if (Word(general, 148) == 0) flags |= 16;
+        return new byte[] { (byte)row.Id, (byte)(row.Id >> 8), (byte)flags };
+    }
+
     // Each of the five quick phrases is a terminated local-encoding string.
     // Discard the previous contents of a slot beyond its current terminator.
     private static byte[]? PhrasePage(ReadOnlySpan<byte> bytes)
@@ -206,11 +227,34 @@ public sealed partial class GameServer
             if (!CurrentPlayer(s)) return;
         }
         else if (op is 198 or 439 || s.Phase!="CharacterList" || s.NativeOptionsAccount!=s.Account) return;
+        bool mainUpload = op == 197 && s.Selected != null && NativeGameOptions.IsMainUpload(body);
+        var before = mainUpload ? _store.ReadNativeOptions(s.Account) : null;
         try { _store.SaveNativeOptions(s.Account,s.Selected?.Id,op,body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.Write($"settings not committed op={op}, {ex.GetType().Name}");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
+            return;
         }
+        if (!mainUpload || s.Selected == null) return;
+        var updated = _store.ReadNativeOptions(s.Account);
+        bool changed = !(before?.Main ?? Array.Empty<byte>()).AsSpan()
+            .SequenceEqual(updated.Main ?? Array.Empty<byte>());
+        long now = Environment.TickCount64;
+        if (changed && (s.LastMenuApplyTick == 0 || now - s.LastMenuApplyTick >= 500))
+        {
+            s.LastMenuApplyTick = now;
+            await SendAsync(stream, s, 0, 173, updated.AccountMessage(), "apply-options173");
+        }
+        if (updated.Appearance343(s.Selected) is { } appearance)
+            await SendAsync(stream, s, 0, 343, appearance, "menu-appearance343");
+    }
+
+    private async Task RestoreAppearanceAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null || string.IsNullOrEmpty(s.Account) || s.Selected.AccountId != s.Account) return;
+        if (_store.PostgresUp) return;
+        if (_store.ReadNativeOptions(s.Account).Appearance343(s.Selected) is { } appearance)
+            await SendAsync(stream, s, 0, 343, appearance, "restore-appearance343");
     }
 }

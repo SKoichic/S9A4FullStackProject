@@ -10929,6 +10929,7 @@ public static partial class Packets
 		Wire.PutU16(list, (ushort)chars.Count);
 		Wire.PutU32(list, 0u);
 		Wire.PutU16(list, (ushort)chars.Count);
+		byte[] showcases = CharStore.RosterShowcases(chars);
 		for (int i = 0; i < chars.Count; i++)
 		{
 			CharRow charRow = chars[i];
@@ -10975,7 +10976,7 @@ public static partial class Packets
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
 			Wire.PutU16(list, 1);
-			PutU8(list, 0);
+			PutU8(list, showcases[i]);
 			PutZ(list, 2);
 		}
 		PutU8(list, 1);
@@ -11179,7 +11180,7 @@ public static partial class Packets
 		};
 	}
 
-	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null)
 	{
 		List<(int, long, long)> list = new List<(int, long, long)>
 		{
@@ -11202,6 +11203,8 @@ public static partial class Packets
 			ApplyUnsealed153(array, item, unsealed);
 			// fix5-repair: bag durability U16@11, keyed by bare bag slot.
 			ApplyDurability153(array, item, item2, durability);
+			ApplyItemEnchant(array, 0, item, item2, enchant);
+			if (sortLock != null && sortLock.Contains(item)) array[96] = 1;
 			list2.AddRange(array);
 		}
 		return list2.ToArray();
@@ -11276,7 +11279,7 @@ public static partial class Packets
 		BitConverter.GetBytes((ushort)cur).CopyTo(row, offset);
 	}
 
-	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability);
+	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant,sortLock);
 
 	public static byte[] InventoryExpanded66(ushort extraSlots)
 	{
@@ -11585,7 +11588,7 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		byte[] array = new byte[156];
 		array[0] = 0;
@@ -11596,6 +11599,7 @@ public static partial class Packets
 		ApplyUnsealed156(array, slot, unsealed);
 		// fix5-repair: 156B row = 3B prefix + 153B row, durability @11+3=14.
 		ApplyDurability153(array, slot, itemId, durability, 14);
+		ApplyItemEnchant(array, 3, slot, itemId, enchant);
 		return array;
 	}
 
@@ -11604,9 +11608,9 @@ public static partial class Packets
 		return InventoryRow156(slot, itemId, count, unsealed, durability);
 	}
 
-	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
-		return InventoryRow156(slot, itemId, count, unsealed, durability);
+		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
 
 	// DIAG fix-worn14: UPDATE_ITEM_LIST (opcode 14) worn-slot delta, sent on
@@ -11628,7 +11632,30 @@ public static partial class Packets
         result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
     }
 
-	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	private static void ApplyItemEnchant(byte[] row, int baseOffset, int key, long itemId, Dictionary<int,CharStore.CraftState>? enchant)
+	{
+		if (enchant == null || itemId <= 0) return;
+		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		if (e.Upgrade != 0) row[baseOffset + 10] = (byte)e.Upgrade;
+		if (e.Type != 0)
+		{
+			row[baseOffset + 19] = (byte)(e.Type >= 128 ? 128 : e.Type);
+			BitConverter.GetBytes((ushort)(e.Type >= 128 ? 0 : e.Value)).CopyTo(row, baseOffset + 20);
+		}
+		if (e.EnchantCard != 0)
+		{
+			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
+			row[baseOffset + 18] = 0;
+		}
+		if (e.TitleTable != 0 && e.TitleOption != 0)
+		{
+			BitConverter.GetBytes(e.TitleTable).CopyTo(row, baseOffset + 97);
+			BitConverter.GetBytes(e.TitleOption).CopyTo(row, baseOffset + 99);
+		}
+		if (e.Gems.Length == 16) Convert.FromHexString(e.Gems).CopyTo(row, baseOffset + 101);
+	}
+
+	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		List<byte> list = new List<byte> { 3 };
 		Wire.PutU16(list, 1);
@@ -11642,6 +11669,7 @@ public static partial class Packets
 			ApplyUnsealed153Worn(row, equipSlot, unsealed);
 			// fix5-repair: worn durability U16@11, keyed 65536 + EquipSlot.
 			ApplyDurability153(row, 65536 + equipSlot, itemId, durability);
+			ApplyItemEnchant(row, 0, 65536 + equipSlot, itemId, enchant);
 		}
 		else
 		{

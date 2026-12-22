@@ -27,7 +27,7 @@ public sealed partial class GameServer {
   ushort dst=target;if(target==ushort.MaxValue)dst=to==3||to==17?(ushort)32:(ushort)CharStore.GetMedals(row).First(i=>old.All(o=>o.Slot!=i.Slot)).Slot;
   return new MoveOutcome(true,"",item,1,dst,false,from!=38||to!=38,new());
  }
- private async Task HandleMedalGemAsync(Stream stream,GameSession s,ushort op,byte[] body){
+ private async Task LegacyHandleMedalGemAsync(Stream stream,GameSession s,ushort op,byte[] body){
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==11?_store.AttachGem(s.Selected,BitConverter.ToUInt32(body,0),BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6),body[10]):null;
   if(row==null)
   {
@@ -201,7 +201,7 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
        QuestCatalog.EffectiveAccepted(result.Row,s.AcceptedQuests),result.Row),"npc-purchase-progress561");
  }
- private async Task HandleEquipmentEmblemAsync(Stream stream,GameSession s,ushort op,byte[] body){
+ private async Task LegacyHandleEquipmentEmblemAsync(Stream stream,GameSession s,ushort op,byte[] body){
   CharRow row=null;var before=s.Selected;
   if(CurrentPlayer(s)&&s.Phase=="Town"){
    if(op==908 && body.Length==8 && SupplySlotAvailable(s,BitConverter.ToUInt16(body,6)))

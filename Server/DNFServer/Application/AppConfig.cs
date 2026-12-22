@@ -30,6 +30,8 @@ public sealed class AppConfig
 
 	public string ChannelScriptPath { get; set; } = "channel_info.etc";
 
+	public string PvfPath { get; set; } = "";
+
 	public DbConfig Database { get; set; } = new DbConfig();
 
 	// The CN collection challenge 8 counts 50 simultaneous level-100 characters.

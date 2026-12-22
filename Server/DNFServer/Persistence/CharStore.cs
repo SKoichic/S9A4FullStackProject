@@ -59,12 +59,13 @@ public sealed partial class CharStore
         public Dictionary<string,RubyChest03> RubyChests {get;set;} = new();
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
+        public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
+        public Dictionary<string,SeasonState> Seasons {get;set;} = new();
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
         public Dictionary<string, AdventureAccount> AdventureAccounts { get; set; } = new();
-        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        public GuildBook? Guilds { get; set; }
+        public GuildBook GuildRegistry {get;set;}=new();
         public Dictionary<string, SocialAccount> SocialAccounts { get; set; } = new();
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, NativeGameOptions>? NativeOptions { get; set; }
@@ -177,13 +178,12 @@ public sealed partial class CharStore
         if (index < 0) return false;
         var row = _file.Characters[index];
         if (_file.Characters.Count(c => c.Id == row.Id) != 1 ||
-            GuildDeletionBlocked(_file,row.Id) || BladeSongDeleteBlocked(row.AccountId, row.Id, row.StateJson)) return false;
+            GuildMemberDeleteBlocked(row.Id) || BladeSongDeleteBlocked(row.AccountId, row.Id, row.StateJson)) return false;
         var next = _file.StageRoster();
         next.AdventureAccounts = new(_file.AdventureAccounts)
         {
             [row.AccountId] = RetainedAdventureContribution(row)
         };
-        DropGuildLedger(next,row.Id);
         DropCharacterOptions(next,row);
         next.Characters.RemoveAt(index);
         SaveFile(next);
@@ -620,7 +620,7 @@ public sealed partial class CharStore
 								var (level, job) = ParseState(stateJson);
 								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
 							}
-							return list;
+							return OrderRoster(list);
 						}
 						finally
 						{
@@ -644,7 +644,7 @@ public sealed partial class CharStore
 			}
 		}
 		lock (_gate)
-			return _file.Characters.Where(c => c.AccountId == accountId).OrderBy(c => c.Slot).ToList();
+			return OrderRoster(_file.Characters.Where(c => c.AccountId == accountId).ToList());
 	}
 
 	public static (int Level, int Job) ParseState(string stateJson)
@@ -1994,10 +1994,11 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items)
+	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null, Dictionary<int, string>? initialSockets = null)
 	{
 		try
 		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item7 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) i) => i.Slot))
@@ -2015,6 +2016,7 @@ public sealed partial class CharStore
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
 				jsonArray2.Add(item6);
+				jsonArray2.Add(initialSockets != null && initialSockets.TryGetValue(item, out var seeded) ? seeded : TakeAvatarSocket(oldSockets, item2, item4));
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;

@@ -10,6 +10,11 @@ public sealed class GameSession
 {
     internal SoloPerks Perks = SoloPerks.Legacy;
     internal uint PcRoomBuff;
+    public NativeDisassemblyShop? DisassemblyShop;
+    public NativeDisassemblyShop? VisitingMachine;
+    public string? CrystalCycleScene;
+    public DateTimeOffset CrystalCycleStartedAt;
+    public Dictionary<byte,long>? PremiumDeadlines;
 	public uint SirocoChainQuest;
 	public SirocoQuestChain.Layout ActiveDungeonRoute;
     internal SoulTournament SoulTournament;
@@ -38,6 +43,7 @@ public sealed class GameSession
     internal OperationHope.Run Hope;
 	public string? Account;
     internal string? NativeOptionsAccount;
+    internal long LastMenuApplyTick;
 
 	public string? Mac;
 
@@ -235,6 +241,7 @@ public sealed class GameSession
 	public bool Op31Sent;
 
 	public uint PartyId;
+    public HashSet<uint> ListedTownParties = new();
     public ushort SpecialPartyMode;
     public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;
 	public OzmaRun? Ozma;
@@ -267,5 +274,29 @@ public sealed class GameSession
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
 	public ushort Seq;
-}
 
+	// P3/P4: synced from poemtry-of-elves GameSession
+	public readonly HashSet<uint> LoadedStoryRooms = new();
+	// 对齐 A：记录本次副本已扣过房间疲劳的地图，首图在入场时加入。
+	public readonly HashSet<uint> FatigueRooms = new();
+	internal (int Character, ushort Quest, long Until) VideoCall;
+	public int BeastCharacter;
+	public int BeastSet;
+	public byte BeastAction;
+	public byte ActiveAvatarType = byte.MaxValue;
+
+	// P5: guild client session state synced from poemtry-of-elves
+	public int GuildInstance;
+	public string? ClientGuildName;
+	public string? ClientGuildIntro;
+	public string? ClientGuildWitness;
+	public bool ClientGuildCertified;
+	public int GuildInviteGuild;
+	public int GuildInviteFrom;
+	public long GuildInviteExpires;
+
+	// P6: free-duel lobby practice state synced from poemtry-of-elves
+	public (int Char, uint Quest, bool Combo)? PracticeRound;
+	public int PracticeAuto;
+
+}

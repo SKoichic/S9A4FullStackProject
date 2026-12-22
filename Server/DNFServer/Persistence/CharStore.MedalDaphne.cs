@@ -17,7 +17,11 @@ public static class MedalDaphne {
  // A damaged legacy field must not abort the whole town inventory or appearance packet.
  internal static bool HasSockets(string text)=>text is {Length:16} && text.All(Uri.IsHexDigit);
  internal static bool ValidSockets(string text)=>text=="" || HasSockets(text);
- public static bool Dedicated(long item)=>Data.Value.Flags.ContainsKey(item)||Data.Value.Gems.ContainsKey(item);
+ public const int GemFirstSlot = 56, GemLastSlot = 111, GemStackLimit = 1000;
+ public const long GemIdBase = 89999;
+ public static bool IsMedal(long item) => Data.Value.Flags.ContainsKey(item) || Data.Value.Gems.ContainsKey(item);
+ public static bool IsGuardianGem(long item) => item is >= 90001 and <= 90123 && item % 10 is >= 1 and <= 3;
+ public static bool Dedicated(long item)=>IsMedal(item)||IsGuardianGem(item);
 }
 public sealed partial class CharStore {
  public sealed record MedalItem(int Slot,long Item,long Count,string Gems="",int Upgrade=0);
@@ -132,6 +136,38 @@ public sealed partial class CharStore {
   if(state.Item!=medal||BitConverter.ToInt16(bytes,socket*2)==gem-89999)return null;
   for(int i=0;i<4;i++)if(i!=socket){int old=BitConverter.ToInt16(bytes,i*2);if(old>0&&MedalDaphne.Data.Value.Gems.TryGetValue(old+89999,out var existing)&&existing.Attributes.Intersect(rule.Attributes).Any())return null;}
   BitConverter.GetBytes(checked((short)(gem-89999))).CopyTo(bytes,socket*2);states[65568]=state with{Gems=Convert.ToHexString(bytes)};bag.Remove(source);if(source.Count>1)bag.Add(source with{Count=source.Count-1});return CommitCharacterState(row,WithCraftState(WithMedals(row.StateJson,bag),states));
+ }
+ // Source of truth: poemtry-of-elves/CharStore.MedalDaphne.cs (error-code variant used by op817/823/826).
+ public CharRow? AttachGem(CharRow row, uint medal, ushort material, uint gem, byte socket, out ushort error)
+ {
+  error = 0;
+  if (socket >= 4 || material is < MedalDaphne.GemFirstSlot or > MedalDaphne.GemLastSlot || !MedalDaphne.IsGuardianGem(gem) || !MedalDaphne.IsMedal(medal)) return null;
+  var equipped = GetEquipment(row).Where(e => e.EquipSlot == 32).ToArray();
+  if (equipped.Length != 1 || equipped[0].ItemId != medal) return null;
+  var bag = GetMedals(row);
+  if (!UniqueMedalSlots(bag)) return null;
+  var source = bag.FirstOrDefault(i => i.Slot == material && i.Item == gem && i.Count > 0);
+  if (source == null) return null;
+  var states = GetCraftState(row);
+  var state = states.GetValueOrDefault(65568) ?? new CraftState(medal);
+  if (state.Item != medal) state = new CraftState(medal);
+  var bytes = state.Gems.Length == 16 ? Convert.FromHexString(state.Gems) : new byte[8];
+  uint group = gem / 10;
+  for (int i = 0; i < 4; i++)
+  {
+   if (i == socket) continue;
+   int old = BitConverter.ToUInt16(bytes, i * 2);
+   if (old > 0 && ((uint)old + MedalDaphne.GemIdBase) / 10 == group)
+   {
+    error = 0x114;
+    return null;
+   }
+  }
+  BitConverter.GetBytes(checked((ushort)(gem - MedalDaphne.GemIdBase))).CopyTo(bytes, socket * 2);
+  states[65568] = state with { Gems = Convert.ToHexString(bytes) };
+  bag.Remove(source);
+  if (source.Count > 1) bag.Add(source with { Count = source.Count - 1 });
+  return CommitCharacterState(row, WithCraftState(WithMedals(row.StateJson, bag), states));
  }
  public sealed record NpcBuyResult(CharRow Row,int Slot,long Item,long Count);
  public NpcBuyResult? BuyDaphne(CharRow row,uint npc,uint shop,long item,uint quantity) =>

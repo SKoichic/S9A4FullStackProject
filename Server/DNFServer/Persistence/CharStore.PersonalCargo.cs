@@ -15,6 +15,52 @@ public sealed partial class CharStore {
       (!raidExpired || !RaidWeeklyItem(n![1]!.GetValue<long>()))).Select(n=>(n![0]!.GetValue<int>(),n[1]!.GetValue<long>(),n[2]!.GetValue<long>())).ToList();
  }
  public (CharRow Row,int Slot) MovePersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem){var plan=PlanPersonalCargo(expected,deposit,sourceSlot,targetSlot,count,expectedItem);return(plan.State==null?null:CommitCharacterState(expected,plan.State),plan.Slot);}
+ // C2S op19 same-list cargo drag mirrors the bag rearrange wire format: the
+ // first slot is the drop target (item code 0 if empty), the second is the
+ // carried slot (its item code arrives in the destination instance field).
+ // Swap the two cargo slots and move all per-slot metadata with them.
+ public (CharRow Row,int Slot) MovePersonalCargoWithin(CharRow expected,int targetSlot,int sourceSlot,uint targetCode,uint sourceCode,uint count){var plan=PlanPersonalCargoWithin(expected,targetSlot,sourceSlot,targetCode,sourceCode,count);return(plan.State==null?null:CommitCharacterState(expected,plan.State),plan.Slot);}
+ private (string State,int Slot) PlanPersonalCargoWithin(CharRow expected,int targetSlot,int sourceSlot,uint targetCode,uint sourceCode,uint count){
+  if(expected==null||targetSlot==sourceSlot||targetSlot<0||sourceSlot<0)return(null,0);
+  int capacity=GetCargoCapacity(expected);
+  if(targetSlot>=capacity||sourceSlot>=capacity)return(null,0);
+  var items=GetPersonalCargo(expected);
+  if(items.Count>capacity||items.Select(i=>i.Slot).Distinct().Count()!=items.Count)return(null,0);
+  static long Code(uint code)=>code==uint.MaxValue?0L:code;
+  var source=items.SingleOrDefault(i=>i.Slot==sourceSlot);
+  var target=items.SingleOrDefault(i=>i.Slot==targetSlot);
+  if(source.ItemId<=0||Code(targetCode)!=target.ItemId||Code(sourceCode)!=source.ItemId)return(null,0);
+  // The native storage drag sends count 0 for a whole-stack move/swap. Accept
+  // an explicit full-stack count as well, but never split a cargo stack here.
+  if(count!=0&&count!=(uint)source.Count)return(null,0);
+  var root=JsonNode.Parse(expected.StateJson)!.AsObject();
+  if(LockedForCraft(root,131072+sourceSlot)||LockedForCraft(root,131072+targetSlot))return(null,0);
+  items.Remove(source);
+  if(target.ItemId>0)items.Remove(target);
+  items.Add((targetSlot,source.ItemId,source.Count));
+  if(target.ItemId>0)items.Add((sourceSlot,target.ItemId,target.Count));
+  items.Sort((a,b)=>a.Slot.CompareTo(b.Slot));
+  root["personal_cargo_items"]=new JsonArray(items.Select(i=>(JsonNode)new JsonArray(i.Slot,i.ItemId,i.Count)).ToArray());
+  int fromKey=131072+sourceSlot,toKey=131072+targetSlot;
+  foreach(string name in new[]{"unsealed","durability","equipment_craft","change_ability"})
+  {
+   if(root[name] is not JsonObject attrs)continue;
+   var from=attrs[fromKey.ToString()]?.DeepClone();
+   var to=attrs[toKey.ToString()]?.DeepClone();
+   attrs.Remove(fromKey.ToString());attrs.Remove(toKey.ToString());
+   if(from!=null)attrs[toKey.ToString()]=from;
+   if(to!=null)attrs[fromKey.ToString()]=to;
+  }
+  SetSpiritWeek(root,SpiritCargoWeek,items.Any(i=>i.ItemId==SpiritStone));
+  SetRaidWeek(root,RaidCargoWeek,items.Any(i=>RaidWeeklyItem(i.ItemId)));
+  SetPcDay(root,PcCargoDay,items.Any(i=>DailyShopItem(i.ItemId)));
+  SetSpiritWeek(root,SpecialCargoWeek,items.Any(i=>SpecialWeekly(i.ItemId)));
+  SetMondayWeek(root,MondayCargoWeek,items.Any(i=>MondayCashItem(i.ItemId)));
+  SetMonthlyStamp(root,MonthCargoKey,items.Any(i=>MonthlyCashItem(i.ItemId)));
+  var mapping=new Dictionary<int,int>{{fromKey,toKey},{toKey,fromKey}};
+  string state=MoveAdventureTimes(expected,root.ToJsonString(),mapping);
+  return(state,targetSlot);
+ }
  private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1){
   if(expected==null||count==0||count>StackCapacity(expectedItem))return(null,0);
   var transferStarted=DateTimeOffset.UtcNow;

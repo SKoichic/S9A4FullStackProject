@@ -21,7 +21,7 @@ public sealed partial class CharStore
         _ => 0
     };
 
-    private static int AvatarExpansionStage(JsonObject root)
+    private static int LegacyAvatarExpansionStage(JsonObject root)
     {
         int stage = 0;
         if (root.TryGetPropertyValue("avatar_expansion_stage",out var field) &&
@@ -58,7 +58,7 @@ public sealed partial class CharStore
     internal static ushort AvatarExtraSlots(CharRow row)
     {
         if (JsonNode.Parse(row.StateJson) is not JsonObject root) return 0;
-        return (ushort)(Math.Max(0, AvatarExpansionStage(root)) * 8);
+        return (ushort)(Math.Max(0, LegacyAvatarExpansionStage(root)) * 8);
     }
 
     internal static int LastAvatarSlot(CharRow row) => AvatarBagLast + AvatarExtraSlots(row);
@@ -66,7 +66,7 @@ public sealed partial class CharStore
     private static bool AdvanceAvatarBag(JsonObject root, long item)
     {
         int target = AvatarExpansionTarget(item);
-        if (target <= 0 || AvatarExpansionStage(root) != target - 1) return false;
+        if (target <= 0 || LegacyAvatarExpansionStage(root) != target - 1) return false;
         root["avatar_expansion_stage"] = target;
         return true;
     }

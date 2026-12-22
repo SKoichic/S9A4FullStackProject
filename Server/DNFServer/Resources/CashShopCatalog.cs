@@ -8,6 +8,14 @@ public static class CashShopCatalog
 
 	public sealed record AvatarOffer(long Item, byte Period, long Cera);
 
+	// Source of truth: poemtry-of-elves/CashShopCatalog.cs (wedding avatar job mapping).
+	public static readonly Dictionary<uint,int> WeddingJobs = new Dictionary<uint,int>
+	{
+		[102317]=0, [102318]=1, [102319]=2, [102320]=3, [102321]=4, [102322]=5, [102323]=6,
+		[102324]=7, [102325]=8, [102403]=9, [102404]=10, [102326]=11, [102810]=12,
+		[103661]=13, [104174]=14, [104831]=15
+	};
+
 	public static readonly string[] OrdinaryCategories = new string[13]
 	{
 		"item", "item etc", "avatar cube", "item event second category", "item event", "item event third category", "item mod or ext", "avatar dye", "material", "recoveryitem",
