@@ -25,8 +25,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
     <EmbeddedResource Include="ActivityPeriods.json" LogicalName="CN100.ActivityPeriods.json" />
-    <EmbeddedResource Include="..\ClientPatchs\WideRoomBorders\pvf\map\common\seria_room\wide_side*.ani"
-                      LogicalName="CN100.WideRoom.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\ClientPatchs\Mods\WideRoomBorders.zip" LogicalName="CN100.WideRoomBorders.zip" />
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.ModRuntime.zip" LogicalName="CN100.ModRuntime.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.Repairs.zip" LogicalName="CN100.Repairs.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.Items.gz" LogicalName="CN100.Items.gz" Condition="'$(DesignTimeBuild)' != 'true'" />

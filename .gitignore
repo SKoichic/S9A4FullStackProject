@@ -75,3 +75,5 @@ Server/DNFServer/Data/Pvf/*
 # Required build-time embedded resources (tracked despite the general *.zip ignore).
 !Tools/EmbeddedResources/CN100.ModRuntime.zip
 !Tools/EmbeddedResources/CN100.Repairs.zip
+!ClientPatchs/Mods/BuiltInRepairs.zip
+!ClientPatchs/Mods/WideRoomBorders.zip

@@ -46,14 +46,14 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 | `02-开发源码/精灵的诗歌/服务端规则/ModRules.cs` | `Server/DNFServer/Resources/ModRules.cs` | 服务端专用规则，与合并器版本分离 |
 | `02-开发源码/100CN启动器/*.cs` | `ClientLauncher/{Entry,Solo,Launcher,GmPanel}/`；`Program.cs` 保留在根 | 启动器本体源码按模块拆分 |
 | `02-开发源码/100CN启动器/界面/` | `ClientLauncher/UI/` | 运行期按相对路径读取，代码中已同步更新 |
-| `02-开发源码/100CN启动器/内置修复/` | `ClientPatchs/BuiltInRepairs/` | 12795 份修复数据，按原结构保留 |
+| `02-开发源码/100CN启动器/内置修复/` | `ClientPatchs/Mods/BuiltInRepairs.zip` | 12795 份修复数据，按原相对路径打包，减少入库文件数 |
 | `02-开发源码/100CN启动器/100CN启动器.csproj` | `ClientLauncher/Client100Launcher.csproj` | 移除外部索引重建与重复打包目标，统一由 `Directory.Build.targets` 驱动 |
 | `02-开发源码/MOD管理核心/*.cs` | `ClientLauncher/ModManagement/` | 直接编入启动器的 15 个通用 MOD 管理源码 |
 | `02-开发源码/MOD管理核心/PVF合并/` | `ClientTools/PvfMerge/` | 制作期辅助工程，依赖外部 PVF-Utility |
 | `02-开发源码/MOD管理核心/物品检索/` | `ClientTools/ItemCatalog/` | 制作期辅助工程，依赖外部 PVF-Utility |
 | `02-开发源码/客户端组件/native/client_runtime/` | `ClientTools/NativeClientComponents/` | 两个 C++ 客户端组件源码 |
 | `02-开发源码/独立运行/启动单机.cs` | `ClientLauncher/StartupEntry/LaunchSingle.cs` | 独立 .NET Framework 入口，已从启动器项目排除 |
-| `03-MOD开发/作品/真宽屏/房间补边/` | `ClientPatchs/WideRoomBorders/` | 启动器内嵌的两份补边动画 |
+| `03-MOD开发/作品/真宽屏/房间补边/` | `ClientPatchs/Mods/WideRoomBorders.zip` | 启动器内嵌的两份补边动画，打包存放 |
 | `构建支持/离线包/`、`内嵌资源/`、`准备内置.ps1` | `Tools/` 下对应子目录 | 构建依赖与脚本 |
 | `发行对照/`、`编译说明.txt`、`源码校验.csv`、原 `README.md` | `Docs/` 下对应英文子目录 | 参考资料 |
 
@@ -83,7 +83,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 
 1. **统一入口位置**：`Server/S9A4.slnx` 集中引用服务端与启动器；根目录的 `Directory.Build.props`、`Directory.Build.targets`、`build.ps1`、`Build.cmd` 集中管理离线源、缓存路径、内嵌资源准备与分目标构建。原 `Directory.Build.targets` 跨目录替换 `ModRules.cs` 的技巧改为物理分离，两份规则各自独立。
 2. **服务端分层与构建解耦**：747 个源码按 `Application`、`Infrastructure`、`Network`、`Persistence`、`GmWeb`、`GameWorld`、`Resources`、`Game/`（`GameServer`、`Activities03`、`Systems`）归类；`DNFServer.csproj` 用通配符与统一逻辑名声明嵌入式资源，同时保留 `FreshRoot` 程序集名与 `CN100Shortcuts` 条件编译。
-3. **启动器模块化与构建简化**：`ClientLauncher` 根目录仅保留入口与构建入口文件，源码按 `Entry`、`Solo`、`Launcher`、`GmPanel`、`ModManagement`、`UI`、`StartupEntry` 拆分；移除原启动器项目中依赖外部 PVF-Utility 的索引重建与重复打包目标，改由 `Tools/BuildScripts/PrepareEmbeddedResources.ps1` 统一比对/打包 `ClientPatchs/BuiltInRepairs/`。
+3. **启动器模块化与构建简化**：`ClientLauncher` 根目录仅保留入口与构建入口文件，源码按 `Entry`、`Solo`、`Launcher`、`GmPanel`、`ModManagement`、`UI`、`StartupEntry` 拆分；移除原启动器项目中依赖外部 PVF-Utility 的索引重建与重复打包目标，改由 `Tools/BuildScripts/PrepareEmbeddedResources.ps1` 按条目内容哈希核对并同步 `ClientPatchs/Mods/BuiltInRepairs.zip`；宽屏补边以 `CN100.WideRoomBorders.zip` 逻辑名内嵌，由 `LauncherWideRoom.cs` 解压读取。
 4. **独立入口隔离**：`ClientLauncher/Client100Launcher.csproj` 显式排除 `StartupEntry/**`，避免 .NET Framework 入口的程序集特性与启动器自动生成的 `AssemblyInfo` 冲突。
 5. **串行与分析器保护**：`Directory.Build.props` 设置 `BuildInParallel=false`，`build.ps1` 以 `-m:1`、`-p:UseSharedCompilation=false` 分目标顺序编译；`DNFServer.csproj` 设置 `EnableNETAnalyzers=false`、`RunAnalyzersDuringBuild=false`。服务端是单一大型编译单元（747 个源码文件），Roslyn 5.9 的 `AnalyzerDriver` / `NullableWalker` 在大型初始化器上偶发 CLR 内部错误，串行 + 关闭内置分析器可稳定全量编译。
 

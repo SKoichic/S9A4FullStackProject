@@ -33,9 +33,11 @@ S9A4FullStackProject/
 │   ├── ModManagement/                # 直接编入启动器的通用 MOD 管理源码（15 个）
 │   ├── UI/                           # 启动器 / GM / MOD 页面（运行期按相对路径读取）
 │   └── StartupEntry/                 # 独立 .NET Framework 启动入口（单独编译，不参与启动器）
-├── ClientPatchs/                     # 客户端补丁源码与数据（每补丁一个独立子目录）
-│   ├── BuiltInRepairs/               # 本版 12795 份内置修复数据（原结构保留）
-│   └── WideRoomBorders/              # 真宽屏房间补边动画（登录器内嵌）
+├── ClientPatchs/                     # 客户端补丁源码与数据
+│   ├── README.md                     # 补丁组织与构建期打包说明
+│   └── Mods/                         # 构建期 zip 资源包（源码侧真源）
+│       ├── BuiltInRepairs.zip        # 本版 12795 份内置修复数据
+│       └── WideRoomBorders.zip       # 真宽屏房间补边动画（登录器内嵌）
 ├── ClientTools/                      # 客户端周边工具与制作期辅助工程
 │   ├── NativeClientComponents/       # 两个 C++ 客户端组件源码（可选编译）
 │   ├── PvfMerge/                     # PVF 合并器辅助工程（制作期）
@@ -104,7 +106,7 @@ S9A4FullStackProject/
 1. **GM 归属**：GM 能力保留在启动器（`ClientLauncher/GmPanel/` 与 `ClientLauncher/UI/`）和服务端（`Server/DNFServer/GmWeb/`），不单独迁出为独立 GM 工具。
 2. **命名规范**：所有目录与文件名统一使用英文；历史资料中对原项目中文路径的描述保留在文档正文内，不代表当前项目路径。
 3. **登录器 vs 客户端工具**：`ClientLauncher` 只放登录器本体；周边工具、C++ 组件、制作期辅助工程放 `ClientTools`。
-4. **补丁隔离**：`ClientPatchs` 下每个补丁独占子目录；`BuiltInRepairs` 为内置修复集，`WideRoomBorders` 为宽屏补边动画，均由启动器构建期内嵌。
+4. **补丁隔离**：`ClientPatchs/Mods/` 下每个补丁独立打包；`BuiltInRepairs.zip` 为内置修复集，`WideRoomBorders.zip` 为宽屏补边动画，均由启动器构建期内嵌。
 5. **Plugins vs Tools**：参与业务扩展的插件源码放 `Plugins`；SDK、运行库、第三方程序放 `Tools`。
 6. **Data / Resources**：`Data` 放可变运行数据与本地输入，`Resources` 放随程序发布的表与资源加载逻辑，二者不混放；不再单独设置 SQLite 目录（原服务端使用 PostgreSQL/Npgsql）。
 7. **文档引用**：文档之间统一使用相对路径。
@@ -115,12 +117,3 @@ S9A4FullStackProject/
 - **PVF 约定**：本地运行布局固定为服务端程序旁 `Data/Pvf/Script.pvf`，详见 `Server/DNFServer/Data/Pvf/README.md`。
 - **数据库约定**：原服务端使用 PostgreSQL（Npgsql 9.0.3）。
 
-## 迁移进度与待办
-
-- [x] 阶段 1：构建基础设施与依赖工具（`Tools/`、根级构建配置与 `build.ps1`）
-- [x] 阶段 2：服务端 747 个 C# 文件与 74 个资源表分层迁移，优化 `DNFServer.csproj` 与 `slnx`
-- [x] 阶段 3：登录器、MOD 管理核心、12795 份内置修复与宽屏补边迁移，优化 `Client100Launcher.csproj`
-- [x] 阶段 4：C++ 客户端组件、启动单机入口、GM 面板归类，并修复启动器与独立入口的程序集特性冲突
-- [x] 阶段 5：PVF 合并器/物品索引辅助工程、发行对照与原始文档迁移，更新构建文档与 `.gitignore`
-- [x] 后续整理：GM 保留在启动器/服务端、移除 SQLite 目录、全项目英文命名、`S9A4.slnx` 迁至 `Server/`、`ClientLauncher` 模块化
-- [ ] 待办：`Development/` 与 `SelfTests/` 内容补充、C++ 组件在 VS Build Tools 环境下的编译验证

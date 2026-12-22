@@ -1,10 +1,12 @@
 ﻿#requires -Version 7.2
 param([Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference='Stop'
-$src=Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'ClientPatchs\BuiltInRepairs'
+$root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $cache=Join-Path (Split-Path -Parent $PSScriptRoot) 'EmbeddedResources'
+$src=Join-Path $root 'ClientPatchs\Mods\BuiltInRepairs.zip'
 $dest=[IO.Directory]::CreateDirectory($Output).FullName
 if($dest -eq [IO.Path]::GetFullPath($cache)){throw '构建输出不能指向原始资源。'}
+if(!(Test-Path -LiteralPath $src -PathType Leaf)){throw "缺少内置修复资源包：$src"}
 function Get-InputStreamHash([IO.Stream]$Stream){
     try{return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Stream))}
     finally{$Stream.Dispose()}
@@ -16,48 +18,38 @@ function Copy-BuildResource([string]$Name){
         [IO.File]::Copy($a,$b,$true)
     }
 }
-Copy-BuildResource 'CN100.Items.gz'
-Copy-BuildResource 'CN100.ModRuntime.zip'
-$zip='CN100.Repairs.zip'
-$opts=[IO.EnumerationOptions]::new()
-$opts.AttributesToSkip=[IO.FileAttributes]::ReparsePoint
-$opts.RecurseSubdirectories=$true
-$opts.IgnoreInaccessible=$false
-$all=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-foreach($f in [IO.Directory]::EnumerateFiles($src,'*',$opts)){
-    $key=[IO.Path]::GetRelativePath($src,$f).Replace('\','/')
-    if($key -match '(^|/)(\.git|\.vs|\.idea|\.vscode)(/|$)|(^|/)(Thumbs\.db|desktop\.ini|\.DS_Store)$'){continue}
-    $all.Add($key,$f)
-}
-if(!$all.Count){throw '没有找到内置修复源文件。'}
-function Test-RepairZip([string]$Path){
-    if(!(Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
+function Test-SameRepairZip([string]$Path,[string]$Reference){
+    if(!(Test-Path -LiteralPath $Path -PathType Leaf) -or !(Test-Path -LiteralPath $Reference -PathType Leaf)){return $false}
     $a=[IO.Compression.ZipFile]::OpenRead($Path)
+    $b=[IO.Compression.ZipFile]::OpenRead($Reference)
     try{
+        $map=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        foreach($e in $b.Entries){
+            if(!$e.Name){continue}
+            $map[$e.FullName.Replace('\','/')]=Get-InputStreamHash $e.Open()
+        }
         $count=0
         foreach($e in $a.Entries){
             if(!$e.Name){continue}
             $k=$e.FullName.Replace('\','/')
-            if(!$all.ContainsKey($k)){return $false}
-            if((Get-InputStreamHash $e.Open()) -ne (Get-InputStreamHash ([IO.File]::OpenRead($all[$k])))){return $false}
+            if(!$map.ContainsKey($k) -or $map[$k] -ne (Get-InputStreamHash $e.Open())){return $false}
             $count++
         }
-        return ($count -eq $all.Count)
-    }finally{$a.Dispose()}
+        return ($count -eq $map.Count)
+    }finally{$a.Dispose();$b.Dispose()}
 }
+Copy-BuildResource 'CN100.Items.gz'
+Copy-BuildResource 'CN100.ModRuntime.zip'
+$zip='CN100.Repairs.zip'
 $target=Join-Path $dest $zip
-if(Test-RepairZip (Join-Path $cache $zip)){
-    Copy-BuildResource $zip
-    Write-Host "内置修复 $($all.Count) 份与发行版一致。"
-}elseif(!(Test-RepairZip $target)){
-    $tmp=Join-Path $dest ('repairs-'+[Guid]::NewGuid().ToString('N')+'.zip')
-    $a=[IO.Compression.ZipFile]::Open($tmp,'Create')
-    try{
-        foreach($k in $all.Keys | Sort-Object -CaseSensitive){
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($a,$all[$k],$k)
-        }
-    }finally{$a.Dispose()}
-    if(!(Test-RepairZip $tmp)){throw '生成后内置修复回读失败。'}
-    [IO.File]::Move($tmp,$target,$true)
-    Write-Host "已从源码重新生成并核对 $($all.Count) 份内置修复。"
-}else{Write-Host "已核对修改后的 $($all.Count) 份内置修复。"}
+$baseline=Join-Path $cache $zip
+$sameBaseline=Test-SameRepairZip $src $baseline
+if(!$sameBaseline){
+    Write-Host '提示：ClientPatchs/Mods/BuiltInRepairs.zip 内容与发行基线不同，以源码侧资源包为准。'
+}
+if(!(Test-SameRepairZip $target $src)){
+    [IO.File]::Copy($src,$target,$true)
+    Write-Host "已同步内置修复资源包（与发行基线一致：$sameBaseline）。"
+}else{
+    Write-Host "内置修复资源包已核对一致（与发行基线一致：$sameBaseline）。"
+}

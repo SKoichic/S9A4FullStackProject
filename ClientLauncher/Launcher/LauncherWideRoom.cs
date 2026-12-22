@@ -18,10 +18,15 @@ internal sealed partial class ModManager
 
         const string main = "wide_side.ani";
         const string extra = "wide_side_40.ani";
+        using var archive = new System.IO.Compression.ZipArchive(
+            typeof(ModManager).Assembly.GetManifestResourceStream("CN100.WideRoomBorders.zip")
+                ?? throw new InvalidDataException("缺少真宽屏房间侧图包。"),
+            System.IO.Compression.ZipArchiveMode.Read);
         foreach (string file in new[] { main, extra })
         {
-            using var source = typeof(ModManager).Assembly.GetManifestResourceStream("CN100.WideRoom." + file)
+            var entry = archive.GetEntry("pvf/map/common/seria_room/" + file)
                 ?? throw new InvalidDataException("缺少真宽屏房间侧图。" + file);
+            using var source = entry.Open();
             using var data = new MemoryStream();
             source.CopyTo(data);
             files.Add("wide-seria-v1/pvf/map/common/seria_room/" + file, data.ToArray());
