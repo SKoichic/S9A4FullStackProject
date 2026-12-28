@@ -206,6 +206,17 @@ public sealed class FileLog
 			console: false);
 	}
 
+	// 寫入執行緒在執行期間保持日誌檔開啟；讀取端需同時共享讀寫，
+	// 才能在 Flush 之後讀到目前內容而不與開啟中的寫入控制代碼衝突。
+	internal static string ReadShared(string path)
+	{
+		if (!File.Exists(path)) return "";
+		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+			FileShare.ReadWrite | FileShare.Delete);
+		using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+		return reader.ReadToEnd();
+	}
+
 	internal static string SelfTest()
 	{
 		string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dungeon-log-selftest-" + Guid.NewGuid().ToString("N"));
@@ -215,16 +226,16 @@ public sealed class FileLog
 		log.LogOp("C2S", "game", 39, 88, "buffered-op");
 		log.Write("DIAG buffered-diag");
 		log.Flush();
-		string before = File.Exists(log.Path) ? File.ReadAllText(log.Path) : "";
+		string before = ReadShared(log.Path);
 		bool held = !before.Contains("buffered-op") && !before.Contains("buffered-diag");
 		log.Write("DIAG handler error immediate-error");
 		log.Flush();
-		string afterError = File.ReadAllText(log.Path);
+		string afterError = ReadShared(log.Path);
 		bool immediate = afterError.Contains("immediate-error") && !afterError.Contains("buffered-op");
 		// 第三行達上限自動 flush（cap），不需手動。
 		log.LogOp("S2C", "game", 38, 9, "cap-third");
 		log.Flush();
-		string afterCap = File.ReadAllText(log.Path);
+		string afterCap = ReadShared(log.Path);
 		bool cap = afterCap.Contains("reason=cap") && afterCap.Contains("buffered-op") &&
 			afterCap.Contains("buffered-diag") && afterCap.Contains("cap-third");
 		log.LogOp("C2S", "game", 45, 2, "boss-held");
@@ -233,7 +244,7 @@ public sealed class FileLog
 		log.EndDungeon(buffer, "town");
 		log.LogOp("C2S", "game", 1, 0, "after-end-direct");
 		log.Flush();
-		string final = File.ReadAllText(log.Path);
+		string final = ReadShared(log.Path);
 		bool bossTown = final.Contains("reason=boss") && final.Contains("boss-held") &&
 			final.Contains("reason=town") && final.Contains("town-held") &&
 			final.Contains("after-end-direct");

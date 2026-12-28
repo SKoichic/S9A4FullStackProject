@@ -72,10 +72,26 @@ public sealed partial class CharStore
                 continue;
             }
             var totals=new long[CubeItems.Length];
-            foreach (var role in group)
+            // 舊版以 AccountFixedItems 保存同一批帳號存量（已鏡像到每個角色）。
+            // 存在該欄位時直接繼承，避免把已鏡像的數量再加總一次；沒有舊欄位
+            // 的存檔才依各角色倉庫存量首次加總。
+            if (db.AccountFixedItems!=null &&
+                db.AccountFixedItems.TryGetValue(group.Key,out var legacy) &&
+                legacy!=null && legacy.Length==CubeItems.Length)
             {
-                var view=CubeView(role);
-                for (int i=0;i<totals.Length;i++) totals[i]=checked(totals[i]+view[i]);
+                for (int i=0;i<totals.Length;i++)
+                {
+                    if (legacy[i]<0) throw new InvalidDataException("晶块或灵魂仓库记录不完整。");
+                    totals[i]=legacy[i];
+                }
+            }
+            else
+            {
+                foreach (var role in group)
+                {
+                    var view=CubeView(role);
+                    for (int i=0;i<totals.Length;i++) totals[i]=checked(totals[i]+view[i]);
+                }
             }
             db.AccountCubes[group.Key]=totals;
         }

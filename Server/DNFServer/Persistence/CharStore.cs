@@ -71,8 +71,8 @@ public sealed partial class CharStore
         public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
         public Dictionary<string,long[]> AccountCubes {get;set;} = new();
-        // 晶體倉庫（363-368）+靈魂倉庫（369-374）帳號總量，順序見
-        // CharStore.AccountFixedItemIds；舊存檔缺此欄位=首次載入加總遷移。
+        // 舊版晶體/靈魂倉庫帳號總量欄位；現由 FileDb.AccountCubes 唯一維護，
+        // 此欄位只在首次遷移時被 AccountCubes 讀取，不再單獨鏡像或寫入。
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,long[]>? AccountFixedItems {get;set;}
         // 舊版新角色點卷一次性發放標記，保留欄位兼容舊存檔；
@@ -177,7 +177,6 @@ public sealed partial class CharStore
 		if (_file.Accounts == null || _file.Characters == null)
 			throw new InvalidDataException("存档内容不完整。" + _filePath);
 		PrepareAccountCera(_file);
-		PrepareAccountFixed(_file);
 		PrepareAccountCubes(_file);
 
 	}
@@ -305,7 +304,6 @@ public sealed partial class CharStore
 			if (next != null)
 			{
 				StageAccountCera(next);
-				StageAccountFixed(next);
 				StageAccountCubes(next);
 				_file = next;
 			}
@@ -394,7 +392,7 @@ public sealed partial class CharStore
             log.Write("save-selftest marker");
             log.LogOp("S2C", "game", 561, 4, "save-selftest-op");
             log.Flush();
-            string logged = File.ReadAllText(log.Path);
+            string logged = FileLog.ReadShared(log.Path);
             if (!logged.Contains("save-selftest marker") ||
                 !logged.Contains("save-selftest-op"))
                 throw new InvalidOperationException("save-selftest FAIL log");
@@ -3589,8 +3587,6 @@ public sealed partial class CharStore
 		return obj.ToJsonString();
 	}
 }
-
-
 
 
 
