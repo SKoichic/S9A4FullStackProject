@@ -23,24 +23,26 @@ public sealed partial class GameServer
 
     // The password check precedes launching the client. C585 and a verified
     // bridge/child relationship are two ways to locate that same pending login.
-    private bool BindSolo(GameSession s, string? report = null, string? requested = null)
+    private bool BindSolo(GameSession s, string? report = null, string? requested = null, bool ipFallback = false)
     {
-        if (s.LoginRejected || !s.IsLoopback || s.Authed || s.Account != null || s.Selected != null ||
-            _pending == null || !_pending.Take(s.LoginClient, report, requested, out var account, out var mac))
+        if (s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
+            _pending == null || !_pending.Take(s.LoginClient, report, requested, out var account, out var mac, s.RemoteAddress, ipFallback))
             return false;
         s.Mac = mac;
         s.Account = account;
         s.Authed = true;
         _log.Write(mac.Length == 0 ? "DIAG session-account from=local-profile"
+            : report == null && ipFallback ? "DIAG session-account from=pending-login-by-ip"
             : report == null ? "DIAG session-account from=verified-solo-launch"
-                            : "DIAG session-account from=pending-login-by-mac");
+            : report != null && AuthPending.NormalizeMac(report) == mac ? "DIAG session-account from=pending-login-by-mac"
+                            : "DIAG session-account from=pending-login-by-ip");
         return true;
     }
 
     // C2、C585、C8 以及本机 C1 只消费同一张票。C1 必须核对指定的账号。
     private bool BindChannel(GameSession s, string remote, string? report = null, string? requested = null)
     {
-        if (!s.IsLoopback || s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
+        if (s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
             _handoff == null) return false;
         bool local = _handoff.TryTakeLocal(remote, s.LoginClient, requested, out var account, out var ids);
         if (!local && (requested != null || string.IsNullOrEmpty(report) ||
@@ -92,7 +94,7 @@ public sealed partial class GameServer
 
     private async Task LoginListAsync(Stream stream, GameSession s)
     {
-        if ((s.Authed && s.Account != null) || BindChannel(s, s.RemoteAddress ?? "") || BindSolo(s))
+        if ((s.Authed && s.Account != null) || BindChannel(s, s.RemoteAddress ?? "") || BindSolo(s, ipFallback: true))
         {
             s.LoginListDue = null;
             await SendRosterAsync(stream, s);
@@ -119,9 +121,19 @@ public sealed partial class GameServer
         await SendRosterAsync(stream, s);
     }
 
-    private Task CheckLoginWaitAsync(Stream stream, GameSession s) =>
-        !s.Authed && s.LoginListDue is > 0 && Environment.TickCount64 >= s.LoginListDue.Value
-            ? LoginRetryAsync(stream, s) : Task.CompletedTask;
+    // Before giving up at the wait deadline, retry binding once: the
+    // launcher verification may have landed after the roster request, and
+    // the client does not always send a C585 report before C8.
+    private async Task CheckLoginWaitAsync(Stream stream, GameSession s)
+    {
+        if (s.Authed || s.LoginListDue is not > 0 || Environment.TickCount64 < s.LoginListDue.Value) return;
+        if (BindChannel(s, s.RemoteAddress ?? "") || BindSolo(s, ipFallback: true))
+        {
+            await FinishLoginListAsync(stream, s);
+            return;
+        }
+        await LoginRetryAsync(stream, s);
+    }
 
     private async Task LoginRetryAsync(Stream stream, GameSession s)
     {

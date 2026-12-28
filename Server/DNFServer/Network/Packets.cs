@@ -10918,7 +10918,7 @@ public static partial class Packets
 		return packet;
 	}
 
-	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity, IReadOnlyDictionary<int,byte>? favorites = null)
+	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity, Func<CharRow, (byte Flags, bool Aura)>? appearance = null, IReadOnlyDictionary<int,byte>? favorites = null)
 	{
 		// 预留公共头尾与每个角色的固定字段。角色名、装备数量仍取实际值。
 		List<byte> list = new List<byte>(checked(25 + chars.Count * 80));
@@ -10933,8 +10933,8 @@ public static partial class Packets
 		Wire.PutU16(list, (ushort)chars.Count);
 		long rosterTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		// 名单外观行只有槽位和物品号动态变化。其余 20 字节始终为零。
-		Span<byte> appearance = stackalloc byte[25];
-		appearance.Clear();
+		Span<byte> appearanceRow = stackalloc byte[25];
+		appearanceRow.Clear();
 		for (int i = 0; i < chars.Count; i++)
 		{
 			CharRow charRow = chars[i];
@@ -10960,9 +10960,9 @@ public static partial class Packets
 			PutU8(list, (byte)array.Length);
 			foreach (var (actorSlot, itemId) in array)
 			{
-				appearance[0] = actorSlot;
-				BinaryPrimitives.WriteUInt32LittleEndian(appearance.Slice(1, 4), itemId);
-				list.AddRange(appearance);
+				appearanceRow[0] = actorSlot;
+				BinaryPrimitives.WriteUInt32LittleEndian(appearanceRow.Slice(1, 4), itemId);
+				list.AddRange(appearanceRow);
 			}
 			Wire.PutU32(list, 0u);
 			PutZ(list, 4);
@@ -10975,12 +10975,13 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, 0);
 			PutU8(list, 0);
-			PutU8(list, 4);
+			(byte sceneFlags, bool auraVisible) = appearance?.Invoke(charRow) ?? ((byte)4, true);
+			PutU8(list, sceneFlags);
 			PutZ(list, 17);
 			PutU8(list, 0);
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
-			Wire.PutU16(list, 1);
+			Wire.PutU16(list, (ushort)(auraVisible ? 1 : 0));
             // 0336A1FE -> +578h, 00BD0FF3 places positive entries at favorite slot minus one.
             PutU8(list, favorites != null && favorites.TryGetValue(charRow.Id, out var favorite) ? favorite : (byte)0);
 			PutZ(list, 2);
@@ -11116,7 +11117,7 @@ public static partial class Packets
 	public static ulong ClientExperience(int level, ulong storedExperience)
 		=> level >= 100 ? 5317313722UL : storedExperience;
 
-	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp)
+	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp, int duelWinPointGain = 0)
 	{
 		List<byte> list = new List<byte>();
 		PutU8(list, level);
@@ -11126,12 +11127,49 @@ public static partial class Packets
 		Wire.PutU16(list, sp);
 		Wire.PutU16(list, 0);
 		Wire.PutU16(list, 0);
-		PutZ(list, 13);
+		// Offset 21: duel victory points （决斗胜点） GAINED by this
+		// packet, not the wallet total. The client adds it to its
+		// wallet and prints 获得X点决斗胜点, so routine EXP/mastery
+		// packets must pass 0; only a real increase (or the one-time
+		// session sync from a zero client wallet) may pass a delta.
+		Wire.PutU32(list, (uint)Math.Clamp(duelWinPointGain, 0, 999999999));
+		PutZ(list, 9);
 		Wire.PutU32(list, 0u);
 		PutZ(list, 21);
 		Wire.PutU32(list, 0u);
 		PutU64(list, 0uL);
 		PutZ(list, 20);
+		return list.ToArray();
+	}
+
+	// CMD375 FAIR_PVP_SCORE reply: result, character id, view, self flag,
+	// two icon frames, wins, second-mode wins, recent W/L/D, win streak,
+	// two unused counters, highest streak; self adds losses, draws, five
+	// zero counters and a zero category count (63 bytes total).
+	internal static byte[] DuelScore(int characterId, byte view, bool self, CharStore.DuelRecord duel)
+	{
+		List<byte> list = new List<byte> { 1 };
+		Wire.PutU16(list, (ushort)Math.Clamp(characterId, 0, 65535));
+		list.Add(view);
+		list.Add(self ? (byte)1 : (byte)0);
+		list.Add(0);
+		list.Add(0);
+		Wire.PutU32(list, (uint)Math.Clamp(duel.Wins, 0, 999999999));
+		Wire.PutU32(list, 0u);
+		list.Add(0);
+		list.Add(0);
+		list.Add(0);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		if (self)
+		{
+			Wire.PutU32(list, (uint)Math.Clamp(duel.Losses, 0, 999999999));
+			Wire.PutU32(list, 0u);
+			PutZ(list, 20);
+			list.Add(0);
+		}
 		return list.ToArray();
 	}
 
@@ -11703,6 +11741,17 @@ public static partial class Packets
     // 0361CE30 cannot select container 3 for N13. The dedicated N14 loop at
     // 03079903 consumes one 153-byte row per actor slot, including empty rows.
     // Pet, avatar and talisman rows have separate writers.
+    public static byte[] WornSnapshot13(CharRow row) {
+        var equipment=CharStore.EquipmentForClient(row).Where(e=>e.EquipSlot>=11 && GiftCatalog.AvatarSlot(e.ItemId)<0).OrderBy(e=>CharStore.ActorSlotForEquipSlot(e.EquipSlot)).ToArray();
+        var seals=CharStore.GetUnsealed(row);var durability=CharStore.GetDurability(row);
+        var talismans=CharStore.GetWornTalismans(row);var petRows=PetInventory.Worn(PetInventory.Read(row),(CharStore.GetEquipSlotStat(row)&32)!=0);
+        var result=new List<byte>{3};Wire.PutU16(result,checked((ushort)(equipment.Length+talismans.Count+BitConverter.ToUInt16(petRows,1))));
+        foreach(var item in equipment){var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability);result.AddRange(delta.AsSpan(3).ToArray());}
+        foreach(var talisman in talismans.OrderBy(t=>t.Slot)){var core=new byte[153];BitConverter.GetBytes((ushort)talisman.Slot).CopyTo(core,0);BitConverter.GetBytes(talisman.Item).CopyTo(core,2);BitConverter.GetBytes(1u).CopyTo(core,6);talisman.Sockets.CopyTo(core,114);result.AddRange(core);}
+        // Container3 is a complete snapshot: pet row26 must accompany equipment.
+        result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
+    }
+
     public static byte[] WornSnapshot14(CharRow row) =>
         WornPositions14(row,[12,13,14,15,16,17,18,19,20,21,22,23,24,25,32]);
 
@@ -11971,7 +12020,7 @@ public static partial class Packets
 		return false;
 	}
 
-	public static byte[] DungeonInfo(uint dungeonId, byte difficulty = 0)
+	public static byte[] DungeonInfo(uint dungeonId, byte difficulty = 0, byte hellX = byte.MaxValue, byte hellY = byte.MaxValue, byte hellType = 0)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, dungeonId);
@@ -11995,9 +12044,11 @@ public static partial class Packets
 			PutU8(list, (byte)((dungeonId == 7115 || dungeonId == 3) ? 3 : 0));
 			PutU8(list, 0);
 		}
-		PutU8(list, byte.MaxValue);
-		PutU8(list, byte.MaxValue);
-		PutU8(list, 0);
+		// [10]=hell room X [11]=hell room Y [12]=hell type (255,255,0 =
+		// no hell room; classic hell type 2). Drives the minimap marker.
+		PutU8(list, hellX);
+		PutU8(list, hellY);
+		PutU8(list, hellType);
 		PutU8(list, 0);
 		Wire.PutU16(list, 0);
 		Wire.PutU16(list, 12);
@@ -12015,7 +12066,8 @@ public static partial class Packets
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
-        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null)
+        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null,
+        bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12083,7 +12135,22 @@ public static partial class Packets
 			Wire.PutU32(list, NativeMonsterTeam(mapId,triggerActor));
 			PutU8(list, phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
-		PutZ(list, 3);
+		// Tail: extra item count + 21B rows binding ground items to a
+		// special passive object ordinal, then specialFlag (1 = hell
+		// run), groupCount, recipientSlot (255 = solo).
+		var extras = extraItems ?? Array.Empty<(byte,uint,uint,uint)>();
+		PutU8(list, (byte)extras.Length);
+		foreach (var extra in extras)
+		{
+			PutU8(list, extra.Item1);
+			Wire.PutU32(list, extra.Item2);
+			Wire.PutU32(list, extra.Item3);
+			Wire.PutU32(list, extra.Item4);
+			Wire.PutU16(list, 0); PutU8(list, 0);
+			Wire.PutU16(list, 0); Wire.PutU16(list, 0); PutU8(list, 0);
+		}
+		PutU8(list, hellFlag ? (byte)1 : (byte)0);
+		PutU8(list, 0);
 		PutU8(list, byte.MaxValue);
 		return list.ToArray();
 	}
@@ -12951,6 +13018,23 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		{
 			Wire.PutStr(list, s);
 			Wire.PutU32(list, v);
+		}
+		return list.ToArray();
+	}
+
+	public static byte[] PartyRealtime(IReadOnlyList<(uint Id, byte Stamina, byte Slot)> members)
+	{
+		// 95JP PartyPackets.Realtime row: uid U16 + stamina U8 + 0 + slot U8,
+		// plus this client's sixth raw byte (110cn N153 consumes 6B/row).
+		List<byte> list = new List<byte>();
+		list.Add((byte)Math.Min(members.Count, 4));
+		foreach (var m in members.Take(4))
+		{
+			Wire.PutU16(list, (ushort)m.Id);
+			list.Add(m.Stamina);
+			list.Add(0);
+			list.Add(m.Slot);
+			list.Add(0);
 		}
 		return list.ToArray();
 	}

@@ -19,6 +19,7 @@ public static class QuestCollectionDrops {
      Catalog.Value.Values.SelectMany(q=>q.Rules).Select(r=>(long)r[4]).ToHashSet());
  // Shonan tickets are [quest] stacks from Jun's shop rather than monster drops.
  internal static bool IsQuestItem(long item)=>item is 4726 or 4727 or 10002609 or GoldenDreamCN.Ticket || DropItems.Value.Contains(item);
+
  public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
  public static Definition Get(uint quest)=>Catalog.Value.GetValueOrDefault(quest);
  public static Dictionary<long,long> Required(Definition q) {

@@ -17,7 +17,7 @@ public sealed partial class GameServer
         internal readonly byte[] Request = request;
         internal readonly DateTimeOffset PreviousEntry = session.DungeonEnteredAt;
         internal readonly int Character = session.Selected!.Id;
-        internal bool Committed, Denied, Closed;
+        internal bool Committed { get; set; } internal bool Denied, Closed;
     }
 
     private readonly AsyncLocal<GuideRetry?> _guideRetry = new();

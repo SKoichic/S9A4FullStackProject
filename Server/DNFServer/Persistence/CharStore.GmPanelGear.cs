@@ -70,6 +70,7 @@ public sealed partial class CharStore
                 ability=rule!=null?(prior?.Packed??0u):0u,family=rule?.Type.ToString(),
                 light,lightValues=light&&prior!=null&&prior.Item==id&&RemodelCN.ValidLight(prior.Packed)
                     ?prior.Bytes().Take(3).Select(b=>(int)b).ToArray():[],
+
                 choices=rule==null?[]:Enumerable.Range(1,255).Where(n=>rule.Valid((uint)n)).Select(n=>new{id=n,best=(int)rule.Master((uint)n)}).ToArray(),
                 ozma,link,material=gear.Fusion?.Item,options=linked?PanelBytes(gear.Fusion!.Options):[],active,
                 partner=active&&link==2?AmalgamationCN.PanelPartner(gear.Fusion!.Item,worn.Values):0u,

@@ -15,6 +15,7 @@ public sealed partial class GameServer {
   if (s.RiftVisit is {} visit && visit.InPillarRoom(s)) return visit.Actors;
   if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Monsters(s,s.MapId);
   if (s.DungeonId==WeeklyRift.Dungeon) return WeeklyRift.Placements(s);
+
   if (s.Expedition is {} expedition && expedition.Matches(s)) return expedition.Placements(s.MapId);
   if (s.Grave is {} grave && grave.Matches(s)) return grave.Actors;
   if (s.GoldenDream is {} dream && dream.Matches(s)) return dream.Actors;
@@ -51,6 +52,7 @@ public sealed partial class GameServer {
  {
   if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Map(s,map,dead);
   if (s.DungeonId==WeeklyRift.Dungeon && map==s.MapId) return WeeklyRift.Map(s,dead);
+
   if (s.Expedition is {} expedition && expedition.Matches(s) && map==s.MapId) return expedition.Map(s);
   if (s.Grave is {} grave && map==s.MapId && grave.Matches(s)) return grave.Map();
   if (s.GoldenDream is {} dream && map==s.MapId && dream.Matches(s)) return dream.Map(s);
@@ -151,7 +153,11 @@ public sealed partial class GameServer {
     if(op==72)await SendAsync(p.Stream,p,1,72,new byte[]{1,1,body[1]},"oculus-complete-return72");
     SetChannelEntryTown(p);p.PreDungeonTown=p.Town;p.PreDungeonArea=p.Area;p.PreDungeonX=p.X;p.PreDungeonY=p.Y;p.PreDungeonDir=p.Dir;
     p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Oculus=null;p.Evildom=null;p.PlayerDead=false;p.ChannelEntryAreaPending=true;
-    await SpecialDispatchAsync(p,remote,42,Array.Empty<byte>());p.DungeonId=p.MapId=0;p.AutoCardDue=default;p.SettlementStarted=p.SettlementPublished=false;
+    // Whole-party return under the party gate: suppress the case-42
+    // auto-leave hook (it would re-acquire the gate and deadlock).
+    p.SuppressPartyAutoLeave=true;
+    try{await SpecialDispatchAsync(p,remote,42,Array.Empty<byte>());}finally{p.SuppressPartyAutoLeave=false;}
+    p.DungeonId=p.MapId=0;p.AutoCardDue=default;p.SettlementStarted=p.SettlementPublished=false;
     await SendDungeonCountsAsync(p.Stream,p);
    }
    _log.Write($"DIAG oculus-complete-return party={s.PartyId} members={party.Length} quota-preserved");return true;

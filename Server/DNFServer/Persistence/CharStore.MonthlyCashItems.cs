@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -18,6 +19,9 @@ public sealed partial class CharStore
         490710134=>106043, 490706390=>106044, 490710136=>106045,
         490710138=>106047, 490710139=>106048, _=>0
     };
+
+    // Basket form of CommitMonthlyCashBag: reserve the account's monthly
+    // purchase inside an existing CommitService transaction.
     private static DevilService? ReserveMonthlyCashBag(DevilService current,CashShopCatalog.Offer offer,
         int quantity,long now)
     {
@@ -34,6 +38,26 @@ public sealed partial class CharStore
             string.CompareOrdinal(prior,month)>=0) return null;
         purchases[product]=month;
         return current with {MonthlyCashPurchases=purchases};
+    }
+    private CharRow? CommitMonthlyCashBag(CharRow row,CashShopCatalog.Offer offer,
+        int quantity,long now,string paid)
+    {
+        uint product=MonthlyCashProduct(offer.Item);
+        if (product==0 || quantity!=1 || offer.Count!=1 ||
+            !CashShopCatalog.TryGet(product,out var catalog) || offer!=catalog ||
+            product>=106045 && !GiftCatalog.Contains(offer.Item)) return null;
+        var at=DateTimeOffset.FromUnixTimeSeconds(now);
+        var month=CashShopMonth(at);
+        return CommitService(row,at,current =>
+        {
+            if (month!=CashShopMonth(DateTimeOffset.UtcNow)) return null;
+            var purchases=current.MonthlyCashPurchases is { } old
+                ? new Dictionary<long,string>(old) : new Dictionary<long,string>();
+            if (purchases.TryGetValue(product,out var prior) &&
+                string.CompareOrdinal(prior,month)>=0) return null;
+            purchases[product]=month;
+            return new ServiceEdit(current with {MonthlyCashPurchases=purchases},paid);
+        });
     }
 
     // 106044 actually gives the permanent 490706390. Do not treat it
@@ -134,5 +158,61 @@ public sealed partial class GameServer
         Wire.PutU32(ack,(uint)item);
         await SendAsync(stream,s,1,44,ack.ToArray(),"monthly-supply44");
         await SendCraftChangesAsync(stream,s,before);
+    }
+
+    // 宇尤的黄金成长胶囊 490710140 是 [jumping lv]：右键走 C507
+    // USE_STACKABLE_ACTION action=193（19B [U16 slot][U8 0][U32 0]
+    // [U32 193][U32 arg][U32 0]，2026-12-25 實測 slot=65 落
+    // ticket507-badbody 無回覆）。此前只有 C44 入口。經驗沿用
+    // [levelUpByTable] 1 85 95：Lv85 以下在賽麗亞旅館使用直達
+    // Lv95 起點經驗，不超級；ACK507 8B 同故事簿/凝視禮盒。
+    internal static bool TryParseCapsuleAction193(byte[] body,out ushort slot)
+    {
+        slot=0;
+        if(body==null || body.Length!=19 || body[2]!=0
+            || BitConverter.ToUInt32(body,3)!=0
+            || BitConverter.ToUInt32(body,7)!=193
+            || BitConverter.ToUInt32(body,15)!=0) return false;
+        slot=BitConverter.ToUInt16(body,0);
+        return true;
+    }
+
+    private async Task<bool> HandleCapsuleAction193Async(Stream stream,GameSession s,byte[] body)
+    {
+        if(!TryParseCapsuleAction193(body,out ushort slot)) return false;
+        var before=s.Selected;
+        var item=before!=null && CurrentPlayer(s)
+            ? CharStore.GetInventory(before).FirstOrDefault(i=>i.Slot==slot) : default;
+        if(item.ItemId!=490710140) return false;
+        bool inn=s.Town==38 && s.Area==1;
+        var after=inn && s.Phase=="Town"
+            ? _store.UseMonthlySupply(before!,slot,490710140) : null;
+        if(before==null || after==null)
+        {
+            _log.Write($"DIAG capsule193-rejected char={before?.Id} slot={slot} level={before?.Level} town={s.Town} area={s.Area} phase={s.Phase}");
+            await SendTicket507FailAsync(stream,s,slot,193);
+            await ActivityFeedbackAsync(stream,s,
+                before!=null && before.Level>85
+                    ? "黄金成长胶囊 · 仅限 85 级以下角色使用，胶囊已保留。"
+                    : !inn || s.Phase!="Town"
+                    ? "黄金成长胶囊 · 请在赛丽亚旅馆内使用，胶囊已保留。"
+                    : "黄金成长胶囊 · 暂时无法使用，请检查道具锁和有效期，胶囊已保留。");
+            return true;
+        }
+        ApplyTicketRow(s,after);
+        _log.Write($"DIAG capsule193-ok char={after.Id} slot={slot} level={before.Level}->{after.Level}");
+        var ack=new byte[8];
+        ack[0]=1;
+        BitConverter.GetBytes(slot).CopyTo(ack,1);
+        BitConverter.GetBytes(193u).CopyTo(ack,4);
+        await SendAsync(stream,s,1,507,ack,"capsule193-507");
+        await SendCraftChangesAsync(stream,s,before);
+        if(after.Level!=before.Level)
+        {
+            await SendAdventureLevelAsync(stream,s);
+            await UpdateAdventureProgressAsync(stream,s);
+        }
+        await ActivityFeedbackAsync(stream,s,$"黄金成长胶囊 · 已成长到 {after.Level} 级。");
+        return true;
     }
 }

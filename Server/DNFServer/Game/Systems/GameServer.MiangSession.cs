@@ -9,7 +9,7 @@ public sealed partial class GameServer
     {
         s.MiangPlacedSlot = -1;
         s.MiangPlacedOwner = 0;
-        s.MiangPreview = null;
+        s.MiangPreview = null!;
         s.MiangFundingPrice = 0;
     }
 

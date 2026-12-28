@@ -109,16 +109,6 @@ public sealed partial class GameServer
         if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,reason.TrimEnd('。')+"。本次未扣点券。");
     }
 
-    // 03001C45 handles one sale, then 03001C66 compares total and completed.
-    // Preserve request order even for identical commodity numbers.
-    private async Task SendPurchaseRowsAsync(Stream stream,GameSession s,uint[] products)
-    {
-        int total=products.Length==1 ? 0 : products.Length;
-        for (int i=0;i<products.Length;i++)
-            await SendAsync(stream,s,1,64,Packets.CashShopPurchased(products[i],total,total==0 ? 0 : i+1),
-                "buy-cerashop64-purchased");
-    }
-
     private static bool SpecialPurchase(uint id, long item)
     {
         if (id is 100494 or 105773 or ElfResolveOrb.Product or 9002484 or 101098 or 102046 or 102531

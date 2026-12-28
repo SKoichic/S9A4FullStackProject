@@ -258,6 +258,7 @@ public sealed partial class CharStore
         return row with { StateJson = root.ToJsonString() };
     }
 
+
     // For older states, an earlier recorded fatigue day also dates the
     // completed list. Keep undated history until the next known reset.
     private static bool ResetDailyQuests(JsonObject root, string today)
@@ -283,7 +284,7 @@ public sealed partial class CharStore
     // Entry requirements and the accepted quests share one saved character
     // update. A failed check or a changed character therefore costs nothing.
     internal CharRow PrepareQuestDungeon(CharRow row, uint dungeon, int difficulty, EpicQuests.Entry rule,
-        ActivityControl activities, bool privilege=false, bool ringStone=false)
+        ActivityControl activities, bool privilege=false, bool ringStone=false, bool hiddenAssault=false)
     {
         if (row == null) return null;
         var now = DateTimeOffset.UtcNow;
@@ -318,6 +319,12 @@ public sealed partial class CharStore
             if (dungeon == DaybreakDungeon)
             {
                 var next = SpendDaybreakEntry(state,now);
+                if (next == null) return null;
+                state = next;
+            }
+            if (IsAssault(dungeon))
+            {
+                var next = SpendAssaultEntry(state,now,hiddenAssault);
                 if (next == null) return null;
                 state = next;
             }

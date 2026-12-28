@@ -36,10 +36,26 @@ public sealed partial class CharStore
             if (goal>0) return (uint)(goal-SeriesWins(row,id));
             if (id is 4742 or 4744)
             {
-                int grade=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
-                return grade >= (id==4742 ? 1 : 2) ? 0u : 1u;
+                // 4742 要決鬥9級、4744 要8級。段位枚舉 0=10級、1=9級、
+                // 2=8級，數值越大段位越高。真實 duel_grade（新角色至尊1、
+                // GM 調整、真人決鬥）與單人對練旗標任一達標即完成；
+                // 只認單人旗標會讓已是至尊1的角色永遠卡在未完成。
+                int need=id==4742 ? 1 : 2;
+                int solo=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
+                return solo >= need || GetDuel(row).Grade >= need ? 0u : 1u;
             }
-            if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)>=30 ? 0u : 1u;
+            // 4745 原文「将30点决斗胜点交给鹰吉」: 收集物道具2的客戶端
+            // 計數就是 NOTI37 的決鬥勝點(面板顯示 5000/30)。真實勝點、
+            // 背包道具2、單人對練保留獎章三者合計達30即可交付; 只認
+            // 後兩者會讓勝點5000的角色永遠卡在未完成。
+            if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)
+                +GetDuel(row).WinPoint>=30 ? 0u : 1u;
+            // 風雲兒三段條件是 9-bit 打包計數：自動加點 | 連續技<<9 | 壓制<<18。
+            // 單人對練全勝同時達成連續技與壓制兩段，自動加點單獨登記。
+            if (SoulTournament.Chain(id)>0)
+                return (AutoAllocated(row,id) ? 0u : 1u) |
+                    (DrillWon(row,id) || TrainingStageDone(row,id,1) ? 0u : 1u<<9) |
+                    (DrillWon(row,id) || TrainingStageDone(row,id,2) ? 0u : 1u<<18);
             return DrillWon(row,id) ? 0u : 1u;
         }
         if (QuestCatalog.ReadyOnAccept(id)) return GetAcceptedQuests(row).Contains(id) ? 0u : 1u;
@@ -167,11 +183,17 @@ public sealed partial class CharStore
         var inventory = GetInventory(row);
         var costs = PetProgress.Cost(id) ?? ExpertJobs.Cost(id) ?? (NpcQuests.Handles(id) ? NpcQuests.Items(id)
             : QuestCollectionDrops.Get(id)?.Requirements ?? Array.Empty<int>());
+        int winPointCost=0;
         if (id==4745)
         {
             if (costs is not [2,30]) return null;
+            // 扣除順序: 單人保留獎章先抵, 其次背包道具2, 不足部分
+            // 扣真實決鬥勝點(原版交付30勝點)。合計不足整筆拒絕。
             int owed=30-ReservedMedals(row);
-            costs=owed==0 ? Array.Empty<int>() : new[]{2,owed};
+            int bag=(int)Math.Min(QuestCollectionDrops.Held(row,2),owed);
+            winPointCost=owed-bag;
+            if (GetDuel(row).WinPoint<winPointCost) return null;
+            costs=bag==0 ? Array.Empty<int>() : new[]{2,bag};
         }
         int gold = GetGold(row);
         if (!ConsumeQuestItems(row, inventory, costs, ref gold)) return null;
@@ -255,7 +277,14 @@ public sealed partial class CharStore
         if (id == SirocoStory.Quest) (root["story_map_ready"] as JsonObject)?.Remove(id.ToString());
         if (id == BoardAirshipQuest) root.Remove("quest_airship_used");
         if (SoulTournament.Drill(id)) (root["solo_duel_drills"] as JsonObject)?.Remove(id.ToString());
-        if (id==4745) root.Remove("duel_4745");
+        if (SoulTournament.Chain(id)>0) { (root["solo_duel_autoadd"] as JsonObject)?.Remove(id.ToString());
+            (root["solo_duel_combo"] as JsonObject)?.Remove(id.ToString());
+            (root["solo_duel_suppress"] as JsonObject)?.Remove(id.ToString()); }
+        if (id==4745)
+        {
+            root.Remove("duel_4745");
+            if (winPointCost>0) root["duel_win_point"]=GetDuel(row).WinPoint-winPointCost;
+        }
         if (id==2674) root["solo_duel_tp"]=2; // single-player rule, not a PVF quantity
         if (TitleBook.Handles(id) && !TitleBook.PlanSectionMail(root,id,completed)) return null;
         MarkGuideReward(root, id);
@@ -377,8 +406,10 @@ public sealed partial class CharStore
         for (int i = 0; i < rewards.Count; i++)
         {
             var (item, count) = rewards[i];
-            bool gear = Gear(item);
-            if (!PlaceInBag(row, inventory, item, count, out var receipt, gear: gear))
+            bool gear = Gear(item) && !IsPetTabItem(item);
+            // Pets/eggs/artifacts/food go to the pet tab; a full pet tab
+            // fails the hand-in so the quest and its reward are retained.
+            if (!PlaceGrant(row, ref state, inventory, item, count, out var receipt, gear: gear))
             {
                 // The local inventory already includes the part that fitted. Only count
                 // remaining single pieces, including both copies of a paired weapon.
@@ -393,7 +424,7 @@ public sealed partial class CharStore
                 }
                 return false;
             }
-            if (LockedInBag(row,receipt.Slot)) return false;
+            if (!IsPetTabItem(item) && LockedInBag(row,receipt.Slot)) return false;
         }
         var received = WriteReceivedItems(row, state, inventory);
         if (received == null) return false;

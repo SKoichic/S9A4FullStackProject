@@ -173,6 +173,7 @@ public sealed partial class CharStore
                 since, TeamProgress(state, rows), members, collection, rows.Length,
                 state.LoginDay, state.LoginDays, state.Purchases ?? new Dictionary<int,int>(), state.Record,
                 levels, best);
+
         }
     }
 

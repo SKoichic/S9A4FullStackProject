@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -21,12 +22,15 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
          PrivilegeOnly.TryGetValue((town,area),out region)) &&
         !region.Walkable.Any(b=>x>=b.X && x<=b.X+b.Width && y>=b.Y && y<=b.Y+b.Height);
 
-    internal bool Allowed(CharRow row,int stage=0)
+    internal bool Allowed(CharRow row,int stage=0,IReadOnlyCollection<uint>? areaUnlocks=null)
     {
         if(Dir>7 || X<=0 || Y<=0 || !Regions.TryGetValue((Town,Area),out var rule) ||
            row.Level<rule.Level || !rule.Walkable.Any(b=>X>=b.X && X<=b.X+b.Width && Y>=b.Y && Y<=b.Y+b.Height))
             return false;
-        return rule.Quest==0 || QuestCatalog.HasRoad(stage,Town,Area,rule.Quest) || QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest);
+        return rule.Quest==0 || QuestCatalog.HasRoad(stage,Town,Area,rule.Quest) ||
+            QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest) ||
+            areaUnlocks?.Contains(rule.Quest)==true;
+
     }
 
     // FIX-0010. etc/seriaroom/seriaroomwarpinfo.etc supplies the exit for each
@@ -97,12 +101,33 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    // new_Elvengard.map places the default exit around (622,196), inside
+    // the 571,172,210,80 landing zone (native C36 can round down a pixel).
+    // C623 need not report the last step into the doorway. Match the arrival
+    // instead, only on the first departure from an ordinary login room.
+
+    // new_Elvengard.map places the default exit around (622,196), inside
+    // the 571,172,210,80 landing zone (native C36 can round down a pixel).
+    // C623 need not report the last step into the doorway. Match the arrival
+    // instead, only on the first departure from an ordinary login room.
+    private void ResolveLoginRoomExit(GameSession s,uint fromTown,uint fromArea,byte[] body)
+    {
+        if (!s.InLoginRoom || fromTown!=38 || fromArea!=1 || s.Town!=38 || s.Area!=0 ||
+            s.X is <570 or >781 || s.Y is <171 or >252 ||
+            body.Length>=20 && BitConverter.ToUInt32(body,16) is not (0 or uint.MaxValue) ||
+            s.Phase!="Town" || s.Selected is not {} row || !CurrentPlayer(s) ||
+            !CharStore.IsTutorialFinished(row) || TownResume.Read(row) is not {} last ||
+            !CanUseTownResume(s,last.Town) || last.SeriaExit(row,AccelerationRoadStage(s,row)) is not {} exit) return;
+
+        s.Town=exit.Town; s.Area=exit.Area; s.X=exit.X; s.Y=exit.Y; s.Dir=exit.Dir;
+        _log.Write($"DIAG login-room-exit char={row.Id} town={s.Town}/{s.Area} xy={s.X},{s.Y}");
+    }
+
     private bool CanUseTownResume(GameSession s,uint town) =>
         LoginChannelType(s)==22 && s.SpecialRunKind==0 &&
         (!BladeSongRestricted(s) || BladeSongRestrictions.TownAllowed(town));
 
     // 049021E0 特意排除 38。153 只含与 38 相同的本版文字，无街区或入口。
-    private const uint ElvenSign=153;
     private static readonly TownResume ElvenExit=new(38,0,622,196,5);
 
     private TownResume SeriaDestination(GameSession s)

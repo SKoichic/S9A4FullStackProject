@@ -21,26 +21,17 @@ public sealed partial class CharStore
         if (mail == 0 || expires <= now || gold < 0 || cera < 0) return null;
         string prefix = $"{mail}/{created}/";
         var state = row.StateJson;
-        var original=JsonNode.Parse(state);
-        var stored=original?["mail_receipts"];
+        var stored=JsonNode.Parse(state)?["mail_receipts"];
         if(stored!=null && stored is not JsonObject)return null;
         var receipts=stored as JsonObject ?? new JsonObject();
-        // Do not copy every live receipt when only a few keys need pruning.
-        List<string>? expired=null;
-        foreach (var entry in receipts)
+        foreach (var entry in receipts.ToArray())
             if (entry.Value is JsonValue value && value.TryGetValue<long>(out var until) && until <= now)
-                (expired??=new List<string>()).Add(entry.Key);
-        if (expired!=null)
-            foreach (string key in expired) receipts.Remove(key);
-        var bagStarted = DateTimeOffset.UtcNow;
+                receipts.Remove(entry.Key);
         var inv = GetInventory(row);
         int gearSlot=-1;
         bool bagChanged = false;
-        // This plan only reads lock and expiry fields. Receipt edits are
-        // confined to their sibling object and never affect slot selection.
-        JsonObject? placementSnapshot=original as JsonObject;
         List<TalismanItem>? stones=null;
-        List<(long Item, long Count)>? adventure = null;
+        var adventure = new List<(long Item, long Count)>();
         foreach (var (index,item,count,raw) in attachments)
         {
             issue=(item,0,"请核对附件资料或数量");
@@ -54,7 +45,7 @@ public sealed partial class CharStore
                 return null;
             }
             if (AdventureRules.Currency(item) != TeamCurrency.None)
-                (adventure ??= new()).Add((item, count));
+                adventure.Add((item, count));
             else if (JadeInventory.IsJade(item) || JadeInventory.IsCompass(item))
             {
                 if (count != 1) return null;
@@ -98,22 +89,23 @@ public sealed partial class CharStore
                 { issue=(item,0,"请检查装扮栏空位及职业要求");return null; }
                 state=updated;
             }
-            else if (MailPetSlot(item))
-            {
-                if (mailGear!=null || raw!=null || AddPetMail(row with{StateJson=state},item,(int)count) is not {} updated)
-                { issue=(item,0,"请检查宠物栏对应分页的空位和数量");return null; }
-                state=updated;
-            }
             else if (MedalDaphne.Dedicated(item))
             {
                 var plan = PlanMedal(row with { StateJson = state },item,count);
                 if (plan.State==null) { issue=(item,0,"请检查勋章或守护珠栏的空位与叠加上限"); return null; }
                 state = plan.State;
             }
+            else if (IsPetTabItem(item))
+            {
+                if (mailGear!=null) return null;
+                var planned = PlanPetTabItem(state,row,item,count,out _);
+                if (planned==null) { issue=(item,0,"请检查宠物栏空位与叠加上限"); return null; }
+                state = planned;
+            }
             else
             {
                 if(mailGear!=null&&(mailGear.Item!=item||!EditableGear(item)||count!=1||gearSlot!=-1))return null;
-                if (!PlaceInBagCore(row,inv,item,count,out var placed,ref placementSnapshot,quickFirst:true,gear:mailGear!=null))
+                if (!PlaceInBag(row,inv,item,count,out var placed,quickFirst:true,gear:mailGear!=null))
                 {
                     int tab=BagRange(row,item).Start;
                     issue=(item,tab,tab==65 ? "请检查该栏和快捷栏的空位、锁定格及叠加上限"
@@ -133,7 +125,7 @@ public sealed partial class CharStore
         if (bagChanged)
         {
             var next = WriteReceivedItems(row,state,inv);
-            if (next == null || CrossedBagExpiry(row,bagStarted,inv)) return null;
+            if (next == null) return null;
             state = next;
         }
         if (gold > 0 || cera > 0)
@@ -147,8 +139,6 @@ public sealed partial class CharStore
             if (cera>int.MaxValue-GetCera(row)) { issue=(0,0,"领取后点券余额会超过上限"); return null; }
             if (gold > 0) state = WithGold(state,GetGold(row)+(int)gold);
             if (cera > 0) state = WithCera(state,GetCera(row)+(int)cera);
-            var credited = row with { StateJson=state };
-            if (GetGold(credited)!=GetGold(row)+gold || GetCera(credited)!=GetCera(row)+cera) return null;
             receipts[prefix+"wallet"] = expires;
         }
         var root = JsonNode.Parse(state)!.AsObject();
@@ -159,12 +149,7 @@ public sealed partial class CharStore
         }
         root["mail_receipts"] = receipts.DeepClone();
         if(stones!=null)root["talisman_inventory"]=JsonSerializer.SerializeToNode(stones);
-        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds()>=expires)
-        {
-            issue=(0,0,"邮件已过期，本次未领取");
-            return null;
-        }
-        if (adventure is { Count: > 0 })
+        if (adventure.Count!=0)
         {
             issue=(adventure[0].Item,0,"冒险团入账未完成，请检查余额上限后重试");
             return CommitAdventureRewards(row,root.ToJsonString(),adventure);
@@ -174,8 +159,112 @@ public sealed partial class CharStore
     }
 
     internal sealed record PurchasedItem(CharRow Row, int Slot, long Count, bool IsNew, long Timestamp,
-        bool RefreshBag=false);
+        bool RefreshBag = false);
+    internal static bool ShopPetEgg(long item) => item is 63022 or 100330837;
 
+    // Pet-tab items live in pet_inventory, not the main bag: consumables
+    // (food 24, rename card 25, 26) stack in food slots 216-271 with the
+    // serial field as stack count, artifacts take slots 160-215 and
+    // creatures/eggs slots 0-159. The generic bag path used to drop shop
+    // purchases of pet food into the quickbar instead.
+    // Unified classification: every creature (growth-table Known or
+    // equipment-kinds [creature] only), egg, artifact and pet consumable
+    // belongs to pet_inventory. The old Known-only test let kinds-only
+    // creatures fall into the main bag on paths that did check.
+    internal static bool IsPetTabItem(long item) =>
+        GiftCatalog.IsCreatureConsumable(item) || GiftCatalog.IsCreatureArtifact(item) ||
+        GiftCatalog.IsCreature(item);
+
+    // Generic grant shared by quest rewards, dungeon loot and NPC/exchange
+    // shops: pet-tab items plan into pet_inventory (threading the working
+    // state), everything else into the main bag list. False means the
+    // destination tab cannot hold it; callers abort the whole transaction
+    // so nothing is charged, consumed or lost.
+    internal static bool PlaceGrant(CharRow row, ref string state,
+        List<(int Slot,long ItemId,long Count)> inv, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant, bool gear = false, bool quickFirst = false)
+    {
+        if (IsPetTabItem(item))
+        {
+            var planned = PlanPetTabItem(state,row,item,count,out grant);
+            if (planned == null) return false;
+            state = planned;
+            return true;
+        }
+        return PlaceInBag(row,inv,item,count,out grant,quickFirst:quickFirst,gear:gear);
+    }
+
+    internal static bool PlaceGrant(CharRow row, ref JsonObject root,
+        List<(int Slot,long ItemId,long Count)> inv, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant, bool gear = false, bool quickFirst = false)
+    {
+        string state = root.ToJsonString();
+        if (!PlaceGrant(row,ref state,inv,item,count,out grant,gear,quickFirst)) return false;
+        root = JsonNode.Parse(state)!.AsObject();
+        return true;
+    }
+
+    // Plans only against the supplied state; returns the updated state or
+    // null when the item is not a pet-tab item or the tab cannot hold it.
+    internal static string? PlanPetTabItem(string state, CharRow row, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant)
+    {
+        grant = (-1,0,false);
+        if (count is <= 0 or > int.MaxValue || item is <= 0 or > uint.MaxValue) return null;
+        var pets = PetInventory.Read(row with { StateJson = state });
+        if (pets.Select(p=>p.Slot).Distinct().Count() != pets.Count) return null;
+        if (GiftCatalog.IsCreatureConsumable(item))
+        {
+            int at = pets.FindIndex(p=>PetInventory.IsFoodSlot(p.Slot) && p.Item==(uint)item);
+            if (at >= 0)
+            {
+                long total = (long)pets[at].Serial + count;
+                if (total > int.MaxValue) return null;
+                grant = (pets[at].Slot,total,false);
+                pets[at] = pets[at] with { Serial = (uint)total };
+            }
+            else
+            {
+                int slot = FirstFreeSlot(pets.Select(p=>p.Slot).ToHashSet(),216,271);
+                if (slot < 0) return null;
+                grant = (slot,count,true);
+                pets.Add(new PetItem(slot,(uint)item,(uint)count));
+            }
+        }
+        // IsCreatureArtifact excludes creatures, so pets/eggs below
+        // can never land in artifact slots 160-215.
+        else if (GiftCatalog.IsCreatureArtifact(item))
+        {
+            var used = pets.Select(p=>p.Slot).ToHashSet();
+            for (long i = 0; i < count; i++)
+            {
+                int slot = FirstFreeSlot(used,160,215);
+                if (slot < 0) return null;
+                used.Add(slot);
+                pets.Add(new PetItem(slot,(uint)item,1u));
+                if (i == 0) grant = (slot,1,true);
+            }
+        }
+        else if (GiftCatalog.IsCreature(item))
+        {
+            var used = pets.Select(p=>p.Slot).ToHashSet();
+            uint serial = pets.Where(p=>PetInventory.IsCreatureSlot(p.Slot))
+                .Select(p=>p.Serial).DefaultIfEmpty(0u).Max();
+            for (long i = 0; i < count; i++)
+            {
+                int slot = FirstFreeSlot(used,0,159);
+                if (slot < 0 || serial == uint.MaxValue) return null;
+                used.Add(slot);
+                pets.Add(PetProgress.New(slot,(uint)item,++serial));
+                if (i == 0) grant = (slot,1,true);
+            }
+        }
+        else return null;
+        try { return PetInventory.Write(state,pets); }
+        catch (InvalidDataException) { return null; }
+    }
+    // Plan one cash-shop line (inventory, currency, per-character stamps) without
+    // saving, so a basket of several lines can be committed as one order.
     // A single C64 line can contain several packs. Keep the usual one-slot
     // receipt whenever it fits. Otherwise, plan the whole order in the local
     // bag and ask the caller to refresh all changed slots. No partial commit.
@@ -217,16 +306,6 @@ public sealed partial class CharStore
         }
         return true;
     }
-    internal static bool ShopPetEgg(long item) => item is 63022 or 100330837;
-    internal PurchasedItem? PurchaseItem(CharRow row, CashShopCatalog.Offer offer, int quantity,
-        int expansion, int cargo, bool avatar, int period, int ability, long now, out string reason)
-    {
-        var plan=PlanCashLine(row,offer,quantity,expansion,cargo,avatar,period,ability,now,out reason);
-        if (plan==null) return null;
-        reason="订单未保存，请检查限购条件后重试。";
-        var saved=SaveCashOrder(row,plan.Row,[(offer,quantity)],now);
-        return saved==null ? null : plan with {Row=saved};
-    }
 
     private PurchasedItem? PlanCashLine(CharRow row, CashShopCatalog.Offer offer, int quantity,
         int expansion, int cargo, bool avatar, int period, int ability, long now, out string reason)
@@ -235,17 +314,8 @@ public sealed partial class CharStore
         if (quantity is < 1 or > 32 || offer.Cera <= 0 || offer.Cera > GetCera(row)/quantity) return null;
         string state = row.StateJson;
         (int Slot,long Count,bool IsNew) grant = (-1,0,false);
-        bool refreshBag=false;
-        if (!avatar && offer.Item==CharacterRenameCard)
-        {
-            if (PostgresUp || expansion>=0 || cargo>=0 || offer.Count!=1 ||
-                !CashShopCatalog.TryGet(100902,out var published) || published!=offer ||
-                CharacterRenameLimit(row,quantity,now)!=null) return null;
-            var pending=JsonNode.Parse(state)!.AsObject();
-            pending[PendingNameKey]=true;
-            state=pending.ToJsonString();
-        }
-        else if (expansion >= 0)
+        bool refreshBag = false;
+        if (expansion >= 0)
         {
             if (quantity != 1 || expansion >= 3 || GetExpansionStage(row) != expansion) return null;
             state = WithExpansionStage(state, expansion+1);
@@ -259,46 +329,30 @@ public sealed partial class CharStore
         {
             // Store choices and purchase dates per copy, including identical styles.
             var items = GetAvatarInventory(row);
-            var used = new HashSet<int>(items.Count);
-            foreach (var existing in items)
-                if (!used.Add(existing.Slot)) return null;
+            var used = items.Select(i=>i.Slot).ToHashSet();
+            if (used.Count != items.Count) return null;
             int last = LastAvatarSlot(row);
-            int nextSlot = 0;
             for (int i = 0; i < quantity; i++)
             {
-                int slot = FirstFreeSlot(used,nextSlot,last);
-                if (slot < 0) { reason="装扮栏空位不足。";return null; }
-                nextSlot = slot + 1;
+                int slot = FirstFreeSlot(used,0,last);
+                if (slot < 0) { reason="装扮栏空位不足。"; return null; }
+                used.Add(slot);
                 items.Add((slot,offer.Item,period,now,1,ability));
                 if (i == 0) grant = (slot,1,true);
             }
             state = WithAvatarInventory(state,items);
         }
-        else if (ShopPetEgg(offer.Item))
+        else if (IsPetTabItem(offer.Item))
         {
-            // HatchPet resolves egg identity and slot from pet_inventory only.
-            if (offer.Count!=1 || PetProgress.Definition((uint)offer.Item) is not {Egg:true,Output:>0})
+            // Eggs, artifacts and pet consumables (food, rename cards) belong
+            // to pet_inventory; HatchPet and feeding resolve them there only.
+            if (offer.Count <= 0 || offer.Count > int.MaxValue/quantity) return null;
+            if (ShopPetEgg(offer.Item) &&
+                (offer.Count!=1 || PetProgress.Definition((uint)offer.Item) is not {Egg:true,Output:>0}))
                 return null;
-            var pets=PetInventory.Read(row);
-            var used = new HashSet<int>(pets.Count);
-            uint serial = 0;
-            foreach (var pet in pets)
-            {
-                used.Add(pet.Slot);
-                if (PetInventory.IsCreatureSlot(pet.Slot) && pet.Serial > serial) serial = pet.Serial;
-            }
-            int nextSlot = 0;
-            for(int i=0;i<quantity;i++)
-            {
-                int slot=FirstFreeSlot(used,nextSlot,159);
-                if(slot<0) { reason="宠物栏空位不足。";return null; }
-                if(serial==uint.MaxValue)return null;
-                nextSlot = slot + 1;
-                pets.Add(PetProgress.New(slot,(uint)offer.Item,++serial));
-                if(i==0)grant=(slot,1,true);
-            }
-            try { state=PetInventory.Write(state,pets); }
-            catch(InvalidDataException) { return null; }
+            var planned = PlanPetTabItem(state,row,offer.Item,offer.Count*quantity,out grant);
+            if (planned == null) { reason="宠物栏空位不足。"; return null; }
+            state = planned;
         }
         else
         {
@@ -307,23 +361,22 @@ public sealed partial class CharStore
             if (MedalDaphne.Dedicated(offer.Item))
             {
                 var medal = PlanMedal(row,offer.Item,count);
-                if (medal.State == null) { reason="请检查勋章栏的空位和锁定状态。";return null; }
+                if (medal.State == null) return null;
                 grant = (medal.Slot,medal.NewCount,medal.IsNew);
                 state = medal.State;
             }
             else
             {
-                var started=DateTimeOffset.UtcNow;
                 var inv = GetInventory(row);
                 if (!PlaceShopStacks(row,inv,offer.Item,count,out grant,out refreshBag,quickFirst:true))
                 {
                     reason=BagRange(row,offer.Item).Start switch
-                        {
-                            9 => "请检查装备栏空位。",
-                            65 => "请检查消耗品栏和快捷栏的空位、叠放上限和锁定状态。",
-                            121 => "请检查材料栏的空位、叠放上限和锁定状态。",
-                            _ => "请检查对应物品栏的空位、叠放上限和锁定状态。"
-                        };
+                    {
+                        9 => "请检查装备栏空位。",
+                        65 => "请检查消耗品栏和快捷栏的空位、叠放上限和锁定状态。",
+                        121 => "请检查材料栏的空位、叠放上限和锁定状态。",
+                        _ => "请检查对应物品栏的空位、叠放上限和锁定状态。"
+                    };
                     return null;
                 }
                 if (FatiguePotions.CashShop(offer.Item))
@@ -340,10 +393,9 @@ public sealed partial class CharStore
                         return null;
                     buys[key]=day;
                     state=root.ToJsonString();
-                    reason="购买未完成，请核对商品和角色状态。";
                 }
                 var next = WriteReceivedItems(row,state,inv);
-                if (next == null || CrossedBagExpiry(row,started,inv)) return null;
+                if (next == null) return null;
                 state = next;
             }
         }
@@ -355,4 +407,19 @@ public sealed partial class CharStore
         if (GetCera(row with {StateJson=paid}) != balance) return null;
         return new PurchasedItem(row with {StateJson=paid},grant.Slot,grant.Count,grant.IsNew,now,refreshBag);
     }
+
+    internal PurchasedItem? PurchaseItem(CharRow row, CashShopCatalog.Offer offer, int quantity,
+        int expansion, int cargo, bool avatar, int period, int ability, long now, out string reason)
+    {
+        var plan=PlanCashLine(row,offer,quantity,expansion,cargo,avatar,period,ability,now,out reason);
+        if (plan==null) return null;
+        reason="订单未保存，请检查限购条件后重试。";
+        var saved = WeeklyCashBag(offer.Item)
+            ? CommitWeeklyCashBag(row,offer,quantity,now,plan.Row.StateJson)
+            : MonthlyCashProduct(offer.Item)!=0
+            ? CommitMonthlyCashBag(row,offer,quantity,now,plan.Row.StateJson)
+            : CommitCharacterState(row,plan.Row.StateJson);
+        return saved == null ? null : plan with {Row=saved};
+    }
+
 }

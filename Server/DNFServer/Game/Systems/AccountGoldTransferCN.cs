@@ -1,6 +1,7 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -86,5 +87,6 @@ public sealed partial class GameServer
         BitConverter.GetBytes(result.Balance).CopyTo(ack,1);
         await SendAsync(stream,s,1,op,ack,"account-gold-transfer");
         await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(saved)),"account-gold-wallet");
+        foreach(var viewer in _online.Values.Where(v=>CurrentPlayer(v)&&v.Account==s.Account&&v.Phase=="Town").ToArray())await SendToSessionAsync(viewer,0,13,AccountCargo13(viewer),"account-cargo-gold-shared13");
     }
 }

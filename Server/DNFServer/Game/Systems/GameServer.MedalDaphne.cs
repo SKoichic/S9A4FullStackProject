@@ -122,6 +122,20 @@ public sealed partial class GameServer {
            };
        }
    }
+   else if (npc==EmpireArenaCN.Npc || shop==EmpireArenaCN.Shop)
+   {
+       bool counter=npc==EmpireArenaCN.Npc && shop==EmpireArenaCN.Shop;
+       bool replay=counter && GoodsReplay(s,before.Id,21,body);
+       if(counter && !replay && InEmpireArena(s) &&
+          Math.Abs((long)s.X-153)<=180 && Math.Abs((long)s.Y-253)<=100)
+           result=_store.BuyEmpireArenaItem(before,item,qty);
+       if(result!=null) GoodsReplay(s,before.Id,21,body,true);
+       else if(replay) purchaseFailure="这笔购买已经完成，未重复扣款或扣除材料。";
+       else purchaseFailure=EmpireArenaCN.Goods(item)
+           ? "贝雅特丽齐 · 请核对频道、距离、兑换材料、道具锁、限购次数和背包空间。未扣材料。"
+           : "贝雅特丽齐 · 该商品暂不可兑换，未扣材料。";
+
+   }
    else if (LevelShops.InForestShop(npc,shop) && ForestFestival.Find(item) is {} offer)
    {
        forest=offer;
@@ -229,6 +243,11 @@ public sealed partial class GameServer {
   ack.Add(0);
   await SendAsync(stream,s,1,21,ack.ToArray(),"npc-buy21");
   await SendCraftChangesAsync(stream,s,before);
+  if(CharStore.IsPetTabItem(result.Item)){
+      await SendPetsAsync(stream,s);
+      await SendItemMain13Async(stream,s);
+      await ActivityFeedbackAsync(stream,s,"宠物物品已放入宠物栏。");
+  }
   int ceraAdded=CharStore.GetCera(result.Row)-CharStore.GetCera(before);
   if(ceraAdded>0)
   {

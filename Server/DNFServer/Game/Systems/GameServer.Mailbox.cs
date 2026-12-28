@@ -10,16 +10,15 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    // Reuse only the read-only state. Receipt lifetime is evaluated for this request.
-    internal static HashSet<string>? LiveMailReceiptKeys(CharRow row,long now)
+    internal static HashSet<string>? LiveMailReceiptKeys(CharRow row, long now)
     {
-        if (!ReadState(row.StateJson).RootElement.TryGetProperty("mail_receipts",out var receipts) ||
-            receipts.ValueKind!=JsonValueKind.Object) return null;
-        HashSet<string>? keys=null;
+        if (!ReadState(row.StateJson).RootElement.TryGetProperty("mail_receipts", out var receipts) ||
+            receipts.ValueKind != JsonValueKind.Object) return null;
+        HashSet<string>? keys = null;
         foreach (var entry in receipts.EnumerateObject())
-            if (entry.Value.ValueKind==JsonValueKind.Number &&
-                entry.Value.TryGetInt64(out long until) && until>now)
-                (keys??=new HashSet<string>(StringComparer.Ordinal)).Add(entry.Name);
+            if (entry.Value.ValueKind == JsonValueKind.Number &&
+                entry.Value.TryGetInt64(out long until) && until > now)
+                (keys ??= new HashSet<string>(StringComparer.Ordinal)).Add(entry.Name);
         return keys;
     }
 }
@@ -34,14 +33,12 @@ public sealed partial class GameServer
         internal ImmediateMailSaveException() : base("邮件未能保存，本次未寄出。") { }
     }
 
-    // Caller holds _auctionLock and has only appended to this mailbox.
-    // Roll back the current letter, never a previously persisted delivery.
-    private static void RestoreQueuedMail(AuctionState state,(int Count,ulong NextId) previous,string? receipt=null)
+    private static void RestoreQueuedMail(AuctionState state, (int Count, ulong NextId) previous, string? receipt = null)
     {
-        if (state.Mails.Count>previous.Count)
-            state.Mails.RemoveRange(previous.Count,state.Mails.Count-previous.Count);
-        state.NextId=previous.NextId;
-        if (receipt!=null) state.StoryCardDeliveries.Remove(receipt);
+        if (state.Mails.Count > previous.Count)
+            state.Mails.RemoveRange(previous.Count, state.Mails.Count - previous.Count);
+        state.NextId = previous.NextId;
+        if (receipt != null) state.StoryCardDeliveries.Remove(receipt);
     }
 
     private static bool MailHasValue(AuctionMail m) => !m.Claimed &&
@@ -54,7 +51,7 @@ public sealed partial class GameServer
     {
         int repaired=AlignOnlineLetters(st,row,now);
         if (!row.StateJson.Contains("\"mail_receipts\"",StringComparison.Ordinal)) return repaired;
-        if (CharStore.LiveMailReceiptKeys(row,now) is not {} keys) return repaired;
+        if (CharStore.LiveMailReceiptKeys(row, now) is not {} keys) return repaired;
         foreach (var m in st.Mails)
         {
             if (!IsRecipient(m,row.Id,row.AccountId,now) || m.Claimed) continue;

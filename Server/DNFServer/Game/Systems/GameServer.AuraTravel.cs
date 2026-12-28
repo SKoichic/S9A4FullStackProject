@@ -109,6 +109,7 @@ public sealed partial class GameServer
         }
         s.SeriaWarpTown=0;
         s.Town=landing.Town;s.Area=landing.Area;s.X=landing.X;s.Y=landing.Y;s.Dir=landing.Dir;
+
         RememberPublicTown(s);
         await SendAsync(stream,s,1,462,Packets.Ack(),"aura-travel462");
         await TownBurstAsync(stream,s);

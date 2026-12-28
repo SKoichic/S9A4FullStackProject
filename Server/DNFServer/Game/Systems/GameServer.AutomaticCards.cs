@@ -1,13 +1,10 @@
-﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
+using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace FreshRoot;
 // fix-card-shared-round: 翻牌是全队共享一套牌，不是每人各翻各的。
 // 一个队伍共用一个 SettlementCardRound（成员、每人奖励、谁翻了哪张、截止时间）。
 // 某人翻了一张牌（手动 op71 / 超时自动翻 / 离开结算时补翻），都要立刻把“谁翻了哪张”
 // 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
 public sealed class SettlementCardRound {
- public readonly GameSession[] Members;
- // C7 可在同一连接重选角色。结算的角色序号固定，旧牌位不能读取新角色的奖励。
- internal readonly ushort[] CharacterIds;
  internal Dictionary<int,(uint Item,uint Count)[]>? DisplayItems(
      Func<GameSession,(uint Item,uint Count)[]> select,bool skipEmpty=false)
  {
@@ -22,6 +19,8 @@ public sealed class SettlementCardRound {
   }
   return skipEmpty && !any ? null : rows;
  }
+ public readonly GameSession[] Members;
+ internal readonly ushort[] CharacterIds;
  public readonly Dictionary<int,uint> Rewards;
  internal readonly Dictionary<int,uint> DaybreakCounts = new();
  internal readonly Dictionary<int,uint> HopeCounts = new();
@@ -29,7 +28,9 @@ public sealed class SettlementCardRound {
  internal readonly HashSet<int> FieldCardMail = new();
  internal readonly HashSet<int> PublishedRaidLoot = new();
  public readonly Dictionary<int,uint> Gold;
- public const int PaidCost=4000;
+ // Lower-row flip is free for everyone (same effect as black diamond):
+ // N35 shows 0 and ClaimPaidCard deducts 0 gold/cera, reward still granted.
+ public const int PaidCost=0;
  public readonly Dictionary<int,uint> PaidRewards;
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
@@ -39,7 +40,7 @@ public sealed class SettlementCardRound {
 public sealed partial class GameServer {
  private static bool NoOrdinaryCard(GameSession s) => s.MiangRun!=null || s.SpecialRunKind==6 ||
      EmpireArenaCN.Dungeon(s.DungeonId) ||
-     StoryEntry.NoResultCard(s.DungeonId) || SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) ||
+     StoryEntry.NoResultCard(s.DungeonId) ||
      s.SpecialRunKind==7 && !ExileRun.Final(s.DungeonId);
  // All fifteen normal, guide and solo Exile scripts say [gold card use] 0.
  private static bool NoPaidCard(GameSession s) => s.SpecialRunKind==7 || NoOrdinaryCard(s) || StoryEntry.AeternaNormalBoss(s.DungeonId) ||
@@ -68,7 +69,7 @@ public sealed partial class GameServer {
   if(!s.SettlementStarted)return;
   foreach(var member in CardMembers(s).Where(p=>p.PlayerDead&&p.CardRound==s.CardRound&&MiangRunState.SameCell(s,p)&&p.Phase=="Dungeon"&&p.MapId==s.MapId&&p.DungeonId==s.DungeonId)){
    member.PlayerDead=false;
-   foreach(var viewer in CardMembers(s).Where(p=>p.CardRound==s.CardRound&&p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
+   foreach(var viewer in CardMembers(s).Where(p=>p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
     await SendToSessionAsync(viewer,0,32,PlayerLife32(member),"settlement-free-revive32");
    _log.Write($"DIAG settlement-free-revive char={member.Selected.Id} dungeon={s.DungeonId} coins=unchanged");
   }
@@ -84,16 +85,7 @@ public sealed partial class GameServer {
   return new[]{s};
  }
  private int CardMemberSlot(GameSession s)=>Array.IndexOf(CardMembers(s),s);
- private byte[] BuildCardLayout(GameSession s){
-  var party=CardMembers(s);var b=new List<byte>{1};
-  for(int i=0;i<8;i++){
-   // 仍在本轮才发当前疲劳，已离场按既有空位值保留原槽序。
-   ushort fatigue=i<party.Length && (s.CardRound==null || party[i].CardRound==s.CardRound) &&
-       party[i].Selected is {} row ? (ushort)CharStore.GetFatigue(row) : ushort.MaxValue;
-   Wire.PutU16(b,fatigue);
-  }
-  return b.ToArray();
- }
+ private byte[] BuildCardLayout(GameSession s){var party=CardMembers(s);var b=new List<byte>{1};for(int i=0;i<8;i++)Wire.PutU16(b,i<party.Length?(ushort)CharStore.GetFatigue(party[i].Selected):ushort.MaxValue);return b.ToArray();}
  private byte[] BuildCardOwners(GameSession s)=>EncodeCardOwners(s,null);
  private byte[] EncodeCardOwners(GameSession s,GameSession? viewer){
   var party=CardMembers(s);var b=new List<byte>{1};
@@ -137,8 +129,23 @@ public sealed partial class GameServer {
   EnsureCardRound(s);
   bool paid=body.Length==2&&body[0]==1;int card=body[^1];
   if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-paid-unavailable71");return;}}
-  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-unavailable71");return;}
+  else if(!await ClaimFreeCardAsync(stream,s,"manual",card,linkPaid:true)){await SendAsync(stream,s,1,71,CardRejection(22),"card-unavailable71");return;}
   await SendCardOwnersAsync(stream,s);
+ }
+ // Linked flip: flipping upper card N also flips lower card N for free.
+ // Returns the lower index to claim, or -1 when it must not be claimed:
+ // already revealed (manual lower flip first / earlier link), no lower row
+ // on this map, that lower slot already taken by a teammate, or bad index.
+ // ClaimPaidCardAsync additionally guards with PaidCardRevealed and the
+ // paid-card receipt, so the reward can never be granted twice.
+ internal static int LinkedPaidIndex(int freeCard,bool paidRevealed,bool noPaidCard,bool paidSlotTaken)=>
+  freeCard is >=0 and <=3 && !paidRevealed && !noPaidCard && !paidSlotTaken ? freeCard : -1;
+ private async Task ClaimLinkedPaidCardAsync(Stream stream,GameSession s,int card,string reason){
+  int linked=LinkedPaidIndex(card,s.PaidCardRevealed,NoPaidCard(s),
+   s.CardRound?.PaidOwners.ContainsKey(card)==true);
+  if(linked<0){_log.Write($"DIAG paid-card-linked-skip char={s.Selected?.Id} card={card} reason={reason} revealed={s.PaidCardRevealed}");return;}
+  bool ok=await ClaimPaidCardAsync(stream,s,linked);
+  _log.Write($"DIAG paid-card-linked char={s.Selected?.Id} card={linked} reason={reason} ok={ok} cost={SettlementCardRound.PaidCost}");
  }
  private async Task<bool> ClaimPaidCardAsync(Stream stream,GameSession s,int card){
   if(NoPaidCard(s))return false;
@@ -159,15 +166,15 @@ public sealed partial class GameServer {
   var available=Enumerable.Range(0,4).Where(i=>!round.FreeOwners.ContainsKey(i)).ToArray();
   return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
  }
- private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1,bool nativeRaid=false){
+ private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1,bool nativeRaid=false,bool linkPaid=false){
   // All nine conquest DGN disable reward cards. C46 handles the separate
   // sequence reward. A late C71 or timer must not create a generic card receipt.
-  if(EmpireArenaCN.Dungeon(s.DungeonId) || SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId))
+  if(EmpireArenaCN.Dungeon(s.DungeonId))
   {s.AutoCardDue=default;return false;}
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
    // Reveal them once without granting again or moving an already chosen card.
-   if(s.FreeCardIndex>=0)return requested<0||requested==s.FreeCardIndex;
+   if(s.FreeCardIndex>=0){if(requested>=0&&requested!=s.FreeCardIndex)return false;if(linkPaid)await ClaimLinkedPaidCardAsync(stream,s,s.FreeCardIndex,reason);return true;}
    EnsureCardRound(s);
    int reveal=requested<0?PickRandomFreeCard(s.CardRound):requested;
    if(reveal<0||reveal>3||s.CardRound.FreeOwners.ContainsKey(reveal))return false;
@@ -175,6 +182,7 @@ public sealed partial class GameServer {
       ? s.Selected : _store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>(),checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
    if(goldRow==null)return false;ApplyTicketRow(s,goldRow);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(goldRow)),"settle-card-gold14");
    s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
+   if(linkPaid)await ClaimLinkedPaidCardAsync(stream,s,reveal,reason);
    return true;
   }
   if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||(!s.CardLayoutReady && !(nativeRaid && ModernFlipReady(s)))||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
@@ -228,7 +236,9 @@ public sealed partial class GameServer {
   if(raidCard || grantList.Any(p=>p.Item1==CharStore.SongId))
    await SyncRaidSongsAsync(stream,s);
   if(raidCard && ModernFlipReady(s))await PublishModernFlipAsync(stream,s);
-  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");return true;
+  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");
+  if(linkPaid)await ClaimLinkedPaidCardAsync(stream,s,card,reason);
+  return true;
  }
  private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){
   // Idle socket ticks must use the same serialization as incoming card requests.
@@ -241,12 +251,24 @@ public sealed partial class GameServer {
   if(s.Expedition!=null || s.ExpeditionView!=null) await ExpeditionClockAsync(stream,s);
   if(s.Land!=null){await LandClockAsync(stream,s);return;}
   if(s.SoulRush!=null){await SoulRushClockAsync(stream,s);return;}
+  // 祭壇/悲嘆專用結算播完自動回城：同95JP第三段後伺服器主動返城，
+  // 只是不等60秒。獎勵結算時已入帳，走既有C42回城流程切場景。
+  if(s.SettlementAutoReturnDue!=default && now>=s.SettlementAutoReturnDue){
+   object? run=s.SettlementAutoReturnRun;
+   s.SettlementAutoReturnDue=default; s.SettlementAutoReturnRun=null;
+   if(s.Phase=="Dungeon" && s.SettlementPublished && run!=null &&
+      (s.Altar==run || s.Grief==run)){
+    _log.Write($"DIAG settlement-auto-return char={s.Selected?.Id} dungeon={s.DungeonId}");
+    await DispatchCoreAsync(stream,s,"settlement-auto-return",42,Array.Empty<byte>());
+    return;
+   }
+  }
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;
   foreach(var member in CardMembers(s)){
    if(member.CardRound!=round||member.FreeCardIndex>=0||!member.CardLayoutReady||member.AutoCardDue==default||now<member.AutoCardDue||member.Phase!="Dungeon")continue;
-   changed|=await ClaimFreeCardAsync(member.Stream,member,"timeout");
+   changed|=await ClaimFreeCardAsync(member.Stream,member,"timeout",linkPaid:true);
   }
   if(changed)await SendCardOwnersAsync(stream,s);
  }
@@ -257,8 +279,17 @@ public sealed partial class GameServer {
  // 自己会跳过），奖励走现有翻牌逻辑，翻完立刻把“谁翻了哪张”同步给全队（op71）。
  private async Task ClaimFreeCardOnExitAsync(Stream stream,GameSession s,string reason){
   if(EmpireArenaCN.Dungeon(s.DungeonId))return;
-  if(s.FreeCardIndex>=0||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return;
+  // Upper already flipped but the linked lower flip failed earlier (e.g.
+  // inventory full): retry it once on exit so the free reward is not lost.
+  if(s.FreeCardIndex>=0){
+   if(!s.PaidCardRevealed&&s.SettlementPublished&&s.Phase=="Dungeon"&&s.Selected!=null){
+    s.CardLayoutReady=true;await ClaimLinkedPaidCardAsync(stream,s,s.FreeCardIndex,reason);
+    if(s.PaidCardRevealed)await SendCardOwnersAsync(stream,s);
+   }
+   return;
+  }
+  if(!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return;
   s.CardLayoutReady=true;
-  if(await ClaimFreeCardAsync(stream,s,reason))await SendCardOwnersAsync(stream,s);
+  if(await ClaimFreeCardAsync(stream,s,reason,linkPaid:true))await SendCardOwnersAsync(stream,s);
  }
 }

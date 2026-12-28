@@ -82,6 +82,7 @@ public sealed partial class CharStore {
    }
   }
   return CommitCharacterState(row,compass?JadeInventory.WriteCompassState(row.StateJson,result):JadeInventory.WriteState(row.StateJson,result));
+
  }
  public CharRow SortTalismanInventory(CharRow expected,uint order){
   if(expected==null||order!=0)return null;

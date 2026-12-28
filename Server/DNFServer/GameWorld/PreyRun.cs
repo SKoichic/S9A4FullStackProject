@@ -11,6 +11,7 @@ public sealed partial class PreyRun {
  public const int DailyEntryCap = 1;
  public const int WeeklyClearCap = 2;
  public const int WeeklyEntryCap = WeeklyClearCap; // Legacy callers of the public constant.
+
  public const int MinLevel = 95;
  public const int MemberMax = 12;
  public const int TotalSeconds = 3600;

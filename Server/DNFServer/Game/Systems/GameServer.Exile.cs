@@ -165,6 +165,7 @@ public sealed partial class GameServer
                 // 入场已提交。原生单人队可能复用本地队号，先撤下旧名单再建队。
                 await WithdrawCompanionForTransitionAsync(s);
 #endif
+
                 s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
                 _parties.SetCapacity(s.PartyId, 1);
             }

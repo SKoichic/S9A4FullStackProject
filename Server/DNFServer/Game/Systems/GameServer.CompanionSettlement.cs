@@ -42,7 +42,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleCompanionSettlementAsync(Stream stream,GameSession s,
         string remote,ushort op,byte[] body)
     {
-        if (!CompanionSettlementRun(s)) return false;
+        if (!CompanionSettlementRun(s) || CompanionSoloView(s)) return false;
         if (op==43)
         {
             // 旧房拾取晚到也必须回包。保留教学 7115 两个不在 GroundDrops 的固定金币。

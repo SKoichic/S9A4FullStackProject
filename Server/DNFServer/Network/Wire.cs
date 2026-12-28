@@ -109,6 +109,7 @@ public static class Wire
 
 	// 同一连接串行读取时可复用表头。返回的完整帧始终拥有独立数组。
 	internal static async Task<byte[]> ReadClientFrameBufferedAsync(Stream stream, byte[] head, CancellationToken ct)
+
 	{
 		await stream.ReadExactlyAsync(head.AsMemory(0, ClientFrameHeaderSize), ct);
 		int num = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(3));

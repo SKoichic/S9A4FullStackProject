@@ -13,14 +13,15 @@ public sealed partial class GameServer {
 #endif
  {
     s.PendingRoom = null;
-    if (s.SpecialRunKind != 0 || s.Expedition != null ||
+    if (s.SpecialRunKind != 0 || s.DungeonId == 7115 || s.Expedition != null ||
         s.Land != null || s.Grave != null || s.SoulRush != null || s.ForestRun != null ||
         packet.Length < 23 || packet[13] != 1 ||
         BitConverter.ToUInt32(packet, 14) != s.MapId || s.MapId == 0)
         return packet;
-    // N29 +2 = 2 means return from a layer. +13 independently controls
-    // reconstruction. Keep the loaded base room, including its one-shot
-    // ACTs, symbols, HP and actors. No reuse until C37 confirmed that cell.
+    // 极昼 213 → 214 → 215。53501 退回已加载的 53480 时保留退层标志，
+    // 复用原格以保留 scene_53501，避免重新执行开场 213 和清零动作。
+    // N29 +2 负责层切换，+13 独立控制是否重建房间。未完成首载仍发全量。
+    // 同一格由劇情層退回底層的任務都有這個問題，清單與 1.2 一致。
     bool sceneReturn = packet[2] == 2 && s.ActiveDungeonRoute is {} route &&
         route.Dungeon == s.DungeonId && route.Quest == s.SirocoChainQuest &&
         (route.Quest,s.DungeonId,s.MapId,packet[0],packet[1]) is
@@ -28,10 +29,20 @@ public sealed partial class GameServer {
             (3214,26,53530,0,2) or                    // 221 -> 222
             (3444,148,53654,3,2) or                   // 916 -> 917
             (3599,96,76114,1,0) or                    // 2404 -> 2405 -> 2406
-            (12147,291100432,292106830,1,2) or        // 1 HP: 14045 -> 14023 -> 14024
-            (12165,100000006,292106929,4,2) or        // 1 HP: 14042 -> 14046 -> 14047
+            (12147,291100432,292106830,1,2) or        // 14045 -> 14023 -> 14024
+            (12165,100000006,292106929,4,2) or        // 14042 -> 14046 -> 14047
             (12368,100000497,100001824,3,0);          // 13986 -> 13987
     if (packet[2] != 0 && !sceneReturn) return packet;
+    // 首房一定先載入過底層才會進劇情層。非首房可能先進劇情層，仍須下方 C37 登記。
+    if (sceneReturn && s.MapId is 53480 or 53530)
+    {
+        // 不依賴 LoadedRooms 登記: 首房 C37 時序未登記時完整包會重建房間、
+        // 重跑開場電影 213 無限循環。路由吻合即發 mode2/create0 快取包。
+        byte[] back = new byte[16];
+        Array.Copy(packet, back, 13);
+        back[15] = byte.MaxValue;
+        return back;
+    }
     var cell = (packet[0], packet[1]);
     if (!s.LoadedRooms.TryGetValue(cell, out uint loaded) || loaded != s.MapId)
     {
@@ -44,8 +55,7 @@ public sealed partial class GameServer {
     return revisit;
  }
 
- // Only a saved objective and an actual clear of the target in this
- // entry qualify. A pre-existing ready flag cannot open the forward door.
+ // 只認已存檔的目標，而且本次入場確實清掉目標房。上次留下的 ready 不能直接開門。
  private static bool ReachedStoryObjective(GameSession s) =>
   s.ActiveDungeonRoute is {} layout && SirocoQuestChain.HasLaterBoss(layout) &&
   layout.Quest==s.SirocoChainQuest && layout.Dungeon==s.DungeonId &&
@@ -55,8 +65,7 @@ public sealed partial class GameServer {
    CharStore.WisdomReady(row,layout.Quest));
 
  internal static bool StoryRoomCleared(GameSession s, uint map) {
-  // A real C39 may have closed the battle before the dying boss moved
-  // to its final layer. Preserve that win through the subsequent C45.
+  // 首領死亡後才切到最後的劇情層（3275、3581）。已成立的勝利要保留到該層。
   if(s.SettlementStarted && s.ActiveDungeonRoute is {} route &&
      route.Quest==s.SirocoChainQuest && route.Dungeon==s.DungeonId &&
      SirocoQuestChain.FinalBossLayer(route,map) && StoryRoomCleared(s,route.Boss))return true;
@@ -99,7 +108,7 @@ public sealed partial class GameServer {
    ApplyTicketRow(s,result.Row);
    await SendQuestInventoryChangesAsync(stream,s,before,result.Row);
    if(layout.Quest!=3692 || !await FinishStoryEventAsync(stream,s,3693)){
-    await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row,AccelerationRoadStage(s,result.Row)),"sub-clear-snapshot342",compressed:true);
+    await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row, AccelerationAreaUnlocks(s, result.Row)),"sub-clear-snapshot342",compressed:true);
     await SendAsync(stream,s,0,21,Packets.QuestList(result.Row.Level,QuestCatalog.Available(result.Row, Activities)),"sub-clear-next21");
    }
   } else {
@@ -139,6 +148,8 @@ public sealed partial class GameServer {
   // A late C35/C623 must actually put this character in the PVF destination.
   if(!SirocoQuestChain.RangeReached(s,pending.Quest))return;
   s.PendingStoryWalk=null;
+  // 冪等: 已 ready 不再重下 561/提示, 避免與 C33 競爭時劇情重入閃退。
+  if(CharStore.WisdomReady(s.Selected,pending.Quest))return;
   var saved=_store.SetWisdomReady(s.Selected,pending.Quest,true);
   if(saved==null){
    await ActivityFeedbackAsync(stream,s,"主线 · 到达记录未能保存，请重新走入任务地点。");
@@ -150,9 +161,21 @@ public sealed partial class GameServer {
   await ActivityTextAsync(stream,s,"主线 · 已到达任务地点，请按任务栏指引继续。");
  }
 
+ // 已 ready 的重複 C33 只回 ACK33: 再 SetWisdomReady+下發 561 會讓
+ // 客戶端劇情重入閃退 (2026-12-24 12383, RetryStoryWalk 先下 561 後 C33 再下)。
+ internal static bool SirocoRangeDupAckOnly(bool valid,bool accepted,bool alreadyReady)=>
+  valid && accepted && alreadyReady;
+
  private async Task HandleSirocoRangeAsync(Stream stream,GameSession s,uint quest,byte[] body){
   bool valid=CurrentPlayer(s) && body.Length==6 && body[0]==33 && body[1]==0 &&
       BitConverter.ToUInt16(body,2)==quest && body[4]==0 && body[5]==0;
+  if(SirocoRangeDupAckOnly(valid,s.AcceptedQuests.Contains(quest),
+      CharStore.WisdomReady(s.Selected,quest))){
+   if(s.PendingStoryWalk?.Quest==quest)s.PendingStoryWalk=null;
+   var dupAck=new List<byte>{1};Wire.PutU16(dupAck,(ushort)quest);Wire.PutU32(dupAck,0);
+   await SendAsync(stream,s,1,33,dupAck.ToArray(),"siroco-range-dup33");
+   return;
+  }
   bool reached=valid && SirocoQuestChain.RangeReached(s,quest);
   if(valid && StoryWalkStep(quest)){
    if(reached && s.PendingStoryWalk?.Quest==quest)s.PendingStoryWalk=null;
@@ -167,14 +190,20 @@ public sealed partial class GameServer {
  }
  private async Task<bool> HandleSirocoChainMoveAsync(Stream stream,GameSession s,byte[] body){
   var layout=s.ActiveDungeonRoute;if(layout==null||layout.Dungeon!=s.DungeonId)return false;
-  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||body.Length is not (64 or 100)||body[10]>1)return true;
-  // After N31 a late horizontal C45 must not invalidate the current
-  // room before C46 or the direct-return settlement. Preserve actual
-  // CHANGE MAP endings, including 2843 / 2863 and 425 / 2447.
+  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||body.Length is not (64 or 100)||body[10]>1){
+    // 靜默吞包會讓客戶端切換等待不解除; 回失敗清 pending。
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} phase={s.Phase} len={body.Length}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
+  // N31 之後遲到或重複的 C45 不能把玩家帶離結算房，否則 C46 對不上、收不到結算。
+  // 保留真正的結尾換層（2843/2863、425/2447）。
   bool storyWon=layout.Quest>0 && layout.Quest==s.SirocoChainQuest &&
       (s.SettlementStarted||s.SettlementPublished) && IsOrdinaryStory(s) &&
       SirocoQuestChain.IsEndRoom(layout,s.MapId);
-  if(storyWon && (body[10]==0 || SirocoQuestChain.FinalBossLayer(layout,s.MapId)))return true;
+  if(storyWon && (body[10]==0 || SirocoQuestChain.FinalBossLayer(layout,s.MapId))){
+    _log.Write($"DIAG chain-move45-after-win quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} layer={body[10]}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
   if(StoryScene.For(layout.Quest) is {} ending) {
    if(ending.Terminal>0 && (s.SettlementStarted||s.SettlementPublished||s.PlayerDead))return true;
    if(ending.Object>0 && body[10]==0 && (s.SettlementStarted||s.SettlementPublished))return true;
@@ -182,18 +211,27 @@ public sealed partial class GameServer {
   byte x=body[0],y=body[1],transition=0;SirocoQuestChain.Room target;
   if(body[10]==1){
    var here=SirocoQuestChain.CurrentRoom(layout,s);
-   if(here==null||here.X!=x||here.Y!=y)return true;
+   if(here==null||here.X!=x||here.Y!=y){
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} layer-from={x},{y}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+   }
    target=SirocoQuestChain.NextLayer(layout,here);
-   if(target==null)return true;
+   if(target==null){
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+   }
    transition=(byte)(target.Layer?1:2);
   }
   else target=layout.Rooms.FirstOrDefault(r=>r.X==x&&r.Y==y&&!r.Layer);
   if(target==null || (target.Id==s.MapId &&
-     !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target)))return true;
-  // A repeated C45 can wrap the last layer back to the fight (3508).
-  // Keep the confirmed ending for C46 and direct exit. Legitimate final
-  // changes (3275, 3581, 3984 and 3991) stay on an ending map.
-  if(storyWon && !SirocoQuestChain.IsEndRoom(layout,target.Id))return true;
+     !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target))){
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} to={x},{y}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
+  // 重複的換層要求會從最後一層繞回戰鬥層（3508）。
+  if(storyWon && !SirocoQuestChain.IsEndRoom(layout,target.Id)){
+    _log.Write($"DIAG chain-move45-after-win quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} target={target.Id}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
   if(EmpireArenaCN.Dungeon(s.DungeonId) && s.EmpireFight?.CanMove(s,target)!=true){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"dtt-room-denied45");return true;
   }
@@ -213,11 +251,6 @@ public sealed partial class GameServer {
   if(DarkDimensionCN.Selectable(s.DungeonId) &&
      (s.DarkRun is not {} dark || !DarkActive(s,dark) || !dark.CanMove(s,target))){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"dark-room-denied45");return true;
-  }
-  if(TimeRifts.Is(s.DungeonId) && (!TimeRifts.OnRoute(s) || s.PlayerDead ||
-     !TimeRifts.CanMove(s,layout,target) || !s.RiftVisit.MayLeave(s) ||
-     !await EnsureTimeRiftStoneSavedAsync(stream,s))){
-    await SendAsync(stream,s,1,45,Packets.Fail(20),"rift-denied45");return true;
   }
   if(layout.Quest==0 && PalaceAndMines.Is(s.DungeonId) && !PalaceAndMines.CanMove(s,layout,target)){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"palace-or-mine-room-denied45");return true;
@@ -245,11 +278,11 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,45,Packets.Fail(20),"ruby-room-denied45");return true;
   }
   if(!StoryRouteDoors.CanMove(s,layout,target)){
+    _log.Write($"DIAG story-door-denied45 char={s.Selected?.Id} dungeon={s.DungeonId} map={s.MapId} target={target.Id} chainQuest={s.SirocoChainQuest} routeQuest={layout.Quest} party={s.PartyId} fanout={s.PartyMoveFanout}");
     await SendAsync(stream,s,1,45,Packets.Fail(20),"story-room-door-denied45");return true;
   }
-  // A task marker in a normal room is not a free boss clear.
-  // Lock only the onward paths. Backtracking and leaving stay available.
-  if(SirocoQuestChain.HasLaterBoss(layout) &&
+  // 任務目標在中途房。只鎖往首領的路，回頭與離開不受影響；隊員跟隨隊長時放行。
+  if(!s.PartyMoveFanout && SirocoQuestChain.HasLaterBoss(layout) &&
      ((layout.Quest,target.Id) is (3560,92250 or 92249 or 92251) or
        (3649,91938 or 91936 or 91937) or (3753,76649)) &&
      !ReachedStoryObjective(s)){
@@ -272,10 +305,6 @@ public sealed partial class GameServer {
   if(!StoryFullClear.CanMove(s,target.Id)){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"story-full-clear-denied45");return true;
   }
-  if(GuildDungeonCN.Is(s.DungeonId) &&
-      (s.GuildVisit?.Matches(s)!=true || s.SettlementStarted || !GuildDungeonCN.CanMove(s,target.Id))){
-    await SendAsync(stream,s,1,45,Packets.Fail(20),"guild-room-denied45");return true;
-  }
   if(s.DungeonId==CharStore.HopeDungeon){
     var changed=s.Hope?.Advance(_store,s,target,DateTimeOffset.UtcNow);
     if(changed==null){
@@ -286,8 +315,9 @@ public sealed partial class GameServer {
       await SendAsync(stream,s,0,36,FatiguePacketFor(s),"hope-fatigue36");
     }
   }
-  if(s.DungeonId==WeeklyRift.Dungeon && (!BastetActive(s) || !WeeklyRift.CanMove(s,target))){
-    await SendAsync(stream,s,1,45,Packets.Fail(20),"bastet-room-denied45");return true;
+  if(GuildDungeonCN.Is(s.DungeonId) &&
+      (s.GuildVisit?.Matches(s)!=true || s.SettlementStarted || !GuildDungeonCN.CanMove(s,target.Id))){
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"guild-room-denied45");return true;
   }
   if(s.DungeonId==CharStore.RevelationDungeon && !Revelation.CanMove(s,target)){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"revelation-room-denied45");return true;
@@ -296,18 +326,14 @@ public sealed partial class GameServer {
     await SendAsync(stream,s,1,45,Packets.Fail(20),"watcher-room-denied45");return true;
   }
   s.MapId=target.Id;s.Room=Array.IndexOf(layout.Rooms,target);s.RoomKills.Clear();
-  // The clear can precede the final cutscene swap. A C46 or direct
-  // return between N29 and C37 still belongs to that same clear.
+  // 結算可能早於最後一次劇情換層，N29 與 C37 之間的 C46 或直接回城仍屬於這場通關。
   if(!storyWon || !SirocoQuestChain.IsEndRoom(layout,target.Id))s.Phase="DungeonSelect";
   s.KilledByMap.TryGetValue(target.Id,out var killed);
-  var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) :
-    s.DungeonId==WeeklyRift.Dungeon ? WeeklyRift.Map(s,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
+  var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
     layout.Quest==0 && transition==0 && s.DungeonId is (100000180u or 100000181u)
       ? await AssembleKnightVisitorAsync(s,target.Id,killed,()=>Packets.StartMap(target.Id,523124044u,killed))
       : Packets.StartMap(target.Id,523124044u,killed);
-  if(EmpireArenaCN.Dungeon(layout.Dungeon) || layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon) ||
-     (layout.Dungeon==77 && Packets.ManualHellGrid(layout)!=null &&
-      Packets.ReusedOrdinaryCell(layout.Dungeon,target.X,target.Y)==target.Id)){packet[0]=target.X;packet[1]=target.Y;}
+  if(EmpireArenaCN.Dungeon(layout.Dungeon) || layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon)){packet[0]=target.X;packet[1]=target.Y;}
   packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"siroco-chain-map29");return true;
  }

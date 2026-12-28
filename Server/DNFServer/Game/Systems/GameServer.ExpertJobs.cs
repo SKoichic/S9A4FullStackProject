@@ -132,7 +132,8 @@ public sealed partial class GameServer
         {
             s.ExpertStall=null;
             await SendQuestCharacterStateAsync(stream,s);
-            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved,AccelerationRoadStage(s,saved)),"expert-left342",compressed:true);
+            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved, AccelerationAreaUnlocks(s, saved), AccelerationRoadStage(s, saved)),"expert-left342",compressed:true);
+
             await SendAsync(stream,s,0,21,Packets.QuestList(saved.Level,QuestCatalog.Available(saved,Activities)),"expert-left21");
         }
         await SendExpertProgressAsync(stream,s,before);

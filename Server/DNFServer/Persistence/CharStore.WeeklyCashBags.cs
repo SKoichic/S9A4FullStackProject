@@ -13,6 +13,8 @@ public sealed partial class CharStore
     // type 101, per-account. The reset is Monday 06:00 Beijing.
     private static bool WeeklyCashBag(long item) => item is >=490710156 and <=490710160;
 
+    // Basket form of CommitWeeklyCashBag: reserve the account's weekly count
+    // inside an existing CommitService transaction without saving by itself.
     private static DevilService? ReserveWeeklyCashBag(DevilService current, CashShopCatalog.Offer offer,
         int quantity, long now)
     {
@@ -24,8 +26,6 @@ public sealed partial class CharStore
         if (quantity>limit) return null;
         var at=DateTimeOffset.FromUnixTimeSeconds(now);
         string week=ShopWeek(at);
-        // Apply the already planned inventory and currency only while the
-        // same character revision and the account's weekly limit are held.
         if (week!=ShopWeek(DateTimeOffset.UtcNow) ||
             string.CompareOrdinal(current.WeeklyBagWeek,week)>0) return null;
         var counts=current.WeeklyBagWeek==week && current.WeeklyBags is { } old
@@ -34,6 +34,32 @@ public sealed partial class CharStore
         if (bought<0 || bought>limit-quantity) return null;
         counts[offer.Item]=bought+quantity;
         return current with { WeeklyBagWeek=week, WeeklyBags=counts };
+    }
+
+    private CharRow? CommitWeeklyCashBag(CharRow row, CashShopCatalog.Offer offer,
+        int quantity, long now, string paid)
+    {
+        if (!WeeklyCashBag(offer.Item) || offer.Count!=1 || quantity<1 ||
+            !GiftCatalog.Contains(offer.Item)) return null;
+        uint product=(uint)(106051+offer.Item-490710156);
+        if (!CashShopCatalog.TryGet(product,out var catalog) || offer!=catalog) return null;
+        int limit=product<=106052 ? 2 : 1;
+        if (quantity>limit) return null;
+        var at=DateTimeOffset.FromUnixTimeSeconds(now);
+        string week=ShopWeek(at);
+        // Apply the already planned inventory and currency only while the
+        // same character revision and the account's weekly limit are held.
+        return CommitService(row,at,current =>
+        {
+            if (week!=ShopWeek(DateTimeOffset.UtcNow) ||
+                string.CompareOrdinal(current.WeeklyBagWeek,week)>0) return null;
+            var counts=current.WeeklyBagWeek==week && current.WeeklyBags is { } old
+                ? new Dictionary<long,int>(old) : new Dictionary<long,int>();
+            int bought=counts.GetValueOrDefault(offer.Item);
+            if (bought<0 || bought>limit-quantity) return null;
+            counts[offer.Item]=bought+quantity;
+            return new ServiceEdit(current with { WeeklyBagWeek=week, WeeklyBags=counts }, paid);
+        });
     }
 
     // [weekly delete item] 1, independent from Thursday items. The

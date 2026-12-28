@@ -12,8 +12,6 @@ namespace FreshRoot;
 // sent at character selection carry different data from the account table.
 internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bindings = null)
 {
-    // Opaque, per-character storage only. Preserve it even if shortcuts are
-    // compiled out. Native option messages use only Values and Bindings.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public System.Text.Json.JsonElement Companions { get; init; }
 
@@ -23,7 +21,34 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
     internal static bool ValidBindings(ReadOnlySpan<byte> text) =>
         text.Length is > 0 and < 0x578 && !text.Contains((byte)0);
 
-    // C198 writes one name, TAB, decimal key, LF per assigned action.
+    // C198 writes one name, TAB, decimal key, LF per action. Key 134 is
+    // the unbound sentinel. A profile with (almost) every action unbound
+    // is the poisoned state the client emits after a mid-scene N440 reset
+    // (observed 2026-12-23: normal 684-byte save, N440 echo, next save a
+    // 751-byte all-134 profile). Never persist or restore such a block:
+    // it wipes the client's native defaults. The one assigned line in the
+    // observed poisoned block was I96=13, so require a real profile to
+    // carry a meaningful number of assigned actions.
+    internal static int AssignedBindings(ReadOnlySpan<byte> text)
+    {
+        int assigned = 0;
+        while (!text.IsEmpty)
+        {
+            int end = text.IndexOf((byte)'\n');
+            if (end < 0) break;
+            var line = text[..end];
+            int tab = line.IndexOf((byte)'\t');
+            if (tab > 0 && tab < line.Length - 1 &&
+                !line[(tab+1)..].SequenceEqual("134"u8))
+                assigned++;
+            text = text[(end+1)..];
+        }
+        return assigned;
+    }
+
+    internal static bool UsableBindings(ReadOnlySpan<byte> text) =>
+        ValidBindings(text) && AssignedBindings(text) > 1;
+
     // A truncated final line is skipped by 032F06F3. Do not let a partial
     // save replace a working profile, or echo it as a reset.
     internal static bool CompleteBindingInput(ReadOnlySpan<byte> body)
@@ -46,14 +71,37 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
         return true;
     }
 
+    // System-settings module (user-supplied pr/system-settings): word98 is
+    // the aura-effect visibility switch. 0xFFFF is both "unset" and the
+    // client's refresh-request/template marker; it must never overwrite a
+    // real choice (0 = hidden) and is normalized to 1 (visible) on send.
+    internal const int AuraVisibleOffset = 196; // word98
+
+    internal static bool IsRefreshRequest(ReadOnlySpan<byte> block) =>
+        block.Length >= AuraVisibleOffset + 2 &&
+        BinaryPrimitives.ReadUInt16LittleEndian(block[AuraVisibleOffset..]) == ushort.MaxValue;
+
+    internal static bool AuraVisible(ReadOnlySpan<byte> block) =>
+        block.Length < AuraVisibleOffset + 2 ||
+        BinaryPrimitives.ReadUInt16LittleEndian(block[AuraVisibleOffset..]) is 1 or ushort.MaxValue;
+
+    internal static byte[] NormalizeValues(byte[] values)
+    {
+        if (!IsRefreshRequest(values)) return values;
+        var patched = values.ToArray();
+        patched[AuraVisibleOffset] = 1;
+        patched[AuraVisibleOffset + 1] = 0;
+        return patched;
+    }
+
     internal byte[] CharacterMessage() => Values is {Length:Size}
-        ? NativeGameOptions.Counted(Values) : S100LogBytes.Select376.ToArray();
+        ? NativeGameOptions.Counted(NormalizeValues(Values)) : S100LogBytes.Select376.ToArray();
 
     internal byte[] BindingMessage(int job)
     {
         // 0237294E -> 032EB9C0: Creator uses map 1. All other jobs use
         // map 0. Even an empty profile must initialize the correct map.
-        byte[] message = ValidBindings(Bindings)
+        byte[] message = UsableBindings(Bindings)
             ? NativeGameOptions.Counted(Bindings!,1) : S100LogBytes.Select440.ToArray();
         message[0] = job == 10 ? (byte)1 : (byte)0;
         return message;
@@ -73,6 +121,41 @@ internal sealed record NativeGameOptions
     internal NativeCharacterOptions Character(int id) =>
         Characters?.GetValueOrDefault(id) ?? new NativeCharacterOptions();
 
+    // Appearance flags (N343 body byte / roster tail offset 36):
+    // 0x04 base + awakening-stage bit (1->0x02, 2->0x20, 3->0x40)
+    // + 0x08 hide full avatar + 0x10 hide awakening avatar. Account block
+    // word1 = reported stage, word55 = full avatar visible,
+    // word74 = awakening avatar visible.
+    internal static byte SceneFlags(byte growType, ReadOnlySpan<byte> accountBlock)
+    {
+        int stage = ((growType >> 4) & 7) switch
+        {
+            3 => 3,
+            2 => 2,
+            _ => (growType & 0xF) != 0 ? 1 : 0
+        };
+        bool full = true, awakening = true;
+        if (accountBlock.Length >= 4)
+        {
+            int reported = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[2..]);
+            if (reported < stage) stage = reported;
+        }
+        if (accountBlock.Length >= 150)
+        {
+            full = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[110..]) != 0;
+            awakening = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[148..]) != 0;
+        }
+        int bits = stage switch { 3 => 0x40, 2 => 0x20, 1 => 0x02, _ => 0 };
+        if (!full) bits |= 0x08;
+        if (!awakening) bits |= 0x10;
+        return (byte)(0x04 | bits);
+    }
+
+    internal (byte Flags, bool Aura) AppearanceFor(CharRow row) =>
+        (SceneFlags(CharStore.GetGrowType(row),
+            Main is {Length:MainSize} ? Main : Array.Empty<byte>()),
+         NativeCharacterOptions.AuraVisible(Character(row.Id).Values ?? Array.Empty<byte>()));
+
     internal static byte[] Counted(byte[] data,int offset=0)
     {
         var msg = new byte[offset+sizeof(int)+data.Length];
@@ -84,32 +167,23 @@ internal sealed record NativeGameOptions
     // The UI orders texture Low/High/Auto, effects Low/Medium/High/Auto.
     // Do not convert "high" to the same number for both. Other slots remain
     // in the native order, including the 0x7fff marker for unspecified values.
-    private static bool ValidMain(ReadOnlySpan<byte> data) =>
-        data.Length == MainSize &&
-        BinaryPrimitives.ReadUInt16LittleEndian(data[2..]) is <= 4 or 0x7fff &&
-        BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is <= 2 or 0x7fff &&
-        BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is <= 3 or 0x7fff;
-
-    // Graphic combo 109 stores its item data in account short 1 (01FCE2D6).
-    // 0386FB20 / 03A83DA0 cap the display by the current actor, never by level.
-    // An unspecified slot retains its own bits from the stock template.
-    internal byte WithCareerEffect(byte flags,byte grow)
+    private static bool ValidMain(ReadOnlySpan<byte> data)
     {
-        if (!ValidMain(Main)) return flags;
-        // N2 0336D9FF / 0336B899 write inverted bits 3 and 4 back to options
-        // 55 and 74 for the local actor. N343 0305771C uses the same bits.
-        // Each checkbox is independent of combo 109, including when unset.
-        ushort fullBody=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(55*sizeof(short)));
-        if (fullBody==0) flags|=0x08;
-        else if (fullBody==1) flags&=0xf7;
-        ushort awakened=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(74*sizeof(short)));
-        if (awakened==0) flags|=0x10;
-        else if (awakened==1) flags&=0xef;
-        int requested=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(2));
-        if (requested==0x7fff) return flags;
-        int max=((grow>>4)&7) switch { 3=>3, 2=>2, _=>(grow&15)!=0 ? 1 : 0 };
-        int choice=Math.Min(requested,max);
-        return (byte)((flags&~0x62) | (choice switch {3=>0x40,2=>0x20,1=>2,_=>0}));
+        if (data.Length != MainSize ||
+            BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is not (<= 2 or 0x7fff) ||
+            BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is not (<= 3 or 0x7fff))
+            return false;
+        // A table that is mostly the 0x7fff "unspecified" marker is the
+        // poisoned echo of our own former all-0x7fff first-login message,
+        // not a real profile (a real one carries only a handful). Saving
+        // or restoring it pins every option -- including the skill
+        // cooldown-reminder HUD layout words -- to "unspecified", and the
+        // reminder icons never appear. Treat it as absent so the client
+        // regenerates defaults and uploads a real table via C197.
+        int unspecified = 0;
+        for (int i = 0; i < data.Length; i += 2)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(data[i..]) == 0x7fff) unspecified++;
+        return unspecified <= MainSize / 4;
     }
 
     // Each of the five quick phrases is a terminated local-encoding string.
@@ -132,14 +206,30 @@ internal sealed record NativeGameOptions
     // A first login uses the client's own default path at 032EFCC8.
     internal byte[] AccountMessage()
     {
-        byte[] message=new byte[MainSize+2*PageSize+16];
+        // No saved profile: send an empty main block so the client takes
+        // its own default path (032EFCC8) and uploads the result via
+        // C197. Never send an all-0x7fff table: the client echoes it back
+        // and every option, cooldown-reminder HUD included, stays pinned
+        // to "unspecified" forever.
+        bool hasMain = ValidMain(Main);
+        byte[] message=new byte[(hasMain ? MainSize : 0)+2*PageSize+16];
         var dst=message.AsSpan();
-        BinaryPrimitives.WriteInt32LittleEndian(dst,MainSize);
-        if (ValidMain(Main)) Main!.CopyTo(dst[4..]);
-        else
-            for (int i=4;i<MainSize+4;i+=2)
-                BinaryPrimitives.WriteInt16LittleEndian(dst[i..],short.MaxValue);
-        int pos=4+MainSize;
+        BinaryPrimitives.WriteInt32LittleEndian(dst,hasMain ? MainSize : 0);
+        if (hasMain)
+        {
+            Main!.CopyTo(dst[4..]);
+            // Partial 0x7fff "unspecified" words (left by the former
+            // all-0x7fff first-login table) leave the matching client
+            // option controls locked -- observed 2026-12-26: chat-window
+            // channel checkboxes would not toggle and guild lines were
+            // filed by the stale filter. Real profiles carry 0 in those
+            // slots, so normalize on send; the client uploads the result
+            // via C197 and it persists.
+            for (int i=4;i+1<4+MainSize;i+=2)
+                if (BinaryPrimitives.ReadUInt16LittleEndian(dst[i..])==0x7fff)
+                    BinaryPrimitives.WriteUInt16LittleEndian(dst[i..],0);
+        }
+        int pos=4+(hasMain ? MainSize : 0);
         foreach(byte[]? bytes in new[]{FirstPage,SecondPage})
         {
             BinaryPrimitives.WriteInt32LittleEndian(dst[pos..],PageSize);
@@ -179,7 +269,7 @@ internal sealed record NativeGameOptions
         NativeCharacterOptions changed;
         if (op==439 && block.Length==NativeCharacterOptions.Size && !block.SequenceEqual(old.Values))
             changed=old with { Values=block.ToArray() };
-        else if (op==198 && NativeCharacterOptions.ValidBindings(block) && !block.SequenceEqual(old.Bindings))
+        else if (op==198 && NativeCharacterOptions.UsableBindings(block) && !block.SequenceEqual(old.Bindings))
             changed=old with { Bindings=block.ToArray() };
         else return this;
         var next=Characters==null ? new Dictionary<int,NativeCharacterOptions>() : new(Characters);
@@ -251,33 +341,43 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),"select-440");
     }
 
-    // 0336AD2E and 0336B62E consume one appearance byte after the disguise
-    // and the following 18 bytes. Do this BEFORE variable names, equipment and pets.
-    private const int CareerEffectIndex=582+5+18;
-    private void WriteCareerEffect(byte[] template,CharRow? row)
+    // The client rebuilds its hotkey table while creating the town
+    // scene, wiping what SelectBurst sent, so resend the saved bindings
+    // after town entry (and after returning from a dungeon) or they do
+    // not stick. ONLY the bindings: native100 sends N173 once at login
+    // and N376 once before the skill sync, and never re-sends either
+    // mid-scene. Re-sending N173/N376 here (the earlier hotkey fix did)
+    // reinitializes the option manager and the character table after
+    // the scene is built, which kills the skill cooldown-reminder HUD:
+    // Alt+click in the skill window then registers nothing (the saved
+    // reminder list, character words 2..91, stayed all-0xffff) and no
+    // reminder icons appear above the skill bar. Same family as the
+    // N440-echo key-map poisoning below.
+    internal async Task RestoreNativeOptionsAsync(Stream stream,GameSession s,string tag)
     {
-        if (row==null || _store.PostgresUp || template.Length!=637) return;
-        template[CareerEffectIndex]=_store.ReadNativeOptions(row.AccountId)
-            .WithCareerEffect(template[CareerEffectIndex],template[156]);
+        if (_store.PostgresUp || !s.Authed || string.IsNullOrEmpty(s.Account) ||
+            !CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
+        var saved=_store.ReadNativeOptions(s.Account).Character(row.Id);
+        if (NativeCharacterOptions.UsableBindings(saved.Bindings))
+        {
+            await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
+            _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} bindings={saved.Bindings!.Length}");
+        }
+        // N343 appearance refresh is safe mid-scene (it is the post-save
+        // refresh packet), unlike N173/N376 above.
+        await SendAppearanceFlagsAsync(stream,s,tag+"-appearance343");
     }
 
-    // N343 (0307F726 -> 03057650) takes the scene actor's U16 and that same byte.
-    private async Task SendCareerEffectAsync(Stream stream,GameSession s,CharRow row,NativeGameOptions previous)
+    // N343: U16 character id + U8 appearance flags. Sent after a real
+    // account-settings save and on town entry so aura / awakening-effect
+    // switches take effect immediately without relogging.
+    private async Task SendAppearanceFlagsAsync(Stream stream,GameSession s,string tag)
     {
-        var saved=_store.ReadNativeOptions(row.AccountId);
-        byte flags=S100LogBytes.TownUserInfo637[CareerEffectIndex];
-        byte grow=CharStore.GetGrowType(row);
-        byte value=saved.WithCareerEffect(flags,grow);
-        if (value==previous.WithCareerEffect(flags,grow)) return;
-        byte[] message={(byte)row.Id,(byte)(row.Id>>8),value};
-        await SendAsync(stream,s,0,343,message,"career-effect343");
-        if (s.Phase!="Town") return;
-        foreach (var other in _online.Values.Where(p=>p!=s && p.KnownTownActors.ContainsKey(row.Id)).ToArray())
-        {
-            if (s.Selected?.Id!=row.Id || !CurrentPlayer(s)) return;
-            if (CurrentPlayer(other) && SharesTown(s,other))
-                await SendToSessionAsync(other,0,343,message,"peer-career-effect343");
-        }
+        if (!CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
+        var (flags, _) = _store.ReadNativeOptions(s.Account).AppearanceFor(row);
+        await SendAsync(stream,s,0,343,
+            new[]{(byte)(row.Id & 0xFF),(byte)((row.Id >> 8) & 0xFF),flags},tag);
+        _log.Write($"DIAG native-options-appearance char={row.Id} flags=0x{flags:X2}");
     }
 
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -288,13 +388,65 @@ public sealed partial class GameServer
             if (!CurrentPlayer(s)) return;
         }
         else if (op is 198 or 439 || s.Phase!="CharacterList" || s.NativeOptionsAccount!=s.Account) return;
+        // System-settings timing rules (pr/system-settings): 197/439 only
+        // persist once town-ready. During login/character-select the client
+        // pushes factory templates; persisting them overwrites the saved
+        // aura / awakening-effect choices with defaults.
+        if (op is 197 or 439 && s.Phase != "Town")
+        {
+            _log.Write($"DIAG native-options-deferred op={op} phase={s.Phase} body={body.Length}");
+            // 439 template: replay the stored block (only when it differs,
+            // to avoid a replay<->resave loop) so the rebuilt client option
+            // object picks up the saved aura/effect state.
+            if (op == 439 && s.Selected is {} deferredRow && body.Length > sizeof(int))
+            {
+                var stored = _store.ReadNativeOptions(s.Account).Character(deferredRow.Id);
+                if (stored.Values is {Length:NativeCharacterOptions.Size} values &&
+                    !values.AsSpan().SequenceEqual(body.AsSpan(sizeof(int))))
+                    await SendAsync(stream,s,0,376,stored.CharacterMessage(),"deferred-376");
+            }
+            return;
+        }
+        // 439 refresh request (word98=0xFFFF) is not a player choice: never
+        // persist it over a real value; reply with the normalized stored
+        // block. A real save (word98 0/1) gets no 376 echo -- echoing makes
+        // the client tear down the display component twice (crash).
+        if (op == 439 && body.Length > sizeof(int) &&
+            NativeCharacterOptions.IsRefreshRequest(body.AsSpan(sizeof(int))))
+        {
+            _log.Write($"DIAG native-options-refresh char={s.Selected?.Id}");
+            if (s.Selected is {} refreshRow)
+            {
+                var stored = _store.ReadNativeOptions(s.Account).Character(refreshRow.Id);
+                await SendAsync(stream,s,0,376,stored.CharacterMessage(),"refresh-376");
+            }
+            return;
+        }
         if (op == 198 && !NativeCharacterOptions.CompleteBindingInput(body))
         {
             await ActivityFeedbackAsync(stream,s,"快捷键设置未完整收到，已保留上次设置。请重新保存。");
             return;
         }
         var selected = s.Selected;
-        var before=op==197 && selected!=null ? _store.ReadNativeOptions(selected.AccountId) : null;
+        // Word-level diff for the option tables, so a cooldown-reminder
+        // Alt+click (character words 2..91) is visible in the log.
+        string diff = "";
+        if (op is 197 or 439 && body.Length > sizeof(int))
+        {
+            var before = _store.ReadNativeOptions(s.Account);
+            byte[]? old = op == 197 ? before.Main
+                : selected == null ? null : before.Character(selected.Id).Values;
+            var block = body.AsSpan(sizeof(int));
+            var changedWords = new List<int>();
+            for (int i = 0; i + 1 < block.Length; i += 2)
+            {
+                ushort now = BinaryPrimitives.ReadUInt16LittleEndian(block[i..]);
+                ushort was = old != null && i + 1 < old.Length
+                    ? BinaryPrimitives.ReadUInt16LittleEndian(old.AsSpan(i)) : (ushort)0xffff;
+                if (now != was) changedWords.Add(i / 2);
+            }
+            diff = " diff=[" + string.Join(",", changedWords.Take(40)) + "]";
+        }
         bool changed;
         try { changed = _store.SaveNativeOptions(s.Account,selected?.Id,op,body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -303,15 +455,18 @@ public sealed partial class GameServer
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
             return;
         }
-        if (changed && before!=null && selected!=null && s.Selected?.Id==selected.Id && CurrentPlayer(s))
-            await SendCareerEffectAsync(stream,s,s.Selected,before);
-        // 044202F1 applies the edit before 04420361 sends C198. N440 is a
-        // full mode reload (03062300), not a save confirmation. Replaying
-        // it here races subsequent edits. Only select-440 loads a profile.
-        if (op != 198 || !changed || selected == null || !CurrentPlayer(s) || s.Selected?.Id != selected.Id)
-            return;
-        var saved = _store.ReadNativeOptions(selected.AccountId).Character(selected.Id);
-        if (saved.Bindings==null || !body.AsSpan(4).SequenceEqual(saved.Bindings))
-            await ActivityFeedbackAsync(stream,s,"快捷键设置回读不一致，请重新保存。");
+        int assigned = op == 198 && body.Length > sizeof(int)
+            ? NativeCharacterOptions.AssignedBindings(body.AsSpan(sizeof(int))) : -1;
+        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed} assigned={assigned}{diff}");
+        // 197 never gets an ACK (it would trigger a save<->replay loop);
+        // refresh appearance instead so effect switches apply immediately.
+        if (op == 197) await SendAppearanceFlagsAsync(stream,s,"save-appearance343");
+        // Do NOT echo N440 after a save. 110cn's native100 flow never
+        // replies to C198; it only restores at login / after town entry.
+        // Echoing N440 while the settings window is open reinitializes
+        // the client's key map to all-unbound (observed repeatedly
+        // 2026-12-23: normal save -> echo -> next save all-134 profile,
+        // skill bar wiped). Persist only; the client already holds the
+        // bindings it just saved.
     }
 }

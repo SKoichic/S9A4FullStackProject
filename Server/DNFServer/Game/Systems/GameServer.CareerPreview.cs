@@ -95,6 +95,7 @@ public sealed partial class GameServer
         if (s.CompanionGroup != null) await RemoveCompanionTownActorsAsync(s);
 #endif
 
+
         await SendAsync(stream,s,0,9,NativePartyInfo(s),"career-preview-party9");
         await SendAsync(stream,s,1,16,Packets.Ack(3,(byte)s.Selected.Id,(byte)(s.Selected.Id>>8)),"career-preview-accept16");
         await SendDungeonProfileAsync(stream,s);

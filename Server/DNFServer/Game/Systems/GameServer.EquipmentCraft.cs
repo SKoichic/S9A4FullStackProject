@@ -204,6 +204,7 @@ public sealed partial class GameServer {
    }
    // A failed roll still spends materials. Only a new client frame can roll again.
    GoodsReplay(s,before.Id,80,body,true);
+
    ApplyTicketRow(s,result.Row);
    if(medal && source==490026250)s.PotionReadyAt[-490026250]=Environment.TickCount64+1000;
    if(source is 490710149 or 490710161 or 490710298 or 490710876 or 490711026 || Amplifier100.Get(source).Delay==1000)

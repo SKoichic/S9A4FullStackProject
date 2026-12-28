@@ -73,10 +73,9 @@ public sealed partial class GameServer
         _ => "暂时无法核实该选项的奖励、属性或使用限制，礼盒已保留。"
     };
 
-    private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode)
+    private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode, bool chatCommand=false)
     {
         GiftCatalog.Plan plan;
-        DateTimeOffset openedAt;
         string timedGift=null;
         var previous=s.Selected==null?new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>():CharStore.GetInventory(s.Selected);
         try
@@ -86,30 +85,9 @@ public sealed partial class GameServer
             if(body.Length>=2 && previous.Any(i=>i.Slot==BitConverter.ToUInt16(body,0) &&
                 (GiftCatalog.GrowthItem(i.ItemId)||GrowingRelic.Box(i.ItemId)||CharStore.PcDailyItem(i.ItemId)&&i.ItemId!=490018657)) && s.Phase!="Town")
                 throw new InvalidDataException("请回城后再打开活动礼盒。");
-            // C160 contains the slot, not the ID of its former occupant. Check the
-            // original frame before inspecting a new box now occupying that slot.
-            if (GoodsReplay(s,s.Selected.Id,opcode,body))
-                throw new InvalidDataException("本次开盒请求已经处理。");
             if(body.Length>=2)
             {
                 long item=previous.FirstOrDefault(i=>i.Slot==BitConverter.ToUInt16(body,0)).ItemId;
-                var choice=GiftCatalog.EquipmentChoice(item);
-                if (opcode==510)
-                {
-                    if (!CurrentPlayer(s) || GiftCatalog.FixedPackageTown(item) &&
-                        (s.Phase!="Town" || s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0))
-                        throw new InvalidDataException("请回到普通城镇后再打开礼包。");
-                }
-                if (choice!=GiftCatalog.ChoiceRule.None || item==10014910)
-                {
-                    if (!CurrentPlayer(s) || s.Phase!="Town" ||
-                        choice.HasFlag(GiftCatalog.ChoiceRule.NoAssault) && (s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0))
-                        throw new InvalidDataException("请回到普通城镇后再打开装备礼盒。");
-                    if ((item==10014910 || choice.HasFlag(GiftCatalog.ChoiceRule.DelayOneSecond)) &&
-                        s.PotionReadyAt.TryGetValue(checked(-(int)item),out var previousChoice) &&
-                        Environment.TickCount64<previousChoice)
-                        throw new InvalidDataException("请等待装备礼盒冷却完成。");
-                }
                 if (!s.Perks.HasRoom && item is 490007905 or 490007906 or >=490018656 and <=490018660)
                     throw new InvalidDataException("请在启用网吧特权后打开礼盒。");
                 if(GoldenDust.Cost(item)>1)
@@ -119,7 +97,7 @@ public sealed partial class GameServer
                     if(!CurrentPlayer(s)||s.Phase!="Town"||!VisibleTogether(GoldenDust.Event)||times is <1 or >100 ||
                         held<(long)times*GoldenDust.Cost(item))
                     {
-                        await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(2),"golden-dust-cost");
+                        await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"golden-dust-cost");
                         await ActivityFeedbackAsync(stream,s,$"黄金之沙 · 请在活动开启时回城使用，每次消耗 {GoldenDust.Cost(item)} 个同类材料。本次未扣材料。");
                         return;
                     }
@@ -135,10 +113,10 @@ public sealed partial class GameServer
                 if ((item==AssaultGiftBox && !Activities.Enabled(320)) ||
                     (GiftCatalog.GrowthItem(item) && !BladeSongOpen()))
                     throw new InvalidDataException("活动未开放，已持有的礼盒保留。");
-                if (Sanctuary.DelayedGift(item) && (!CurrentPlayer(s) || !Activities.SanctuaryGiftPeriod(DateTimeOffset.UtcNow)))
+                // An earned Lv105 weapon box stays openable after the
+                // activity window; only the undefined 539/540 stay shut.
+                if (Sanctuary.MissingRewards(item) && !CurrentPlayer(s))
                     throw new InvalidDataException("圣域活动尚未开启，保留原礼盒。");
-                // The level-100 list contains the preview boxes but none of
-                // their 105 equipment / 110 material targets. Keep the box.
                 if (Sanctuary.MissingRewards(item))
                     throw new InvalidDataException("本版未收录圣域后期开箱的目标物品，保留原礼盒。");
                 if ((item is >=490710156 and <=490710160 or >=490710174 and <=490710177) &&
@@ -168,8 +146,6 @@ public sealed partial class GameServer
                     ElfRewards.Cooldown(item) && s.PotionReadyAt.TryGetValue(checked(-(int)item),out var ready) &&
                     Environment.TickCount64<ready))
                     throw new InvalidDataException("当前地点或冷却时间不允许开启该活动礼盒。");
-                if(item is >=10304540 and <=10304544 && !CurrentPlayer(s))
-                    throw new InvalidDataException("请重新选择当前角色后再开启设计图礼盒。");
                 if(PalaceGifts.Handles(item) && (!CurrentPlayer(s) ||
                    PalaceGifts.TownOnly.Contains(item) && s.Phase!="Town" ||
                    PalaceGifts.Cooldown.Contains(item) && s.PotionReadyAt.TryGetValue(checked(-(int)item),out var ends) &&
@@ -182,14 +158,17 @@ public sealed partial class GameServer
                     s.PotionReadyAt.TryGetValue(checked(-(int)item),out var until) && Environment.TickCount64<until))
                     throw new InvalidDataException("请在城镇等待礼盒冷却完成。");
             }
-            openedAt=DateTimeOffset.UtcNow;
+            var now=DateTimeOffset.UtcNow;
             long source=body.Length>=2 ? previous.FirstOrDefault(i=>i.Slot==BitConverter.ToUInt16(body,0)).ItemId : 0;
-            plan=GiftCatalog.Build(s.Selected,body,opcode,openedAt.ToUnixTimeSeconds(),JarGuidanceEnd(source,openedAt));
+            plan=GiftCatalog.Build(s.Selected,body,opcode,now.ToUnixTimeSeconds(),JarGuidanceEnd(source,now));
         }
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
         {
             _log.Write($"DIAG gift-open-rejected op={opcode} account={s.Account} char={s.Selected?.Id} slot={(body.Length>=2?System.BitConverter.ToUInt16(body,0):-1)} length={body.Length} payload={System.Convert.ToHexString(body)} reason={ex.Message}");
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(GiftFull(ex.Message)?(ushort)4:(ushort)2),"gift-open-rejected");
+            // A chat-synthesized open has no client request to answer;
+            // the feedback text below is the reply, no unsolicited ack.
+            if(!chatCommand)
+                await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(GiftFull(ex.Message)?(ushort)4:(ushort)2),"gift-open-rejected");
             if (ex.Message=="Gift cannot fit in unlocked inventory slots" && CurrentPlayer(s) &&
                 body.Length>=2 && CharStore.RaidEntryBox(previous.FirstOrDefault(
                     i=>i.Slot==BitConverter.ToUInt16(body,0)).ItemId))
@@ -197,9 +176,8 @@ public sealed partial class GameServer
             else if(timedGift=="阿拉德探险记" && CurrentPlayer(s))
                 await ExplainPassGiftFailureAsync(stream,s,ex.Message);
             else if(timedGift=="圣域降临" && CurrentPlayer(s))
-                await ActivityFeedbackAsync(stream,s,Activities.Enabled(Sanctuary.Event)
-                    ? "圣域降临 · 本版缺少后续等级对应的装备或材料，无法开出内容，原礼盒已保留。"
-                    : "圣域降临 · 活动当前未开启，原礼盒已保留。");
+                await ActivityFeedbackAsync(stream,s,
+                    "圣域降临 · 礼盒未打开，原礼盒已保留。请确认背包有空位、礼盒未锁定后在城镇重试。");
             else if(timedGift=="合金战士初上阵" && !Activities.Enabled(320))
                 await ActivityFeedbackAsync(stream,s,"合金战士初上阵当前未开启，礼盒已保留。");
             else if(timedGift=="土罐礼盒" && !Activities.Enabled(DanjinClassic.Event))
@@ -242,15 +220,16 @@ public sealed partial class GameServer
             }
             else if(timedGift!=null)
                 await ActivityFeedbackAsync(stream,s,$"{timedGift} · 未扣礼盒。{GiftRefusal(ex.Message)}");
-            else if (CurrentPlayer(s))
+            else if(CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,GiftRefusal(ex.Message));
             return;
         }
         var prior=s.Selected;
-        CharRow updated=_store.CommitGift(prior,plan,openedAt);
+        CharRow updated=_store.CommitGift(prior,plan);
         if(updated==null)
         {
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(2),"gift-open-persist-failed");
+            if(!chatCommand)
+                await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(2),"gift-open-persist-failed");
             if(ModCatalog.Data.Gifts.ContainsKey(plan.Source) && plan.Rewards.Any(r=>r.Kind=="growth-medal"))
                 await ActivityFeedbackAsync(stream,s,"勋章未存入。请检查勋章栏空位，礼盒已保留。");
             else if(timedGift=="阿拉德探险记" && PassItems.MedalBox(plan.Source))
@@ -263,16 +242,10 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,plan.Source==490021625
                     ? "累积在线得好礼 · 守护珠未存入，礼盒已保留。请腾出勋章栏空间后重试。"
                     : $"{timedGift} · 奖励未保存，礼盒已保留，请重新打开。");
-            else if (CurrentPlayer(s))
-                await ActivityFeedbackAsync(stream,s,GiftCatalog.EquipmentChoice(plan.Source)!=GiftCatalog.ChoiceRule.None
-                    ? "未能完整保存装备及其属性和限制，原礼盒已保留。"
-                    : "奖励未保存，原礼盒已保留，请重新打开。");
+            else if(CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,"奖励未保存，原礼盒已保留，请重新打开。");
             return;
         }
-        var nativeChoice=GiftCatalog.EquipmentChoice(plan.Source);
-        GoodsReplay(s,prior.Id,opcode,body,true);
-        if (plan.Source==10014910 || nativeChoice.HasFlag(GiftCatalog.ChoiceRule.DelayOneSecond))
-            s.PotionReadyAt[checked(-(int)plan.Source)]=Environment.TickCount64+1000;
         if(FestivalTradeGoods.JoustBox(plan.Source) || SummerFruit.Box(plan.Source) || ElfRewards.Cooldown(plan.Source) || CharStore.TimedTicketBox(plan.Source) || CharStore.RaidEntryBox(plan.Source) || PalaceGifts.Cooldown.Contains(plan.Source))s.PotionReadyAt[checked(-(int)plan.Source)]=Environment.TickCount64+1000;
         if (plan.Source==10002616) s.PotionReadyAt[-10002616]=Environment.TickCount64+1000;
         if(RedJadeGift(plan.Source))
@@ -283,7 +256,8 @@ public sealed partial class GameServer
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
         if(EpicPieceCN.SelectBox(plan.Source))await SendEpicPieceListAsync(stream,s);
-        await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
+        if(!chatCommand)
+            await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
         var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);
         var finalInv=CharStore.GetInventory(updated);
@@ -298,12 +272,6 @@ public sealed partial class GameServer
         {
             var row=plan.Avatars.Single(a=>a.Slot==slot);
             await SendAsync(stream,s,0,916,Packets.NewAvatar916(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),"gift-open-new-avatar");
-            if (FixedPackageAvatars.HairColor(row.ItemId)!=0)
-            {
-                var display=Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,
-                    DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                await SendAsync(stream,s,0,14,AvatarTintRows.Bag(display,CharStore.AvatarTints(updated)),"gift-open-hair-color");
-            }
         }
         if(plan.Rewards.Any(r=>r.Kind=="premium"))await SendPremiumContractsAsync(stream,s);
         if(plan.Source is >=10092850 and <=10092855)
@@ -317,7 +285,6 @@ public sealed partial class GameServer
         if(plan.Rewards.Any(r=>r.Kind=="growth-medal"))
             await SendAsync(stream,s,0,13,MedalInventory(updated),"growth-medal38");
         if(plan.Rewards.Any(r=>r.Kind is "creature" or "creature_food" or "creature_artifact"))await SendPetsAsync(stream,s);
-        if(plan.Rewards.Any(r=>r.Item==490710480))await RefreshMailMaterialsAsync(stream,s);
         long fruit=plan.Rewards.Where(r=>r.Item==ForestFestival.Fruit).Sum(r=>r.Count);
         if (fruit>0)
         {
@@ -401,6 +368,9 @@ public sealed partial class GameServer
         }
         else if(timedGift!=null)
             await PublishBagReceiptAsync(stream,s,timedGift,prior,updated,id=>FestivalName(id));
+        if(chatCommand && plan.Source==490026346)
+            await ActivityFeedbackAsync(stream,s,
+                $"聖域降臨 · 已開外盒，{FestivalName(plan.Rewards[0].Item)}已放入消耗品欄，右鍵它即可選Lv105武器。");
         _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count}");
     }
 

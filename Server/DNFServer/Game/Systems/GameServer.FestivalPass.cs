@@ -46,6 +46,7 @@ public sealed partial class GameServer
 
         // 三项都记完以后才能发窗口。断线收尾时 stream 为空，只记账。
         var pass=SaveBattlePassFact(s,3,used,earnedAt:at);
+
         await UpdateJourneyAsync(s,JourneyFact.Fatigue,used);
         Task activity=Task.CompletedTask;
         RecordActivity03Fatigue(stream,s,used,at,ref activity);
@@ -53,6 +54,7 @@ public sealed partial class GameServer
         if (stream!=null && pass!=null && s.Phase=="Town" && CurrentPlayer(s) && s.Selected.Id==after.Id)
             await SendBattlePassProjectionAsync(stream,s,pass);
         return used;
+
     }
 
     // 本版 battlepass-catalog.json 的 Type 是计数类型，Param 还要分别匹配。仅在已保存的结算处调用。
@@ -103,7 +105,9 @@ public sealed partial class GameServer
         if (rankPoint is >=80 and <=100) Count(6);
         // chn_battle_pass_misson_8_93: 通关『风暴航路』. WDM 182 lists
         // 144 routes, each with the same quest unlock and one terminal clear.
-        if (s.SpecialRunKind==0 && StormLane.Is(s.DungeonId)) Count(8,93);
+        // 风暴航路剧情版 100000196（任务 12171）不在 144 条普通路线内，
+        // 战令每周（任务 78）一并认剧情版（2026-12-25 审计漏计）。
+        if (s.SpecialRunKind==0 && StormPassClear(s.DungeonId)) Count(8,93);
         if (s.DungeonId is >=100000176 and <=100000181) Count(52);
         if (s.DungeonId==400000096) Count(51,400000096);
         if (s.SpecialRunKind==5 && EvildomRun.Final(s.DungeonId) && s.Evildom?.Completed==true)
@@ -115,7 +119,10 @@ public sealed partial class GameServer
             if (s.SpecialRunKind==6) Count(57,96);
             if (s.SpecialRunKind==11 && BlackCrowRun.IsChargedDungeon(s.DungeonId)) Count(57,109);
         }
-        if (s.DungeonId is 100000151 or 100002511 or 100002512) Count(8,95);
+        // chn_battle_pass_misson_8_95: 通关智慧的引导/裂缝注视者/终末的引导。
+        // 智慧的引导剧情版 100000197（任务 12176）与普通版 100000151 同图，
+        // 每日/每周/赛季累计一并认剧情版（2026-12-24 审计漏计）。
+        if (WisdomPassClear(s.DungeonId)) Count(8,95);
         // Type 59 is saved by CommitMiangFinish. C46 can arrive after a
         // GM toggle or weekly rollover and must not create a second credit.
         // neodimensionofcrack.etc [mission info][dungeon type] 列出六个地下城。
@@ -146,5 +153,47 @@ public sealed partial class GameServer
         if (monster.Item4==3) changed|=BattlePassApplyFact(pass,2,1);
         if (changed && SaveBattlePass(s,pass) && s.Phase=="Town")
             await SendBattlePassProjectionAsync(stream,s,pass);
+    }
+
+    internal static bool WisdomPassClear(uint dungeonId) =>
+        dungeonId is 100000151 or 100000197 or 100002511 or 100002512;
+
+    // 战令 8_93『风暴航路』：144 条普通路线＋剧情版 100000196。
+    internal static bool StormPassClear(uint dungeonId) =>
+        dungeonId == 100000196 || StormLane.Is(dungeonId);
+
+    internal static string WisdomStoryPassJourneySelfTest()
+    {
+        // 战令 8_95（每日 13/每周 33/赛季累计 57、58）与土罐流浪之旅
+        // 累计任务 4「通关100级地下城」须认智慧的引导剧情版 100000197，
+        // 普通版三图照旧；风暴航路剧情版 100000196 不混入战令智慧判定。
+        foreach (uint id in new uint[]{100000151,100000197,100002511,100002512})
+        {
+            if (!WisdomPassClear(id))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-pass " + id);
+            if (!DanjinJourneyTable.AirRoute.Contains(id))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-journey " + id);
+        }
+        if (WisdomPassClear(100000196) || WisdomPassClear(100000195))
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-pass-story-mix");
+        foreach (int id in new[]{13,33,57,58})
+        {
+            var mission = BattlePassCatalog.MissionById(id);
+            if (mission == null || mission.Type != 8 || mission.Param != 95)
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-pass-mission " + id);
+        }
+        if (DanjinJourneyTable.Tasks[4].Key != "100 lv dungeon clear")
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-journey-task4");
+        // 风暴航路剧情版 100000196：战令每周 8_93（任务 78）與土罐
+        // 累计任务 4 一并认；普通路线照旧，智慧图不混入风暴判定。
+        if (!StormPassClear(100000196) || !StormPassClear(100000003) ||
+            StormPassClear(100000197) || StormPassClear(100000151))
+            throw new InvalidOperationException("growth-selftest FAIL storm-story-pass");
+        if (!DanjinJourneyTable.AirRoute.Contains(100000196u))
+            throw new InvalidOperationException("growth-selftest FAIL storm-story-journey");
+        var stormMission = BattlePassCatalog.MissionById(78);
+        if (stormMission == null || stormMission.Type != 8 || stormMission.Param != 93)
+            throw new InvalidOperationException("growth-selftest FAIL storm-pass-mission 78");
+        return "growth-selftest PASS wisdom-story-pass-journey storm-story-pass-journey";
     }
 }

@@ -5,7 +5,7 @@ namespace FreshRoot;
 public sealed partial class CharStore {
  public const uint EnlightenmentQuest=12313;
  public const long EnlightenmentItem=10313702;
- public static bool EnlightenmentEligible(CharRow row)=>row!=null&&row.Level>=100&&(GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,EnlightenmentQuest)&&GetCompletedQuests(row).Contains(12301u)&&QuestCatalog.RequirementsMet(row,EnlightenmentQuest)&&GetAcceptedQuests(row).Contains(EnlightenmentQuest)&&!GetCompletedQuests(row).Contains(EnlightenmentQuest);
+ public static bool EnlightenmentEligible(CharRow row)=>row!=null&&row.Level>=100&&(GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,EnlightenmentQuest)&&QuestCatalog.RequirementsMet(row,EnlightenmentQuest)&&GetAcceptedQuests(row).Contains(EnlightenmentQuest)&&!GetCompletedQuests(row).Contains(EnlightenmentQuest);
  public static bool EnlightenmentReady(CharRow row){try{return JsonNode.Parse(row.StateJson)?["npc_quest_ready"]?["12313"]?.GetValue<bool>()==true;}catch{return false;}}
  public CharRow MeetEnlightenmentNpc(CharRow expected){
   if(!EnlightenmentEligible(expected))return null;if(EnlightenmentReady(expected))return expected;
@@ -29,9 +29,12 @@ public sealed partial class CharStore {
   string state=WithCompletedQuests(WithAcceptedQuests(received,active),completed);
   var root=JsonNode.Parse(state)!.AsObject();
   (root["npc_quest_ready"] as JsonObject)?.Remove("12313");
-  var skills=GetSkills(expected);
-  AwakeningSp.GrantFreeSkill(expected.Job,GetGrowType(expected),expected.Level,true,skills);
-  WriteSkills(root,skills,AwakeningSp.Reprice(expected));
+  root["sp_spent"]=AwakeningSp.Reprice(expected);
+  if(HasDuelSkills(expected))root["duel_sp_spent"]=AwakeningSp.Reprice(expected,true);
+  // 折扣開啟的同一刻二覺主動變成客戶端鎖定技能，必須同步自動加滿，
+  // 否則 Lv0/未滿的角色再也加不了點。先退 SP 再補免費等級。
+  ApplyAutomaticAwakening(root,expected.Job,GetGrowType(expected),expected.Level);
+
   return(CommitAwakeningHandIn(expected,EnlightenmentQuest,root),slot);
  }
 }

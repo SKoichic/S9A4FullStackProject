@@ -74,10 +74,12 @@ public sealed partial class GameServer
         if (!changed) return;
         await UpdateSiroccoDoorsAsync(s,s.Sirocco,now);
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
-        foreach (var member in SpecialMembers(s))
+        if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
+        else foreach (var member in SpecialMembers(s))
         {
             await PublishRaidBoardAsync(member,now);
         }
+
     }
 
     // CN100 phase rewards. Only prepare a card after a real phase transition.

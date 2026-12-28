@@ -109,6 +109,11 @@ public sealed partial class CharStore
             state=ApplyPurifiedSoulGift(expected,plan,state);
             if(state==null)return null;
         }
+        if(GiftCatalog.SanctuaryWeaponBox(plan.Source))
+        {
+            state=ApplySanctuaryWeaponGift(expected,plan,state);
+            if(state==null)return null;
+        }
         if(PassItems.CargoTool(plan.Source) is >0 and var tool)
         {
             var old=previous.SingleOrDefault(p=>p.Slot==plan.Slot);
@@ -132,6 +137,18 @@ public sealed partial class CharStore
             state=ApplyDarkProduct(expected,plan,state);
             if (state==null) return null;
         }
+        // Generic booster modifiers (upgrade/forge) on selection boxes
+        // outside the dedicated growth/rental/relic/remodel paths above:
+        // stamp them onto the received gear or the box stays unopened.
+        // 490015982's reward is the 30-day support item, so it also gets
+        // the timed-gear expiry.
+        if((plan.Source==490015982 || plan.Rewards.Any(r=>r.Kind=="equipment"&&(r.Upgrade>0||r.Forge>0))) &&
+           !DarkDimensionCN.RemodelGift(plan.Source) && !GiftCatalog.GrowthBoundGear(plan.Source) &&
+           !PcRoomRental.Box(plan.Source) && !GrowingRelic.Box(plan.Source) && plan.Source!=10302653)
+        {
+            state=ApplyGiftCraft(expected,plan,state);
+            if(state==null)return null;
+        }
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
@@ -144,12 +161,74 @@ public sealed partial class CharStore
                 premium ? plan.Rewards : null);
         return premium ? CommitPremiumGift(expected,state,plan.Rewards) : CommitCharacterState(expected,state);
     }
+    // The sanctuary Lv105 nested boxes carry [set disjoint instance
+    // type]: stamp NoDisassembly on the one received weapon in the same
+    // save that spends the box. The weapon is absent from the equipment
+    // index, so validate against the box pool and the equipment tab
+    // instead of AllowedBagPosition.
+    internal static string ApplySanctuaryWeaponGift(CharRow expected,GiftCatalog.Plan plan,string state)
+    {
+        if(plan.OpenCount!=1 || plan.Rewards.Count!=1 || LockedInBag(expected,plan.Slot))return null;
+        var choice=plan.Rewards[0];
+        if(choice.Kind!="equipment" || choice.Count!=1 ||
+            !GiftCatalog.SanctuaryWeapon(choice.Item))return null;
+        var before=GetInventory(expected);
+        var source=before.SingleOrDefault(p=>p.Slot==plan.Slot);
+        if(source.ItemId!=plan.Source || source.Count<=0)return null;
+        var added=plan.Inventory.Where(p=>p.ItemId==choice.Item && p.Count==1 &&
+            p.Slot is >=9 and <=64 && before.All(old=>old.Slot!=p.Slot)).ToArray();
+        if(added.Length!=1)return null;
+        var values=GetCraftState(expected with{StateJson=state});
+        if(values.TryGetValue(added[0].Slot,out var existing) && existing.Item!=choice.Item)
+            return null;
+        values[added[0].Slot]=existing!=null
+            ? existing with {NoDisassembly=true}
+            : new CraftState(choice.Item,NoDisassembly:true);
+        string next=WithCraftState(state,values);
+        var stored=GetCraftState(expected with{StateJson=next});
+        return stored.TryGetValue(added[0].Slot,out var stamped) &&
+            stamped.Item==choice.Item && stamped.NoDisassembly ? next : null;
+    }
+    // Stamp booster upgrade/forge (and the 30-day expiry of 490015982)
+    // onto each newly received equipment row. Existing craft fields of
+    // the same fresh row (myth/quality rolls) are preserved; any reward
+    // that cannot be located in a new bag slot fails the whole commit,
+    // leaving the box untouched.
+    internal static string ApplyGiftCraft(CharRow expected,GiftCatalog.Plan plan,string state)
+    {
+        var occupied=GetInventory(expected).Select(i=>i.Slot).ToHashSet();
+        var craft=GetCraftState(expected with {StateJson=state});
+        long until=plan.Source==490015982
+            ? DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds() : 0;
+        foreach(var reward in plan.Rewards.Where(r=>r.Kind=="equipment" &&
+            (r.Upgrade>0 || r.Forge>0 || until>0)))
+        {
+            if(reward.Count!=1)return null;
+            var gear=plan.Inventory.FirstOrDefault(i=>i.ItemId==reward.Item && i.Count==1 &&
+                i.Slot is >=9 and <=64 && !occupied.Contains(i.Slot));
+            if(gear.ItemId==0)return null;
+            occupied.Add(gear.Slot);
+            craft.TryGetValue(gear.Slot,out var fresh);
+            craft[gear.Slot]=fresh!=null && fresh.Item==reward.Item
+                ? fresh with {Upgrade=reward.Upgrade,Forge=reward.Forge,
+                    GrowthUntil=until>0?until:fresh.GrowthUntil}
+                : new CraftState(reward.Item,Upgrade:reward.Upgrade,Forge:reward.Forge,
+                    GrowthUntil:until);
+        }
+        string next=WithCraftState(state,craft);
+        var stored=GetCraftState(expected with {StateJson=next});
+        return plan.Rewards.Where(r=>r.Kind=="equipment" &&
+                (r.Upgrade>0 || r.Forge>0 || until>0))
+            .All(r=>stored.Values.Any(c=>c.Item==r.Item && c.Upgrade==r.Upgrade &&
+                c.Forge==r.Forge && (until==0 || c.GrowthUntil==until))) ? next : null;
+    }
     private CharRow CommitCharacterState(CharRow expected,string state) =>
         CommitCharacterState(expected, state, expected.Level);
 
     private CharRow CommitCharacterState(CharRow expected, string state, int level)
     {
         state=DropMissingSwitchItems(expected,state);
+        state=DropStaleItemLocks(expected,state);
         var updated=expected with {StateJson=state, Level=level};
         if(PostgresUp)
         {
@@ -175,7 +254,8 @@ public sealed partial class CharStore
             try
             {
                 SaveRosterRow(index, updated);
-                return updated;
+                // 回傳同步後（點券/晶體/靈魂鏡像）的存檔列。
+                return _file.Characters[index];
             }
             catch (Exception)
             {

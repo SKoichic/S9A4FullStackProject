@@ -38,11 +38,15 @@ public sealed partial class GameServer
             (QuestCatalog.JoannQuest(id) && !AtJoann(s)) ||
             (id is 2603 or 2610 or 2613 && (!CurrentPlayer(s) || s.Phase!="Town")) ||
             (DestinyCN.Quest(id) && !DestinyConversation(s,id)) ||
-            (Sanctuary.Quest(id) && !SanctuaryConversation(s,id)) ||
+            (Sanctuary.Quest(id) && !SanctuaryConversation(s,id,handIn:true)) ||
             ((ExpertJobs.Route(id) != null || PetProgress.Steps.ContainsKey(id)) && (s.Phase != "Town" || !CurrentPlayer(s))) ||
             (NpcQuests.Handles(id) && (!NpcQuestSession(s, id, handIn: true) || !WorldTreeStory.CanSpeak(s, id))))
         {
+            if (Sanctuary.Quest(id))
+                _log.Write($"DIAG sanctuary-handin-rejected quest={id} phase={s.Phase} town={s.Town}/{s.Area} level={before?.Level} remaining={(before==null ? -1 : (long)CharStore.QuestRemaining(before,id))}");
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-session-rejected34");
+            if (Sanctuary.Quest(id) && Sanctuary.Closed(Activities) && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);
             return;
         }
         if (id is 20737 or 20738 && (!CurrentPlayer(s) || !AtWeddingPriest(s) || before.Level<30 ||
@@ -52,6 +56,10 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"请确认已接任务，回到赫顿玛尔广场大司祭旁交付。");
             return;
         }
+        // 已卡住的劇情代幣任務(如3473毀滅紀碎片)交付前先補齊應得
+        // 數量,補完同一次點擊即可交付,不必先回城重登。
+        await TopUpStoryTokensAsync(stream,s);
+        before = s.Selected;
         bool fragments = id==3458 && s.AcceptedQuests.Contains(3473u);
         if (fragments && (!CurrentPlayer(s) || s.Phase!="Town" || s.Town!=38 || s.Area!=1))
         {
@@ -62,10 +70,14 @@ public sealed partial class GameServer
         int missing;
         var result = fragments ? _store.FinishAlbertWithFragments(before,choice,out missing)
             : _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out missing);
+
         if (result == null)
         {
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-finish-rejected34");
+            if (QuestRewards.Resolve(before, id, choice)?.Items.Any(i => CharStore.IsPetTabItem(i.Item)) == true)
+                await ActivityFeedbackAsync(stream, s, "任务奖励含宠物物品，未能交付：请检查宠物栏空位后再次交付，任务进度已保留。");
             if (fragments) await ActivityFeedbackAsync(stream,s,"阿尔伯特的请求 · 请检查 3 个碎片能否交付和背包剩余空间，进度已保留。");
+
             if (missing > 0 && id is 3145 or 3146 or 3149 or 3150 or 3151 or 3169 or 3170)
                 await ActivityFeedbackAsync(stream, s, $"装备栏还差 {missing} 格。任务进度已保留，腾出空位后可再次交付。");
             if (SoulTournament.Lesson(id))
@@ -110,10 +122,11 @@ public sealed partial class GameServer
 
         var row = result.Row;
         ApplyTicketRow(s, row);
-        await SendQuestInventoryChangesAsync(stream, s, before, row);
-        if (result.Experience > 0)
+        // 勝點變化(如4745交付扣30)也要刷新 NOTI37; offset21 只帶
+        // 增量, 扣減帶0, 不再把總量當獲得量提示。
+        if (result.Experience > 0 || CharStore.GetDuel(before).WinPoint != CharStore.GetDuel(row).WinPoint)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-                (ushort)AvailableSp(s, row.Level)), "quest-exp37");
+                (ushort)AvailableSp(s, row.Level), DuelWinPointGain(s,row)), "quest-exp37");
 
         var ack = new List<byte> { 1 };
         Wire.PutU16(ack, id);
@@ -137,6 +150,20 @@ public sealed partial class GameServer
         else ack.AddRange(new byte[3]);
 
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "quest-finish34");
+        // Wallet/items after ACK34, matching the native projection order;
+        // sending the gold wallet first let the completion handler repaint
+        // the pre-quest balance, so quest gold looked like it never arrived.
+        await SendQuestInventoryChangesAsync(stream, s, before, row);
+        if (PetInventory.Read(before).Count != PetInventory.Read(row).Count ||
+            PetInventory.Read(before).Select(p => (p.Slot, p.Item, p.Serial))
+                .SequenceEqual(PetInventory.Read(row).Select(p => (p.Slot, p.Item, p.Serial))) == false)
+        {
+            await SendPetsAsync(stream, s);
+            await ActivityFeedbackAsync(stream, s, "任务奖励 · 宠物物品已放入宠物栏。");
+        }
+        int questGold = CharStore.GetGold(row) - CharStore.GetGold(before);
+        if (questGold > 0)
+            await ActivityFeedbackAsync(stream, s, $"任务奖励 · 金币 +{questGold}，当前 {CharStore.GetGold(row)}。");
         if (learned) await SendAsync(stream, s, 0, 205, ExpertJobs.Details(row), "expert-learn205");
         await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "quest-finish561", "quest-finish342");
@@ -211,7 +238,7 @@ public sealed partial class GameServer
         }
         if (id==17004)
             await PublishBagReceiptAsync(stream,s,"圣域降临",before,row,
-                item=>item==490026346 ? "Lv105史诗武器自选礼盒（本版暂缺盒内装备）" : FestivalName(item));
+                item=>item==490026346 ? "Lv105史诗武器自选礼盒" : FestivalName(item));
         _log.Write($"DIAG quest-finish id={row.Id} quest={id} level={before.Level}->{row.Level} exp={result.Experience} goldDelta={CharStore.GetGold(row) - CharStore.GetGold(before)}");
     }
 

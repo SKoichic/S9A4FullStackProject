@@ -10,28 +10,41 @@ public sealed class GameSession
 {
     internal SoloPerks Perks = SoloPerks.Legacy;
     internal uint PcRoomBuff;
-    public NativeDisassemblyShop? DisassemblyShop;
-    public NativeDisassemblyShop? VisitingMachine;
-    public string? CrystalCycleScene;
-    public DateTimeOffset CrystalCycleStartedAt;
-    public Dictionary<byte,long>? PremiumDeadlines;
 	public uint SirocoChainQuest;
 	public SirocoQuestChain.Layout ActiveDungeonRoute;
+	// True only while the server fans a leader-validated C45 out to this
+	// member (or a member follows the leader); per-member room gates that
+	// the leader already satisfied must not strand this member behind.
+	internal bool PartyMoveFanout;
+	// Ordinary-party door readiness: this member reached a door and sent
+	// C45 for it; the request is held (no ack) until every living member in
+	// the room is ready at the same door, then all cross together.
+	internal (uint Party, uint Dungeon, uint From, byte Tx, byte Ty, long At, string Remote, byte[] Body)? PartyDoorReady;
+	// True only while the leader's settlement return pulls the whole
+	// cleared party to town: those members must not auto-leave one by
+	// one (the party stays together for the next run). An individual
+	// return while teammates are still in the dungeon does auto-leave.
+	internal bool SuppressPartyAutoLeave;
     internal TimeRiftVisit RiftVisit;
-    internal WeddingFlight WeddingRun;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
-    // C1452 can trigger C7 followed by C4 on the same channel. Keep IDs, never wire indices.
-    internal (int Captain,int Partner,byte Realm)? EmpireArenaTeam;
+    internal uint LessonMeetHintQuest;
+    internal int AnnouncementShownCharacter;
+    internal int LoginBroadcastCharacter;
     internal WatcherDungeons.Run WatcherRun;
     internal Sanctuary.Run SanctuaryRun;
     internal DarkDimensionCN.Run DarkRun;
     internal (int Owner,uint Dungeon,long Entry)? WeddingEntry;
+    internal WeddingFlight WeddingRun;
+    // C1452 can trigger C7 followed by C4 on the same channel. Keep IDs, never wire indices.
+    internal (int Captain,int Partner,byte Realm)? EmpireArenaTeam;
+    internal EmpireArenaRun? EmpireReady, EmpireFight;
     internal AbaddonCN.Run Abaddon;
     internal GraveTowerCN.Run Grave;
     internal GriefTowerCN.Run Grief;
     internal SoulRushCN.Run SoulRush;
     internal BloodAltar Altar;
+    internal (uint Mission,bool Hidden)? AssaultPick;
     internal DazzlementCN.Run Dazzle;
     internal DazzlementCN.Page? DazzlePage;
     internal LostLandCN.Run Land;
@@ -46,7 +59,6 @@ public sealed class GameSession
     internal Guid EkernEntry;
     internal Guid ElfDefensePlay;
     internal Guid ElfDefenseNotice;
-    internal GuildDungeonVisit GuildVisit;
     internal OperationHope.Run Hope;
 	public string? Account;
     internal string? NativeOptionsAccount;
@@ -57,25 +69,19 @@ public sealed class GameSession
     internal SoloLogin.Client? LoginClient;
     internal long? LoginListDue;
     internal bool LoginRejected;
-    internal volatile bool Closing;
-    internal bool ExitHandled;
-    internal bool RosterReleased;
-    internal int RelayVisit;
-    internal bool RaidMapOpen;
 
 	public string? AdventureGroup;
     internal (string Account, string Name)? PendingAdventureName;
     internal AdventureProgress Adventure;
     internal int AdventureOwner;
-    internal uint ProfileMasteryLevel;
     internal int AdventureDay;
+    internal bool CapsuleFullNotified;
     internal long AradRefreshAt;
     internal byte AradRegion;
     internal string? LastChallengeState;
     internal ChallengeView[]? ChallengeRows;
     internal int FeaturedChallenge;
     internal GatheringRun? Gathering;
-    internal EmpireArenaRun? EmpireReady, EmpireFight;
     internal EliteParty? LoadedEliteParty;
     internal int EliteOwner;
 #if CN100_SHORTCUTS
@@ -83,10 +89,15 @@ public sealed class GameSession
     internal CompanionDeployment? CompanionVisit;
     internal CompanionFormation? CompanionGroup;
     internal ushort CompanionRosterNumber;
+    internal int RelayVisit;
 #endif
     internal bool ChallengeAwardPending;
     internal int ChallengeMasteryLevel;
     internal ulong LastMasteryExperience;
+    // Client duel win-point wallet as last synced via NOTI37 gain
+    // deltas; null value = not synced yet this session/character.
+    internal int DuelWinPointSyncedCharacter;
+    internal int? DuelWinPointSyncedValue;
 
 	public int Peer;
 
@@ -103,14 +114,28 @@ public sealed class GameSession
     public bool ChannelEntryAreaPending;
     public bool InLoginRoom;
     internal long SeriaDoorSentUntil;
-    internal long SeriaOverlapUntil;
+    internal uint SeriaEntryTown;
     internal uint SeriaWarpTown;
-    internal long SeriaWarpUntil;
-    internal bool FatigueNoticeSent;
-    internal int AccelerationHintLevel;
+    internal (int Character,uint Dungeon,DateTimeOffset Entered)? AwakeningTitleReport;
     internal bool AdventureRosterSent;
 
     public bool EntryQuestSyncPending;
+    public bool DuelReadySent;
+    // 自動加點 C483(action=1) 成功後待 C29 批量加點提交的風雲兒任務與期限。
+    internal uint PendingAutoAddQuest;
+    internal long PendingAutoAddUntil;
+    internal ushort DuelPracticeRoom;
+    // 決鬥房模式6練習/10AI決鬥與難度1普通2冒險3勇士, 及AI決鬥回合進度。
+    internal byte DuelRoomMode;
+    internal byte DuelRoomDifficulty;
+    // 上一場決鬥房號, 新房隨機分配時避開, 避免AI對手種子連續重複。
+    internal ushort DuelLastRoomId;
+    internal int DuelArcadeWins;
+    internal int DuelArcadeTotal;
+    internal int DuelArcadeRound;
+    internal bool DuelArcadeCleared;
+    // 世界树任务已接但人在活动城镇外时，每会话只自动传送一次，避免出村后被拉回。
+    internal bool WorldTreeQuestTeleported;
 
     public byte[]? AuctionSearchRequest;
     public ushort AuctionSearchOpcode=186;
@@ -131,6 +156,14 @@ public sealed class GameSession
     internal readonly Dictionary<int,long> PotionReadyAt = new();
 
 	public string Phase = "CharacterList";
+	// 副本日誌記憶體緩衝（Boss結算/回城/斷線/上限才落檔）。
+	internal FileLog.DungeonLogBuffer? DungeonLog;
+	internal bool DungeonLogSettlementFlushed;
+    // N2 mode1 重建角色會清掉客戶端 Buff 強化登記，置位後於本次請求尾部恢復。
+    internal bool SwitchRestorePending;
+    internal bool ItemLockRestorePending;
+    // 已檢查過契約的存檔列；存檔列一換（獲得道具、換角、收信）就再檢查一次。
+    internal CharRow ContractsCheckedRow;
 
 	public uint Town = 38u;
 
@@ -175,19 +208,17 @@ public sealed class GameSession
 	public DateTimeOffset LastAirshipUse;
 	public int AirshipUser;
 	public DateTimeOffset AutoCardDue; public bool CardLayoutReady;
+	// 祭壇/悲嘆專用結算頁播完後伺服器主動回城（100客戶端不回C72選單，
+	// 11:41日誌208/209/37全送仍暗屏靠ESC C42退出）。Run以物件身分守衛，
+	// 玩家先手動回城/再挑戰換了run就不觸發。
+	public DateTimeOffset SettlementAutoReturnDue; public object? SettlementAutoReturnRun;
 	public bool FreeCardClaimed;
 	public bool PaidCardRevealed;
 
 	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
 	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
 	public DateTimeOffset DungeonEnteredAt;
-    // 只记本次教学退图已确认的位置。选角和下次选图都不继承。
-    internal (int Character,uint Dungeon,DateTimeOffset Entered,uint Town,uint Area,int X,int Y)? TutorialExit;
     internal ushort? EpicMachineSeq;
-    internal ushort? GoodsSequence;
-    internal (int Owner, byte[] Body)? PendingCashOrder;
-    internal long GoodsFrame;
-    internal readonly Queue<(int Owner,ushort Op,ushort Seq,long Frame,byte[] Data)> GoodsReceipts=new();
     internal long EpicMachineFrame;
     internal readonly Queue<(int Char,ushort Op,ushort Seq,long Frame,byte[] Data)> EpicMachineOpens=new();
     internal (int Character,uint Dungeon,DateTimeOffset Entered) CombatTitleRun;
@@ -220,15 +251,11 @@ public sealed class GameSession
 	public bool NeedTownAvatarResend = false;
 
 	public uint DungeonId;
-    internal (int Character,byte Grow,byte Style,string Phase,int Mode)? PendingSkillWindow;
     internal (int Character,uint Dungeon,long Tick,byte[] Body)? PreviousEventSkill;
-    internal (int Character,uint Dungeon,DateTimeOffset Entered)? AwakeningTitleReport;
-    // 同一地图模板可在不同房间或下一次挑战复用，实扣凭据不能只按 MapId 配对。
-    internal (int Character,uint Dungeon,DateTimeOffset Entered,uint Map,int Room,long At,int Count)? PaidSkillCubes;
+    internal (int Character,uint Dungeon,uint Room,long At,int Count)? PaidSkillCubes;
 
     internal GrowthDungeons.Run? GrowthRun;
     internal LevelAcceleration.Run? AccelerationRun;
-    internal (int Owner,int Stage)? AccelerationTrip;
     internal ElfForest.Run ForestRun;
     internal (string Account,int Character,int Day)? ForestSpiceChecked;
 
@@ -245,14 +272,13 @@ public sealed class GameSession
 	public CosmoFiendWarRun CosmoFiend; public (uint Item,uint Count)[] CosmoFiendRewards=Array.Empty<(uint,uint)>();
 	public int MiangPlacedSlot = -1;
     internal int MiangPlacedOwner;
-    internal JadeItem? MiangPreview;
+    internal JadeItem MiangPreview;
 	public int MiangFundingPrice = 0;
 	public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
 	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();
-    internal bool PendingEpicWishes;
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public bool AutoPickupBusy; public HashSet<string> AutoPickupPrompted=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 
 	public int Kills;
 
@@ -275,23 +301,23 @@ public sealed class GameSession
 
     // A quest object uses its PVF code. Several copies can share one map.
     internal readonly Dictionary<(uint Map, uint Code), int> DestroyedQuestObjects = new();
+    // Native special-passive-object material reports already consumed in
+    // this run, keyed by the client report stamp (C39 +39). A replayed
+    // report must not consume another placement or roll again.
+    internal readonly HashSet<(uint Map, uint Code, ushort Stamp)> PowerObjectStamps = new();
+    // C16 classic-hell option (Field7=1) on the current entry request.
+    internal bool ClassicHellRequested;
     internal QuestObjects.EarlyReport PendingStoryObject;
     internal uint StoryCinematicQuest;
 
 	public bool Op31Sent;
 
 	public uint PartyId;
-    public HashSet<uint> ListedTownParties = new();
     public ushort SpecialPartyMode;
     public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;
 	public OzmaRun? Ozma;
 	public PreyRun? Prey;
 	public AntonRaid? Anton;
-    internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaZoneView;
-    internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaSanityZoneView;
-    internal byte[] RaidBoardView;
-    internal uint RaidBoardDue;
-    internal bool RaidBoardStopped;
 	public Guid AntonVisitToken;
 	public ExileRun? Exile;
 	public BlackCrowRun? BlackCrow;
@@ -301,9 +327,6 @@ public sealed class GameSession
     public readonly ConcurrentDictionary<int,byte> KnownTownActors = new();
 
 	public Stream? Stream;
-
-    // 仅主连接最终关闭时取消，角色退回列表不复用作断线信号。
-    internal CancellationToken RelayReadStop { get; init; }
 
     internal long LastPassBonusAt;
 
@@ -319,32 +342,58 @@ public sealed class GameSession
 
     public bool TownAvatarRefreshPending;
 
+    // 回城自動處理裝備的防重複觸發戳（同角色 1.5 秒內只跑一次）。
+    public int LastTownCleanupChar;
+    public long LastTownCleanupTick;
+
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
+	internal ushort? GoodsSequence;
+	internal (int Owner, byte[] Body)? PendingCashOrder;
+	internal long GoodsFrame;
+	internal bool FatigueNoticeSent;
+	internal bool PendingEpicWishes;
+	internal GuildDungeonVisit GuildVisit;
+	internal volatile bool Closing;
+	internal bool ExitHandled;
+	internal bool RosterReleased { get; set; }
+	internal bool RaidMapOpen;
+	internal int AccelerationHintLevel;
+	internal (int Owner,int Stage)? AccelerationTrip;
+	internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaZoneView;
+	internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaSanityZoneView;
+	internal byte[] RaidBoardView;
+	internal uint RaidBoardDue;
+	internal bool RaidBoardStopped;
+	internal readonly Queue<(int Owner, ushort Op, ushort Seq, long Frame, byte[] Data)> GoodsReceipts = new();
 	public ushort Seq;
 
-	// P3/P4: synced from poemtry-of-elves GameSession
-	public readonly HashSet<uint> LoadedStoryRooms = new();
-	// 对齐 A：记录本次副本已扣过房间疲劳的地图，首图在入场时加入。
-	public readonly HashSet<uint> FatigueRooms = new();
-	internal (int Character, ushort Quest, long Until) VideoCall;
-	public int BeastCharacter;
-	public int BeastSet;
-	public byte BeastAction;
-	public byte ActiveAvatarType = byte.MaxValue;
-
-	// P5: guild client session state synced from poemtry-of-elves
-	public int GuildInstance;
-	public string? ClientGuildName;
-	public string? ClientGuildIntro;
-	public string? ClientGuildWitness;
-	public bool ClientGuildCertified;
-	public int GuildInviteGuild;
-	public int GuildInviteFrom;
-	public long GuildInviteExpires;
-
-	// P6: free-duel lobby practice state synced from poemtry-of-elves
-	public (int Char, uint Quest, bool Combo)? PracticeRound;
-	public int PracticeAuto;
-
+    // ==== S9A4 (1.2) 独有字段，对齐迁移时保留 ====
+    public NativeDisassemblyShop? DisassemblyShop;
+    public NativeDisassemblyShop? VisitingMachine;
+    public string? CrystalCycleScene;
+    public DateTimeOffset CrystalCycleStartedAt;
+    public Dictionary<byte, long>? PremiumDeadlines;
+    internal uint ProfileMasteryLevel;
+    internal long SeriaOverlapUntil;
+    internal long SeriaWarpUntil;
+    internal (int Character, byte Grow, byte Style, string Phase, int Mode)? PendingSkillWindow;
+    internal (int Character, ushort Quest, long Until) VideoCall;
+    public int BeastCharacter;
+    public int BeastSet;
+    public byte BeastAction;
+    public byte ActiveAvatarType = byte.MaxValue;
+    public HashSet<uint> ListedTownParties = new();
+    public readonly HashSet<uint> LoadedStoryRooms = new();
+    public readonly HashSet<uint> FatigueRooms = new();
+    public string? ClientGuildName;
+    public string? ClientGuildIntro;
+    public string? ClientGuildWitness;
+    public bool ClientGuildCertified;
+    public int GuildInviteGuild;
+    public int GuildInviteFrom;
+    public long GuildInviteExpires;
+    public (int Char, uint Quest, bool Combo)? PracticeRound;
+    public int PracticeAuto;
+    internal CancellationToken RelayReadStop { get; init; }
 }

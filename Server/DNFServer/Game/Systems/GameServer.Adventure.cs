@@ -15,6 +15,36 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1363, Packets.AdventureName(s.AdventureGroup ?? ""), "adventure-name1363");
     }
 
+    // 客戶端膠囊按鈕按 PVF 等級表（50-94）灰掉時不發 C1491；
+    // 50-99 級角色在城鎮輸入「領取成長膠囊」走同一領取路徑兜底，
+    // 充能/經驗/存檔與原生按鈕完全一致，不丟經驗。
+    private async Task<bool> TryCapsuleChatAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (body.Length < 17 || body[0] is not (2 or 3) || s.Phase != "Town" ||
+            !CurrentPlayer(s) || DuelChannel(s)) return false;
+        int at = 7;
+        if (!NativeSocialText.Read(body, ref at, 8, out string text) || at != body.Length ||
+            text is not ("領取成長膠囊" or "领取成长胶囊" or "成長膠囊" or "成长胶囊"))
+            return false;
+        var before = s.Selected;
+        var row = _store.ClaimGrowthCapsule(before);
+        if (row != null)
+        {
+            ApplyTicketRow(s, row);
+            await SendAdventureLevelAsync(stream, s);
+            await PublishAdventureAsync(stream, s, s, reply: false);
+            await ActivityTextAsync(stream, s,
+                $"已領取冒險團成長膠囊，{before.Name} 獲得 {CharStore.GetExp(row)-CharStore.GetExp(before):N0} 點經驗（Lv{before.Level}→Lv{row.Level}）。");
+            _log.Write($"DIAG adventure-capsule-chat char={row.Id} level={before.Level}->{row.Level}");
+            return true;
+        }
+        string reason = before.Level is < AdventureRules.CapsuleMinLevel or > AdventureRules.CapsuleMaxLevel
+            ? $"成長膠囊僅供 {AdventureRules.CapsuleMinLevel} 至 {AdventureRules.CapsuleMaxLevel} 級角色領取，當前 {before.Level} 級，充能保留。"
+            : "還沒有攢滿一個成長膠囊，充能保留。";
+        await ActivityFeedbackAsync(stream, s, reason);
+        return true;
+    }
+
     // The selection screen reads the account cache as it draws the roster.
     // N1363 initializes the group and its handlers but carries no level. N1331
     // fills in the name and the level. Zero is the unselected actor here, not a
@@ -186,12 +216,26 @@ public sealed partial class GameServer
             await SendAsync(stream,viewer,0,1878,skillView,"arad-level1878");
         if (roleLevelChanged) await RefreshAdventureRoleLevelAsync(viewer,row.Id,row.AccountId);
         if (!reply && subject == viewer) await ShareAdventureProfileAsync(subject, profile);
+        if (subject == viewer && profile.Progress.Capsule >= AdventureRules.CapsuleCapacity &&
+            !viewer.CapsuleFullNotified)
+        {
+            viewer.CapsuleFullNotified = true;
+            await ActivityFeedbackAsync(stream, viewer,
+                "冒險團成長膠囊已充滿 10 顆，1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+        }
     }
 
     private async Task UpdateAdventureProgressAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null || s.Selected.AccountId != s.Account || s.AdventureOwner != s.Selected.Id) return;
         var next = _store.AdventureFor(s.Account);
+        if (next.Capsule >= AdventureRules.CapsuleCapacity && !s.CapsuleFullNotified)
+        {
+            s.CapsuleFullNotified = true;
+            await ActivityFeedbackAsync(stream, s,
+                "冒險團成長膠囊已充滿 10 顆（再刷滿級經驗不再累積），1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+        }
+        else if (next.Capsule < AdventureRules.CapsuleCapacity) s.CapsuleFullNotified = false;
         if (s.Adventure == next) return;
         bool refresh = next.Points != s.Adventure.Points || next.Level != s.Adventure.Level ||
             next.Glory != s.Adventure.Glory || next.Coins != s.Adventure.Coins;
@@ -419,7 +463,7 @@ public sealed partial class GameServer
             var profile = _store.GetAdventureProfile(s.Account);
             var eligible = profile.Members.Where(c => c.Job == job && AdventureRules.Branch(c) == branch &&
                 AdventureRules.Stage(c) >= stage);
-            await SendAsync(stream, s, 1, op, Packets.AdventureCandidates(ChannelOp1For(s)[7], eligible),
+            await SendAsync(stream, s, 1, op, Packets.AdventureCandidates(ChannelGroupId(s).Group, eligible),
                 "adventure-members1468");
             return;
         }
@@ -428,7 +472,7 @@ public sealed partial class GameServer
             bool set = op == 1469;
             int job = body[^2], branch = job is 9 or 10 ? 1 : body[^1] & 15;
             int character = set ? BitConverter.ToInt32(body, 1) : 0;
-            if (job < 16 && (!set || (character > 0 && body[0] == ChannelOp1For(s)[7])))
+            if (job < 16 && (!set || (character > 0 && body[0] == ChannelGroupId(s).Group)))
             {
                 var chosen = _store.SetAdventureDisplay(s.Account, job, branch, character, set ? (body[^1] >> 4) & 7 : 0);
                 if (chosen != null)
@@ -493,7 +537,7 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-            (ushort)AvailableSp(s, row.Level)), "adventure-character37");
+            (ushort)AvailableSp(s, row.Level), DuelWinPointGain(s,row)), "adventure-character37");
         await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "adventure-skills19");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "adventure-active-quests561");

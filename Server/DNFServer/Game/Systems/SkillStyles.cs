@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -84,7 +84,7 @@ public sealed partial class CharStore
             ApplyThirdAwakening(row with {StateJson=root.ToJsonString()},root);
         } else if (old!=grow || row.Level!=level)
             GrantGrowthSkills(root,row.Job,old,level,grow,row.Level);
-        var alternate=ProjectGrowthSkills(row with {StateJson=root.ToJsonString()});
+        var alternate=row with {StateJson=root.ToJsonString()};
         var skills=GetSkills(alternate);
         var expert=GetSkills(row).Where(p=>ExpertJobs.IsSkill(p.Key)).ToArray();
         foreach (int id in skills.Keys.Where(ExpertJobs.IsSkill).ToArray())

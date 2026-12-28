@@ -12,7 +12,73 @@ public sealed partial class CharStore
     // The client does not supply the standing in its request to speak.
     internal sealed record BlockedAccount(string Account,string Name,string Group,string Note,
         byte Job,byte Growth,byte Region,DateOnly Added);
-    private sealed record SocialAccount(BlockedAccount[]? Blocks=null,Dictionary<int,int>? Standing=null);
+    private sealed record SocialAccount(BlockedAccount[]? Blocks=null,Dictionary<int,int>? Standing=null,
+        Dictionary<int,int[]>? Friends=null);
+
+    // Friend list (dof100service LocalFriendService): per character,
+    // one-way, max 50. Stored in the account social record so old
+    // saves without the field read as an empty list.
+    internal CharRow? CharacterByName(string name)
+    {
+        lock(_gate) return _file.Characters
+            .Where(c=>SameSocialName(c.Name,name)).OrderBy(c=>c.Id).FirstOrDefault();
+    }
+    internal CharRow[] FriendRows(CharRow owner)
+    {
+        lock(_gate)
+        {
+            var ids=SocialData(owner.AccountId).Friends?.GetValueOrDefault(owner.Id)??[];
+            return ids.Select(id=>_file.Characters.FirstOrDefault(c=>c.Id==id))
+                .OfType<CharRow>().ToArray();
+        }
+    }
+    internal int[] FriendOwnersOf(int characterId)
+    {
+        lock(_gate) return _file.SocialAccounts.Values
+            .SelectMany(a=>a.Friends??new Dictionary<int,int[]>())
+            .Where(p=>p.Value.Contains(characterId)).Select(p=>p.Key).Distinct().ToArray();
+    }
+    // 0 added, 1 already present, 2 full, 3 invalid/self, 4 save failed
+    internal int AddFriend(CharRow owner,string name,out CharRow? target)
+    {
+        lock(_gate)
+        {
+            target=_file.Characters.Where(c=>SameSocialName(c.Name,name))
+                .OrderBy(c=>c.Id).FirstOrDefault();
+            if(target==null||target.Id==owner.Id)return 3;
+            var data=SocialData(owner.AccountId);
+            var friends=new Dictionary<int,int[]>(data.Friends??new());
+            var list=friends.GetValueOrDefault(owner.Id)??[];
+            if(list.Contains(target.Id))return 1;
+            if(list.Length>=50)return 2;
+            friends[owner.Id]=[..list,target.Id];
+            var next=_file.Stage();
+            next.SocialAccounts=new(_file.SocialAccounts)
+                {[owner.AccountId]=data with {Friends=friends}};
+            try{SaveFile(next);return 0;}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return 4;}
+        }
+    }
+    internal bool RemoveFriend(CharRow owner,string name,out CharRow? target)
+    {
+        lock(_gate)
+        {
+            target=_file.Characters.Where(c=>SameSocialName(c.Name,name))
+                .OrderBy(c=>c.Id).FirstOrDefault();
+            if(target==null)return false;
+            var data=SocialData(owner.AccountId);
+            var friends=new Dictionary<int,int[]>(data.Friends??new());
+            var list=friends.GetValueOrDefault(owner.Id)??[];
+            if(!list.Contains(target.Id))return false;
+            int targetId=target.Id;
+            friends[owner.Id]=list.Where(id=>id!=targetId).ToArray();
+            var next=_file.Stage();
+            next.SocialAccounts=new(_file.SocialAccounts)
+                {[owner.AccountId]=data with {Friends=friends}};
+            try{SaveFile(next);return true;}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
+        }
+    }
     private SocialAccount SocialData(string account) => _file.SocialAccounts.GetValueOrDefault(account) ?? new();
 
     internal int SpeechStanding(CharRow row)
@@ -75,8 +141,11 @@ public sealed partial class CharStore
                 }
                 if(target==null || ambiguous) return null;
                 if(target.AccountId==owner.AccountId) { reason="不能将自己账号的角色加入黑名单"; return null; }
+                // Guild-menu blacklist: the target account may have no
+                // adventure-group name registered; fall back to the
+                // character name as the list key so the menu works.
                 string key=_file.AdventureGroups.GetValueOrDefault(target.AccountId) ?? "";
-                if(string.IsNullOrWhiteSpace(key)) { reason="对方尚未登记冒险团名称"; return null; }
+                if(string.IsNullOrWhiteSpace(key)) key=target.Name;
                 if(current.Any(x=>x.Account==target.AccountId || SameSocialName(x.Group,key)))
                 { reason="该冒险团已在黑名单中"; return null; }
                 if(current.Length>=300) { reason="黑名单已满，请先移除不需要的记录"; return null; }
@@ -140,4 +209,78 @@ public sealed partial class CharStore
             return state==null ? null : CommitCharacterState(row,state);
         }
     }
+}
+
+public sealed partial class CharStore
+{
+    // Player mail send spend: gold + bag attachments in one commit.
+    // Attachment rows are (slot,item,count); empty list is a plain
+    // letter. Returns the updated sender row or null (nothing spent).
+    // 1.2 PlayerLettersCN attachment eligibility whitelist & postage calculation
+    // (03B0B2FF, 03B140F0-03B1415E: 100 base + 1000 per attachment row + 5% remittance).
+    // Strictly preserves cross-account sending in GameServer.PlayerMail.cs.
+    internal static long PlayerMailPostage(long gold, int attachmentCount) =>
+        100L + attachmentCount * 1000L + Math.Max(0L, gold) / 20L;
+
+    internal static bool IsPlayerMailAttachmentAllowed(CharRow row, int slot, long item, long qty,
+        List<(int Slot,long ItemId,long Count)> afterRemoval)
+    {
+        if (item <= 0 || item > uint.MaxValue || qty is <= 0 or > int.MaxValue) return false;
+        if (!AllowedBagPosition(row, item, slot) || FixedCubeSlot(item) >= 0 || slot is >= 177 and <= 232 ||
+            DailyShopItem(item) || VoucherDays(item) > 0 || SpecialWeekly(item) || MondayCashItem(item) ||
+            MonthlyCashItem(item) || RaidWeeklyItem(item) || SharedStone(item) ||
+            AdventureRules.Product(item) != null || FestivalMaterials.Shared(item) ||
+            PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item) ||
+            GetCraftState(row).ContainsKey(slot) || GetChangeAbility(row).ContainsKey(slot) ||
+            GetUnsealed(row).ContainsKey(slot)) return false;
+        if (MailPetSlot(item) || AvatarWornSlot(item) >= 0 || MedalDaphne.Dedicated(item) ||
+            IsRune(item) || IsTalisman(item) || JadeInventory.IsJade(item) || JadeInventory.IsCompass(item) ||
+            AdventureRules.Currency(item) != TeamCurrency.None) return false;
+        if (CategoryRange(item).Start == 9 &&
+            (qty != 1 || afterRemoval.Any(i => i.Slot == slot) || EquipmentMetadata.WornSlot(item) < 11 ||
+                GetDurabilityFor(row, (int)item, slot) < RepairCatalog.MaxDurability((int)item))) return false;
+        return true;
+    }
+
+    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
+        IReadOnlyList<(int Slot,long Item,long Count)> attachments,out string? rejectReason)
+    {
+        rejectReason=null;
+        lock(_gate)
+        {
+            if(gold<0||gold>int.MaxValue){rejectReason="金币数量无效";return null;}
+            long postage=PlayerMailPostage(gold,attachments.Count);
+            if(gold+postage>GetGold(row)){rejectReason=$"金币不足（需含邮资 {postage} 金币）";return null;}
+            if(_file.Characters.All(c=>c.Id!=row.Id||c.AccountId!=row.AccountId)){rejectReason="角色状态已失效";return null;}
+            var started=DateTimeOffset.UtcNow;
+            string state=row.StateJson;
+            if(attachments.Count>0)
+            {
+                var lines=attachments.Select(a=>(0u,a.Slot,a.Item,a.Count)).ToArray();
+                var prepared=PrepareBagRemoval(row,lines,out var inv);
+                if(prepared==null){rejectReason="附件物品不存在或数量不足";return null;}
+                foreach(var a in attachments)
+                {
+                    if(!IsPlayerMailAttachmentAllowed(row,a.Slot,a.Item,a.Count,inv))
+                    {
+                        rejectReason=$"物品 {a.Item} 不可邮寄（绑定/限时/已穿戴/已改造/耐久不满/宠物/时装等）";
+                        return null;
+                    }
+                }
+                if(WriteDebitedInventory(row,prepared,inv,started) is not {} debited)
+                {rejectReason="背包状态发生变化，请重试";return null;}
+                state=DropMissingSwitchItems(row,debited);
+            }
+            long newGold=GetGold(row)-gold-postage;
+            if(newGold<0){rejectReason="金币不足";return null;}
+            state=WithGold(state,(int)newGold);
+            var saved=CommitCharacterState(row,state);
+            if(saved==null)rejectReason="保存失败，请重试";
+            return saved;
+        }
+    }
+
+    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
+        IReadOnlyList<(int Slot,long Item,long Count)> attachments) =>
+        SpendForPlayerMail(row,gold,attachments,out _);
 }

@@ -39,11 +39,38 @@ public sealed partial class GameServer
     // 本版选角只能标一个位置。典藏额外提供对当前角色的明确报名，仍经过同一校验。
     private async Task<bool> TryGrowthRegistrationAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (body.Length != 23 || body[0] is not (2 or 3) || s.Phase != "Town" ||
+        if (body.Length < 17 || body[0] is not (2 or 3) || s.Phase != "Town" ||
             !CurrentPlayer(s) || !ModCatalog.CollectionEnabled) return false;
         int at = 7;
         if (!NativeSocialText.Read(body,ref at,12,out string text) || at != body.Length ||
-            text is not ("参加成长加速" or "转换成长加速")) return false;
+            text is not ("参加成长加速" or "转换成长加速" or "前往指引")) return false;
+        if (text == "前往指引")
+        {
+            // 95 級指引指向天界戰記（新皇都根特等待室 6/5），但飛空艇控制屏
+            // 目的地表 96 級登船後才開放，95 級點目的地全鎖、公告空白，客戶端
+            // 本地拒絕、服務端收不到請求。加速角色 95-99 級用指令直達指引門，
+            // 96 級風暴航路（78/0）、97-99 級切斯特等待室（80/1）同樣兜底。
+            var member = AccelerationParticipant(s);
+            (uint Town, byte Area, short X, short Y, string Place)? target = s.Selected.Level switch
+            {
+                95 => (6u, (byte)5, (short)709, (short)181, "新皇都根特等待室（天界戰記入口）"),
+                96 => (78u, (byte)0, (short)500, (short)300, "風暴航路入口"),
+                >= 97 and <= 99 => (80u, (byte)1, (short)272, (short)128, "切斯特等待室（德洛斯礦山入口）"),
+                _ => null
+            };
+            if (member == null || !member.HasAcceleration(s.Selected.Id) || target == null ||
+                s.PartyId != 0 || s.SpecialRunKind != 0)
+            {
+                await ActivityFeedbackAsync(stream,s,"成長加速 · 「前往指引」只供已轉換的 95-99 級加速角色單人在城鎮使用。");
+                return true;
+            }
+            var dest = target.Value;
+            s.Town = dest.Town; s.Area = dest.Area; s.X = dest.X; s.Y = dest.Y; s.Dir = 5;
+            _log.Write($"DIAG level-acc guide-teleport char={s.Selected.Id} level={s.Selected.Level} target={dest.Town}/{dest.Area}");
+            await SendTownAreaAsync(stream,s);
+            await ActivityFeedbackAsync(stream,s,$"成長加速 · 已傳送到{dest.Place}，打開地下城選圖即可繼續指引。");
+            return true;
+        }
         int id = s.Selected.Id;
         if (text == "转换成长加速")
         {
@@ -54,7 +81,35 @@ public sealed partial class GameServer
                 member.HasAcceleration(id) ? "本角色已经转换，无需再次确认。" :
                 !CanOfferAcceleration(s) ? "请单人回到支持转换的普通城镇后重试。" : "";
             if (reason.Length != 0) await ActivityFeedbackAsync(stream,s,"成长加速 · "+reason);
-            else await PublishAccelerationEntryAsync(stream,s,reopen:true);
+            else if (s.IsLoopback) await PublishAccelerationEntryAsync(stream,s,reopen:true);
+            else
+            {
+                // 原生转换提示靠客户端组件经本机命名管道拉取 growth-offer，
+                // 远程连接没有这条管道，提示永远弹不出来。远程改用指令两步
+                // 确认，校验与 C1593 完全一致（已报名、未转换、可转换城镇）。
+                var clock = Clock03(s,id);
+                long now = Environment.TickCount64;
+                if (clock.AccelerationConfirmArmedUntil > now)
+                {
+                    clock.AccelerationConfirmArmedUntil = 0;
+                    member!.AccelerationConfirmed = true;
+                    if (_store.SaveBladeSong(member))
+                    {
+                        await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
+                        await ActivityFeedbackAsync(stream,s,"成长加速 · 已转换。请重新打开当前等级的地下城选图，若提示转职请先完成转职。");
+                    }
+                    else
+                    {
+                        member.AccelerationConfirmed = false;
+                        await ActivityFeedbackAsync(stream,s,"成长加速 · 转换保存失败，请重试。");
+                    }
+                }
+                else
+                {
+                    clock.AccelerationConfirmArmedUntil = now + 60000;
+                    await ActivityFeedbackAsync(stream,s,"成长加速 · 远程连接无法弹出原生提示。60 秒内再输入一次「转换成长加速」即确认转换，确认后满级前无法转回剧情。");
+                }
+            }
             return true;
         }
         if (!BladeSongOpen() || !RegisterGrowthCharacter(s,s.Roster.FindIndex(c => c.Id == id)))
@@ -78,29 +133,54 @@ public sealed partial class GameServer
     // + U16 指定时初始等级 + U8 0。
     // 活动关着时发旧的未参加空包（与改动前一致，不惊动客户端）；
     // 开着时填真实状态，下标按 CharId 在当前名单里重算。
-    private byte[] BladeSongRosterBody(GameSession s, int focusId = 0)
+    // 选角（focusId=0）必须下发已绑定的活动角色，否则重登后标记消失、
+    // 客户端又允许重复指定，看起来像没绑定。N1588 只有一个下标：
+    // 优先主绑定角色，其次名单内最早报名的典藏额外角色；进城聚焦实际角色。
+    internal static CharStore.BladeSongState ChooseBladeSongRosterState(
+        CharStore.BladeSongState account, IReadOnlyCollection<int> rosterIds, int focusId, bool collectionEnabled)
+    {
+        if (focusId != 0) return account.ForCharacter(focusId);
+        if (account.CharId != 0 && rosterIds.Contains(account.CharId)) return account;
+        if (collectionEnabled && account.AdditionalCharacters is { Count: > 0 })
+        {
+            var member = account.AdditionalCharacters.Values
+                .Where(m => m != null && m.CharId != 0 && rosterIds.Contains(m.CharId))
+                .OrderBy(m => m.RegisteredAt).ThenBy(m => m.CharId)
+                .FirstOrDefault();
+            if (member != null) return account.ForCharacter(member.CharId);
+        }
+        return account;
+    }
+
+    internal static byte[] BladeSongRosterBodyFor(CharStore.BladeSongState state, int index)
     {
         var body = new byte[9];
         BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(body, 2);
-        if (string.IsNullOrEmpty(s.Account) || !BladeSongOpen())
+        if (state.CharId != 0 && index >= 0)
         {
-            _log.Write($"DIAG blade-song roster1588 account={s.Account ?? "-"} open={BladeSongOpen()} state=hidden");
-            return body;
-        }
-        // N1588 只有一个下标。典藏选角页保留报名入口，报名回执和进城时聚焦实际角色。
-        if (focusId == 0 && ModCatalog.CollectionEnabled) return body;
-        var state = _store.GetBladeSong(s.Account, focusId);
-        if (focusId != 0 && state.CharId != focusId) return body;
-        int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
-        body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
-        if (index >= 0)
-        {
+            body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
             body[1] = 1;
             BitConverter.GetBytes((uint)index).CopyTo(body, 2);
             BitConverter.GetBytes((ushort)state.InitialLevel).CopyTo(body, 6);
         }
-        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True events=368,851 char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
         return body;
+    }
+
+    private byte[] BladeSongRosterBody(GameSession s, int focusId = 0)
+    {
+        if (string.IsNullOrEmpty(s.Account) || !BladeSongOpen())
+        {
+            _log.Write($"DIAG blade-song roster1588 account={s.Account ?? "-"} open={BladeSongOpen()} state=hidden");
+            return BladeSongRosterBodyFor(new CharStore.BladeSongState(), -1);
+        }
+        var account = _store.GetBladeSong(s.Account);
+        var state = ChooseBladeSongRosterState(account,
+            s.Roster.Select(c => c.Id).ToArray(), focusId, ModCatalog.CollectionEnabled);
+        if (focusId != 0 && state.CharId != focusId)
+            state = new CharStore.BladeSongState { AccountId = s.Account };
+        int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
+        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True events=368,851 focus={focusId} char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
+        return BladeSongRosterBodyFor(state, index);
     }
 
     // ---- noti1589 进城（43B）+ noti2085 任务（808B）成对发 ----
@@ -119,7 +199,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
         var missions = new byte[808];
-        if (participating && s.Selected.Level >= 100)
+        if (participating)
         {
             foreach (var row in state.Missions)
             {
@@ -129,7 +209,7 @@ public sealed partial class GameServer
             }
         }
         await SendAsync(stream, s, 0, 2085, missions, "blade-song-missions2085");
-        _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference}");
+        _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference} missions1-5=[{string.Join(",",state.Missions.Where(m=>m.Id is >=1 and <=5).OrderBy(m=>m.Id).Select(m=>m.Progress))}] day={state.MissionDay} week={state.MissionWeek}");
     }
 
     // 进城发布（TownBurstAsync 末尾调用，仿 PublishBattlePassAsync 的门控：
@@ -150,6 +230,11 @@ public sealed partial class GameServer
                 await DeliverGrowthJobMailAsync(stream,s,state);
             bool changed = RefreshBladeSongProgress(state, s.Selected, enteredTown: true);
             changed |= await RecoverGrowthReceiptsAsync(s, state);
+            // 368 在 PVF 裡是選角彈窗（[once character popup]）且
+            // [connect event index]=851，城鎮右下角沒有獨立圖標，
+            // 客戶端不會發出領取請求。進城自動把已達檔位寄到郵箱，
+            // 回執與已領標記防重複（同 110CN 的自動發放做法）。
+            changed |= await DeliverPendingGrowthLevelRewardsAsync(stream, s, state);
             if (state.InfoFirstPending)
             {
                 // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
@@ -165,12 +250,64 @@ public sealed partial class GameServer
         await SendBladeSongInfoAsync(stream, s, state);
     }
 
+    // 進城自動發放 368 已達等級檔位（見 PublishBladeSongAsync 說明）。
+    // 逐檔走與手動領取相同的郵件回執，失敗即停、保留資格下次進城重試。
+    private async Task<bool> DeliverPendingGrowthLevelRewardsAsync(Stream stream, GameSession s, CharStore.BladeSongState state)
+    {
+        if (state.CharId <= 0 || s.Selected?.Id != state.CharId || state.AccountId != s.Account || !BladeSongOpen())
+            return false;
+        var pending = new List<BladeSongCatalog.LevelReward>();
+        int claimed = state.ClaimedLevelReward;
+        while (BladeSongCatalog.NextLevelReward(state.InitialLevel, claimed, s.Selected.Level) is { } tier)
+        {
+            pending.Add(tier);
+            claimed = tier.Level;
+        }
+        if (pending.Count == 0) return false;
+        AuctionState auction;
+        try { auction = await EnsureAuctionStateAsync(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            _log.Write($"DIAG growth-level auto-deferred char={state.CharId}");
+            return false;
+        }
+        var delivered = new List<BladeSongCatalog.LevelReward>();
+        await _bladeSongClaimGate.WaitAsync();
+        try
+        {
+            await _auctionLock.WaitAsync();
+            try
+            {
+                foreach (var tier in pending)
+                {
+                    if (!CurrentPlayer(s) || s.Selected.Id != state.CharId || s.Account != state.AccountId || !BladeSongOpen())
+                        break;
+                    if (!TryDeliverGrowthMail(auction, state, $"{state.DeliveryScope}/level/{tier.Level}", "",
+                            tier.Item, tier.Count, "", out bool alreadySent))
+                        break;
+                    state.ClaimedLevelReward = tier.Level;
+                    if (!alreadySent) delivered.Add(tier);
+                    _log.Write($"DIAG growth-level auto-claim char={state.CharId} level={tier.Level} item={tier.Item} existing={alreadySent}");
+                }
+            }
+            finally { _auctionLock.Release(); }
+        }
+        finally { _bladeSongClaimGate.Release(); }
+        if (delivered.Count > 0 && CurrentPlayer(s) && s.Selected.Id == state.CharId)
+        {
+            await AlarmMailboxAsync(state.CharId);
+            foreach (var tier in delivered)
+                await GrowthMailNoticeAsync(stream, s, $"Lv.{tier.Level}", state.CharId, tier.Item, tier.Count, false);
+        }
+        return delivered.Count > 0 || state.ClaimedLevelReward >= pending[0].Level;
+    }
+
     // N108 重新开放和跨日只同步任务面板。不能消耗首次进城、补登录或发放礼盒。
     private async Task RefreshGrowthWindowAsync(Stream stream, GameSession s)
     {
         if (!CurrentPlayer(s) || s.Phase != "Town" || !BladeSongOpen()) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
-        if (s.Selected.Id == state.CharId && state.CharId > 0 && s.Selected.Level >= 100)
+        if (s.Selected.Id == state.CharId && state.CharId > 0)
         {
             bool changed = RefreshBladeSongProgress(state, s.Selected);
             changed |= await RecoverGrowthReceiptsAsync(s, state);
@@ -209,7 +346,6 @@ public sealed partial class GameServer
                 state.ClaimedLevelReward = tier.Level;
                 changed = true;
             }
-            if (s.Selected.Level < 100) return changed;
             var now = DateTimeOffset.UtcNow;
             string day = CharStore.DungeonCountsDay(now), week = CharStore.DungeonCountsWeek(now);
             if (state.MissionDay != day || state.MissionWeek != week) return changed;
@@ -230,11 +366,14 @@ public sealed partial class GameServer
     }
 
     // 登录取绑定角色实际进城，结算取服务器确认的单次通关。查询或领奖不能增加通关次数。
+    // 四个页签（日常/周常、成长、装备收集、前往更高处）练级期间全部计入，
+    // 不再以 Lv100 为门槛：面板在练级时就看得到，计数却要满级才开始，
+    // 看起来就像没实装。阶段前置（enable mission reward）仍按原表解锁领奖，
+    // 三次觉醒等条件本身需要满级状态，不靠等级门槛代拦。
     private static bool RefreshBladeSongProgress(CharStore.BladeSongState state, CharRow row,
         bool enteredTown = false, uint dungeon = 0, int raid = 0, int actionMission = 0)
     {
-        // 4 月 21 日活动的 851 提升任务在指定角色达到 100 级后开放。
-        if (row == null || row.Level < 100 || state.CharId == 0 || state.CharId != row.Id ||
+        if (row == null || state.CharId == 0 || state.CharId != row.Id ||
             state.AccountId != row.AccountId) return false;
         var now = DateTimeOffset.UtcNow;
         string day = CharStore.DungeonCountsDay(now);
@@ -245,6 +384,7 @@ public sealed partial class GameServer
         int stage = CharStore.GetGrowType(row) >> 4;
         var completed = CharStore.GetCompletedQuests(row).ToHashSet();
         var equipment = CharStore.GetEquipment(row);
+        int equipSlotStat = CharStore.GetEquipSlotStat(row);
         foreach (var mission in BladeSongCatalog.Missions)
         {
             var stored = state.Mission(mission.Id);
@@ -257,15 +397,23 @@ public sealed partial class GameServer
             // [enable mission reward] 只在领奖时核对。累计 1/5/30/... 次取同一次真实通关。
             int derived = mission.Type switch
             {
-                "daily login" when enteredTown => 1,
+                // Refresh 只由在线绑定角色的进城/开面板/结算触发，
+                // 能走到这里即今日已登录；开面板也要追溯计入，不能只认进城那一次。
+                "daily login" => 1,
                 "character levelup" => row.Level,
                 "character awakening" => mission.Conditions.Length > 0 && stage >= mission.Conditions[0] ? 1 : 0,
-                "clear quest" => mission.Conditions.Any(c => completed.Contains((uint)c)) ? 1 : 0,
+                "clear quest" => mission.Conditions.Any(c => completed.Contains((uint)c) ||
+                    (c == 649 && (equipSlotStat & 1) != 0) ||
+                    (c == 650 && (equipSlotStat & 2) != 0) ||
+                    (c == 2636 && (equipSlotStat & 16) != 0)) ? 1 : 0,
                 "equip item" => equipment.Any(e => e.ItemId > 0 && mission.Conditions.Contains(e.EquipSlot)) ? 1 : 0,
                 "dungeon clear" when dungeon > 0 && stored.Progress < mission.Target &&
                     mission.Conditions.Any(id => id == dungeon) => stored.Progress + 1,
+                // 成长加速副本入场已按路线等级区间门控，是活动角色练级期的
+                // 推荐地下城；通关后等级会跳出区间，按路线本身认定。
                 "clear proper dungeon" when dungeon > 0 && stored.Progress < mission.Target &&
-                    AdventureRules.RecommendedDungeon(dungeon, row.Level) => stored.Progress + 1,
+                    (AdventureRules.RecommendedDungeon(dungeon, row.Level) ||
+                     LevelAcceleration.Find(dungeon) != null) => stored.Progress + 1,
                 "clear raid" when raid > 0 && stored.Progress < mission.Target &&
                     mission.Conditions.Contains(raid) => stored.Progress + 1,
                 // 只接已确认成功的操作。学习技能、完成觉醒、穿戴普通装备均不可代算。
@@ -278,6 +426,21 @@ public sealed partial class GameServer
         }
         if (newDay) state.MissionDay = day;
         if (newWeek) state.MissionWeek = week;
+        // 2026-12-24 追溯：日志证实今日 18:29 通关剧情版智慧的引导
+        // 100000197（当时条件表漏收、未计）、18:33 通关普通版 100000151
+        // （已计 1）。仅今日、且 12176 已完成时，把同条件任务下限校准
+        // 为 2（每日任务 2 与累计 20/21/24/25/29/30/34/35）；下限校准
+        // 幂等，不重复加，今日再刷照常 +1，隔日自动失效。
+        int wisdomFloor = WisdomStoryRetroFloor(day, completed.Contains(12176u));
+        if (wisdomFloor > 0)
+            foreach (var mission in BladeSongCatalog.Missions.Where(m =>
+                         m.Type == "dungeon clear" && m.Conditions.Contains(100000197)))
+            {
+                var stored = state.Mission(mission.Id);
+                int floor = Math.Min(wisdomFloor, mission.Target);
+                if (!stored.Claimed && stored.Progress < floor)
+                { stored.Progress = floor; changed = true; }
+            }
         // 按原表顺序先计算 6、11，再计算 16。任务 17 自身没有物品，领奖条件
         // 写在 17 上，实际奖品在汇总行 16，不能一到满级便跳过 11。
         foreach (var mission in BladeSongCatalog.Missions.Where(m => m.Type == "clear mission"))
@@ -302,6 +465,52 @@ public sealed partial class GameServer
         return changed;
     }
 
+    // 见 RefreshBladeSongProgress 追溯注释：仅 2026-12-24 当日有效。
+    internal static int WisdomStoryRetroFloor(string day, bool quest12176Done) =>
+        day == "20261224" && quest12176Done ? 2 : 0;
+
+    internal static string WisdomClearSelfTest()
+    {
+        // 每日任务 2 与同条件累计任务须认剧情版 100000197 和普通版三图，
+        // 成长资源每日任务 3 不认智慧图；追溯下限仅今日且 12176 已完成。
+        int[] wisdom = [2, 20, 21, 24, 25, 29, 30, 34, 35];
+        foreach (int id in wisdom)
+        {
+            var mission = BladeSongCatalog.MissionById(id);
+            if (mission == null || mission.Type != "dungeon clear" ||
+                !mission.Conditions.Contains(100000197) ||
+                !mission.Conditions.Contains(100000151) ||
+                !mission.Conditions.Contains(100002511) ||
+                !mission.Conditions.Contains(100002512))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-mission " + id);
+        }
+        if (BladeSongCatalog.MissionById(3).Conditions.Contains(100000197))
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-growth-resource");
+        if (WisdomStoryRetroFloor("20261224", true) != 2 ||
+            WisdomStoryRetroFloor("20261224", false) != 0 ||
+            WisdomStoryRetroFloor("20261225", true) != 0)
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-retro-floor");
+        // 模擬結算計數：智慧四圖（普通/劇情/裂縫/終末）各通關一次，
+        // 每日任務 2、週常 4/5、累計 21 須同步 +4，每日任務 3 不計；
+        // 成長資源圖只計每日任務 3 與其累計 26，不串智慧每日。
+        // （面板顯示靠回城 RefreshGrowthWindowAsync 重發 2085，見 op42。）
+        var now = DateTimeOffset.UtcNow;
+        var state = new CharStore.BladeSongState { AccountId = "selftest", CharId = 1,
+            MissionDay = CharStore.DungeonCountsDay(now), MissionWeek = CharStore.DungeonCountsWeek(now) };
+        var row = new CharRow(1, "selftest", 0, "selftest", 100, 0, "{}");
+        foreach (uint dungeon in new uint[]{100000151,100000197,100002511,100002512})
+            RefreshBladeSongProgress(state, row, dungeon: dungeon);
+        if (state.Mission(2).Progress != 4 || state.Mission(21).Progress != 4 ||
+            state.Mission(4).Progress != 4 || state.Mission(5).Progress != 4 ||
+            state.Mission(3).Progress != 0)
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-daily-weekly-count");
+        RefreshBladeSongProgress(state, row, dungeon: 400002101);
+        if (state.Mission(3).Progress != 1 || state.Mission(26).Progress != 1 ||
+            state.Mission(2).Progress != 4)
+            throw new InvalidOperationException("growth-selftest FAIL growth-resource-daily-count");
+        return "growth-selftest PASS wisdom-story-clear missions/retro-floor daily-weekly-resource-count";
+    }
+
     private static bool GrowthPrerequisiteMet(CharStore.BladeSongState state, BladeSongCatalog.Mission mission)
     {
         // 沿用前置达标判定。继续检查上一阶段，防止未解锁的汇总行使后续阶段提前可领。
@@ -320,7 +529,7 @@ public sealed partial class GameServer
     // 仅由实际技能施放、Buff 强化登记成功后的服务端处理调用，不接受客户端直接指定任务编号。
     private async Task RecordGrowthMissionActionAsync(Stream stream, GameSession s, int missionId)
     {
-        if (missionId is not (13 or 15 or 22) || !CurrentPlayer(s) || s.Selected.Level < 100 ||
+        if (missionId is not (13 or 15 or 22) || !CurrentPlayer(s) ||
             !BladeSongOpen()) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected, actionMission: missionId)) return;
@@ -344,7 +553,7 @@ public sealed partial class GameServer
     private bool RecordBladeSongClear(GameSession s)
     {
         if (!s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
-            s.Selected.Level < 100 || !BladeSongOpen()) return true;
+            !BladeSongOpen()) return true;
         if (CharStore.RaidProgressSaved(s)) return true;
         var state=_store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!PlanGrowthClear(state,s) || _store.SaveBladeSong(state)) return true;
@@ -357,7 +566,7 @@ public sealed partial class GameServer
     {
         if (before == null || before.Id != s.Selected?.Id ||
             (before.StateJson == s.Selected.StateJson && before.Level == s.Selected.Level) ||
-            s.Phase != "Town" || !CurrentPlayer(s) || s.Selected.Level < 100 || !BladeSongOpen()) return;
+            s.Phase != "Town" || !CurrentPlayer(s) || !BladeSongOpen()) return;
         if (op == 19 && !CharStore.GetEquipment(s.Selected).Any(e => e.EquipSlot == 32 && e.ItemId > 0)) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected)) return;
@@ -690,7 +899,7 @@ public sealed partial class GameServer
                 return;
             }
             var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
-            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId && s.Selected.Level >= 100;
+            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId;
             bool changed = participating && RefreshBladeSongProgress(state, s.Selected);
             var row = state.Mission(missionId);
             // [enable mission reward] 前置：按前置任务已达标（完成）读，
@@ -704,7 +913,7 @@ public sealed partial class GameServer
                 if (changed && !_store.SaveBladeSong(state))
                     _log.Write($"DIAG blade-song rejected-claim-progress-save-failed char={s.Selected.Id}");
                 await SendBladeSongReplyAsync(stream, s, 680, false);
-                string reason=!participating ? "需要指定角色达到 100 级。" :
+                string reason=!participating ? "仅指定的活动角色可领取。" :
                     row.Claimed ? "本次奖励已领取，请查看角色邮箱。" :
                     !prerequisiteOk ? "请先完成上一阶段的任务。" :
                     row.Progress<mission.Target ? $"当前进度 {row.Progress}/{mission.Target}，尚未达成。" :

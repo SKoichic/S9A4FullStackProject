@@ -38,7 +38,7 @@ public sealed partial class CharStore
     internal static bool LockedInBag(CharRow row, int slot)
         => LockedForCraft(JsonNode.Parse(row.StateJson)!.AsObject(),slot);
 
-    internal CharRow? CommitRepair(CharRow row, IEnumerable<(int Key,int Max)> targets, long cost)
+    internal CharRow? CommitRepair(CharRow row, IEnumerable<(int Key,int Max)> targets, long cost, bool countPass = true)
     {
         if (cost < 0 || cost > GetGold(row)) return null;
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
@@ -53,7 +53,11 @@ public sealed partial class CharStore
         if (seen.Count==0)return null;
         if (cost > 0) root["gold"] = GetGold(row) - (int)cost;
         // A real repair can change durability even when its price is zero.
-        return CommitWithPassFact(row,18,1,()=>CommitCharacterState(row,root.ToJsonString()));
+        // 回城自動免費修理不計戰令修理次數（countPass=false）。
+        string state = root.ToJsonString();
+        return countPass
+            ? CommitWithPassFact(row,18,1,()=>CommitCharacterState(row,state))
+            : CommitCharacterState(row,state);
     }
 
     // A cash-shop entry can be a voucher, a service or a tool. C44 alone
@@ -68,6 +72,7 @@ public sealed partial class CharStore
         // Old purchases do not retain the sale id identifying a 7/30 day
         // name card. Never discard one via the generic potion fallback.
         if (NameTagCard(item) || AvatarExpansionTarget(item)>0 || AvatarDyes.IsMaterial(item)) return null;
+        if (LevelUpTicketRange(item) != null) return null; // 升級券走專用路徑，通用兜底不吞。
         // These tools need a chosen avatar or two inputs before consumption.
         if (AvatarCraftCatalog.Tool(item) != null) return null;
         // C25 consumes a drawing and three fragments. Crystals pay only for the drawing.
@@ -109,6 +114,7 @@ public sealed partial class CharStore
         if (RuneBook.Box(item)!=null || RuneGifts.Box(item)!=null || RepairTool(item) || item==KingContractBox || PremiumContracts.Rules.ContainsKey(item) || item is 2749134 or 2749505 or 2682205 or 2682206 or >=2681929 and <=2681934 or 2681927 or 2682006 or 10007846 ||
             NeedsRaidAction(item) || RegularPotions.RequiresSeparateAction(item) || CompletionTickets.Protect(item) || LevelCapsuleCN.RuleFor(item)!=null ||
             WeddingJarCN.IsJar(item) || // Only the C27 wedding jar transaction can spend this item.
+
             ReinforcementTickets.Protect(item) || LegacyJars.Handles(item) || LegacyJars.IsBead(item) ||
             NeoDimensionCN.Jar(item) || NeoDimensionCN.Tickets.ContainsKey(item) ||
             ExpertJobs.CraftBeads.Contains(item) || FatiguePotions.Handles(item) || item is 10320043 or 10325843) return null;
@@ -372,4 +378,6 @@ public sealed partial class CharStore
         if (saved != null && potion is { Keep: false, Delay: > 0 }) timers![potion.Key] = next;
         return saved;
     }
+
+    // Only share the read-only lock and expiry snapshot within a batch for the same row.
 }

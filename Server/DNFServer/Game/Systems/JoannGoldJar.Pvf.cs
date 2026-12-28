@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -117,7 +117,7 @@ public sealed partial class CharStore
             return null;
         }
         root["gold"] = balance + amount;
-        if (WriteDebitedInventory(row, root, bag, started) is not {} next) return null;
+        string inputJson = root.ToJsonString(); string writtenJson = WithInventory(inputJson, bag); if (ReferenceEquals(inputJson, writtenJson)) return null; string next = writtenJson;
         var candidate = row with { StateJson = next };
         if (GetGold(candidate) != balance + amount ||
             !GetInventory(candidate).OrderBy(i => i.Slot).SequenceEqual(bag.OrderBy(i => i.Slot)))

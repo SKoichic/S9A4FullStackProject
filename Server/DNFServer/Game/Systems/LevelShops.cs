@@ -197,10 +197,11 @@ public sealed partial class CharStore
             var root = PrepareBagRemoval(row,payment,out var bag);
             if (root == null) return null;
             (int Slot,long Count,bool IsNew) gain;
-            bool fits=palace?.Gear==true
+            bool pet=IsPetTabItem(item);
+            bool fits=pet ? PlaceGrant(row,ref root,bag,item,quantity,out gain) : palace?.Gear==true
                 ? PlaceInBag(row,bag,item,quantity,out gain,gear:true)
                 : PlaceShopStacks(row,bag,item,quantity,out gain,out _);
-            if (!fits || LockedInBag(row,gain.Slot))
+            if (!fits || !pet && LockedInBag(row,gain.Slot))
             {
                 reason=palace?.Gear==true ? "请检查装备栏空位和锁定状态，未扣除材料。" :
                     "请检查对应物品栏的空位、叠放上限和锁定状态，未扣除金币或材料。";
@@ -265,12 +266,14 @@ public sealed partial class CharStore
         // Preserve the unit limit and the C21 primary row. SendCraftChangesAsync
         // publishes all other changed stacks after the purchase succeeds.
         (int Slot,long Count,bool IsNew) grant;
-        bool placed=offer.Gear
-            ? PlaceInBag(row,inv,item,quantity,out grant,gear:true,stackLimit:offer.Limit)
+        string grantState=row.StateJson;
+        bool petTab=IsPetTabItem(item);
+        bool placed=petTab ? PlaceGrant(row,ref grantState,inv,item,quantity,out grant) : offer.Gear
+            ? PlaceInBag(row,inv,item,quantity,out grant,gear:true)
             : PlaceShopStacks(row,inv,item,quantity,out grant,out _,stackLimit:offer.Limit);
-        if (!placed || grant.Count > offer.Limit || LockedInBag(row,grant.Slot)) return null;
+        if (!placed || grant.Count > offer.Limit || !petTab && LockedInBag(row,grant.Slot)) return null;
         reason="本次购买未保存，请重新打开商店后再试。";
-        string? state = WriteReceivedItems(row,row.StateJson,inv);
+        string? state = WriteReceivedItems(row,grantState,inv);
         if (state == null || CrossedBagExpiry(row,bagStarted,inv)) return null;
         var saved = CommitCharacterState(row,WithGold(state,wallet - (int)cost));
         // C21 embeds an inventory row, including copies already in a merged stack.
@@ -292,7 +295,9 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         foreach (var prior in before)
             if (!inv.Any(i=>i.Slot==prior.Slot) && !ClearBagPosition(root,row,prior.Slot,false)) return null;
-        if (!PlaceShopStacks(row,inv,rule.Result,quantity,out var grant,out _)) return null;
+        (int Slot,long Count,bool IsNew) grant;
+        if (IsPetTabItem(rule.Result) ? !PlaceGrant(row,ref root,inv,rule.Result,quantity,out grant)
+            : !PlaceShopStacks(row,inv,rule.Result,quantity,out grant,out _)) return null;
         root["gold"]=gold;
         var state = WriteReceivedItems(row,root.ToJsonString(),inv);
         var saved = state==null || CrossedBagExpiry(row,started,inv) ? null : CommitCharacterState(row,state);

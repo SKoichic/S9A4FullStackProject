@@ -15,6 +15,7 @@ public static class AwakeningProfiles {
   ModCareers.Available(job,branch) && ByBranch.Value.TryGetValue((job,branch),out var rows)?rows:Array.Empty<Profile>();
  public static Profile Get(int job,int branch,int stage)=>Profiles(job,branch).SingleOrDefault(p=>p.Stage==stage);
  public static IEnumerable<int[]> SkillFloors(int job,byte grow)=>Profiles(job,grow&15).Where(p=>p.Stage<=(grow>>4)).SelectMany(p=>p.Skills);
+
  public static int RequiredStage(int job,int branch,int skill) {
   // mage.chr grants these ranks again with the second awakening. Their
   // .skl files allow normal training at 10/20/20 before that free grant.
@@ -28,6 +29,7 @@ public static class AwakeningProfiles {
      break;
     }
   int stage=minimum??0;
+
   foreach(var p in profiles)for(int i=0;i<p.Selectable.Length&&i<2;i++)if(p.Selectable[i]==skill&&skill>0)stage=stage==0?i+1:Math.Min(stage,i+1);
   return stage;
  }

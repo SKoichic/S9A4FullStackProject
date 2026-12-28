@@ -129,9 +129,18 @@ public sealed partial class GameServer
     private async Task HandleSkillResetAsync(Stream stream,GameSession s,byte[] body) {
         if (IsDuelChannel(s)) { await HandleDuelSkillResetAsync(stream, s, body); return; }
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&body.Length==2&&body[0]<=1&&body[1]<=1;
-        var updated=valid?_store.ResetLearnedSkills(s.Selected):null;
+        var updated=valid?_store.ResetLearnedSkills(s.Selected,DuelChannel(s)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
+        // 自動加點: C483 action=1 重置後客戶端緊跟 C29 批量加點, 先登記待提交任務。
+        s.PendingAutoAddQuest=0;
+        if(updated!=null&&body[1]==1)
+        {
+            uint quest=CharStore.GetAcceptedQuests(updated)
+                .FirstOrDefault(q=>SoulTournament.Chain(q)>0&&SoulTournament.EligibleLesson(updated,q));
+            if(quest!=0){s.PendingAutoAddQuest=quest;s.PendingAutoAddUntil=Environment.TickCount64+30000;}
+        }
         if(s.Selected!=null)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"skill483-snapshot19");
+
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
         _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:CharStore.AvailableSp(s.Selected))}");
     }
@@ -145,14 +154,16 @@ public sealed partial class GameServer
                 await SendLevelUpSkillsAsync(stream,s);
         }
         if(!s.Authed||s.Selected==null||s.Account!=s.Selected.AccountId||s.Phase!="Town"||body.Length<7){await Fail("context/body");return;}
-        var row=s.Selected;int tree=body[0],count=body[1];
+        var row=s.Selected;int tree=body[0],count=body[1];bool duel=DuelChannel(s);
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
-        var skills=CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
+        var skills=CharStore.GetSkillsFor(row,duel);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
         var changed=new List<(int Slot,int Skill,int Level)>();var used=skills.Values.Select(v=>v.Slot).ToHashSet();
         long spDelta=0;int tpDelta=0;var seen=new HashSet<int>();
         byte grow=CharStore.GetGrowType(row);
         bool discount=AwakeningSp.Enabled(row);
+        var autoRanks=discount?AwakeningSp.AutoRanks(row.Job,grow,row.Level)
+            :new Dictionary<int,int>();
         var floors=SkillBranches.Initial(grow,row.Level,row.Job).ToDictionary(v=>v[0],v=>v[1]);
         long expires=_store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27);
         bool contract=expires>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -164,7 +175,8 @@ public sealed partial class GameServer
             if(id==FixedSkillLevels.BasicAttack || id==awakening || ExpertJobs.IsSkill(id) ||
                 !seen.Add(id)||refund>1||n==0||def==null){await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
-            int floor=floors.TryGetValue(id,out var minimum)?minimum:0;
+            int floor=Math.Max(floors.TryGetValue(id,out var minimum)?minimum:0,
+                autoRanks.GetValueOrDefault(id));
             if(target<floor||target<0||(refund==0&&target>SkillCatalog.Cap(def,effectiveLevel))){await Fail("rank bounds");return;}
             long cost=0;for(int r=Math.Min(target,old.Level)+1;r<=Math.Max(target,old.Level);r++)cost+=AwakeningSp.Cost(discount,row.Job,id,def,r);
             if(refund==1)cost=-cost;
@@ -184,13 +196,25 @@ public sealed partial class GameServer
                 if(seen.Contains(pair.Key)||seen.Contains(d.Prereq[i])){await Fail("prerequisite");return;}
             }
         }
-        long spent=CharStore.GetSpSpent(row)+spDelta;
-        if(spent<0||spent>CharStore.PanelSp(row,row.Level)||tpDelta>CharStore.AvailableTp(row)){await Fail("points");return;}
-        var updated=_store.CommitSkillPlan(row,planned,spent);if(updated==null){await Fail("persist");return;}
+        long spent=CharStore.GetSpSpent(row,duel)+spDelta;
+        if(spent<0||spent>CharStore.PanelSp(row,row.Level)||tpDelta>CharStore.AvailableTp(row,duel)){await Fail("points");return;}
+        var updated=_store.CommitSkillPlan(row,planned,spent,duel);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
-        int sp=(int)CharStore.AvailableSp(updated),tp=CharStore.AvailableTp(updated);
+        int sp=(int)CharStore.AvailableSp(updated,duel),tp=CharStore.AvailableTp(updated,duel);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
         await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
+        if(s.PendingAutoAddQuest!=0&&Environment.TickCount64<=s.PendingAutoAddUntil)
+        {
+            uint quest=s.PendingAutoAddQuest;s.PendingAutoAddQuest=0;
+            var marked=_store.StoreAutoAllocation(s.Selected,quest);
+            if(marked!=null)
+            {
+                ApplyTicketRow(s,marked);
+                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
+                    QuestCatalog.EffectiveAccepted(marked,s.AcceptedQuests),marked),"autoadd-quest561");
+                _log.Write($"DIAG duel-autoadd char={marked.Id} quest={quest} remaining={CharStore.QuestRemaining(marked,quest)}");
+            }
+        }
     }
 
     // 1.2 C778 技能窗口确认：仅确认本会话已提交的技能方案。
@@ -208,6 +232,15 @@ public sealed partial class GameServer
             body[26]==plan.Mode && body[27]==0;
         await SendAsync(stream,s,1,778,accepted?Packets.AckU32(0):Packets.Fail(19),
             accepted?"skill-window-confirmed778":"skill-window-rejected778");
+    }
+
+    // C778 快捷欄排序/自動加點後同步回調(110cn LocalSkillQuickSlotSortPackets):
+    // 28 字節結構, 成功回 [1,0,0,0,0], 此前無 handler 落 unknown。
+    private async Task HandleQuickSlotSortAsync(Stream stream,GameSession s,byte[] body) {
+        bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&body.Length==28&&body[21]<=1&&body[27]==0;
+        if(valid)await SendAsync(stream,s,0,19,SkillPacketFor(s),"quickslot778-sync19");
+        await SendAsync(stream,s,1,778,valid?new byte[]{1,0,0,0,0}:new byte[]{0,0,0},"quickslot778-ack");
+
     }
 }
 

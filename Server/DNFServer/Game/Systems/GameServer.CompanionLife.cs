@@ -19,6 +19,7 @@ public sealed partial class GameServer
     {
         // HandleCompanionDeathAsync alone validates the actor and decides
         // death vs. exit. Never infer a death from a missing APC or a timeout.
+        if (CompanionSoloView(s)) return;
         if (s.CompanionVisit is not { NativeElite: false, Fallen.Count: > 0 } plan ||
             !plan.Here(s) || ActiveCompanionRoster(s) is not { } group ||
             plan.Placement is not { } room || room.Key.Map != s.MapId || room.Room != s.Room ||

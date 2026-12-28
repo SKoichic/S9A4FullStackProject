@@ -36,6 +36,7 @@ public sealed partial class GameServer
             WulingAreaDenial(s.Selected!,BitConverter.ToUInt32(body,0),body[4]) : null;
         if (valid && DenyRoad(s,body)) denial="请先满足该区域的等级和通行条件。";
         if (valid && denial==null) s.SeriaWarpTown=0;
+
         // A confirmed type-3 transfer to Elvengard is an explicit destination.
         if (valid && denial==null && s.InLoginRoom && BitConverter.ToUInt32(body,0)==38 && body[4]==0)
             s.InLoginRoom=false;

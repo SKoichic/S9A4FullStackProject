@@ -219,6 +219,7 @@ public sealed partial class GameServer
                 BlackCrowRun.Solo => (ushort)6,
                 _ => (ushort)0
             };
+
             s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
             _parties.SetCapacity(s.PartyId,1);
         }

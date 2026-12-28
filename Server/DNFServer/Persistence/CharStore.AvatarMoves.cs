@@ -1,8 +1,8 @@
+using System.Text.Json;
 #nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 
 namespace FreshRoot;
 
@@ -12,26 +12,25 @@ public sealed partial class CharStore
     internal const int AvatarBagLast = 119;
     internal sealed record AvatarMove(CharRow Row, long Item, ushort Destination, bool Worn, List<int> Changed);
 
-    // GetAvatarInventory / GetWornAvatars are tolerant readers. Never use a
-    // partial projection to replace the original instance rows on a write.
-    private static bool AvatarRowsIntact(CharRow row,string key,int count,int width)
+    private static bool AvatarRowsIntact(CharRow row, string key, int count, int width)
     {
         try
         {
-            var state=ReadState(row.StateJson).RootElement;
-            if (state.ValueKind!=JsonValueKind.Object) return false;
-            if (!state.TryGetProperty(key,out var data)) return count==0;
-            if (data.ValueKind!=JsonValueKind.Array || data.GetArrayLength()!=count) return false;
+            var state = ReadState(row.StateJson).RootElement;
+            if (state.ValueKind != JsonValueKind.Object) return false;
+            if (!state.TryGetProperty(key, out var data)) return count == 0;
+            if (data.ValueKind != JsonValueKind.Array || data.GetArrayLength() != count) return false;
             foreach (var entry in data.EnumerateArray())
             {
-                if (entry.ValueKind!=JsonValueKind.Array || entry.GetArrayLength()!=width) return false;
+                if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() != width) return false;
                 foreach (var field in entry.EnumerateArray())
-                    if (field.ValueKind!=JsonValueKind.Number) return false;
+                    if (field.ValueKind != JsonValueKind.Number) return false;
             }
             return true;
         }
         catch (JsonException) { return false; }
     }
+
 
     internal AvatarMove? MoveAvatar(CharRow row, byte firstList, ushort first, uint firstCode,
         byte secondList, ushort second, uint secondCode, uint count)

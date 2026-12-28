@@ -5,6 +5,7 @@ public sealed partial class CharStore {
   ReadPersonalCargo(JsonNode.Parse(row.StateJson)!.AsObject());
  private static List<(int Slot,long ItemId,long Count)> ReadPersonalCargo(JsonObject root){
   var rows=root["personal_cargo_items"] as JsonArray;
+
   bool expired=OldSpiritCargo(root), raidExpired=OldRaidCargo(root), pcExpired=OldPcCargo(root), specialExpired=OldSpecialCargo(root);
   bool mondayExpired=OldMondayCargo(root);
   bool monthlyExpired=OldMonthlyCargo(root);
@@ -86,6 +87,7 @@ public sealed partial class CharStore {
   return false;
  }
  private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1,DateTimeOffset? beganAt=null){
+
   if(expected==null||count==0||count>StackCapacity(expectedItem))return(null,0);
   var transferStarted=beganAt ?? DateTimeOffset.UtcNow;
   var bag=GetInventory(expected);
@@ -130,6 +132,15 @@ public sealed partial class CharStore {
     if(targetSlot<0&&!deposit&&range.Start==65)
       targetSlot=Enumerable.Range(3,6).FirstOrDefault(pos=>!positions.ContainsKey(pos)&&Allowed(pos),-1);
    }
+  }
+  // 顯式拖到空位也併入既有同 ID 疊，不另開一疊（2026-12-26
+  // 倉庫同類分開實證）；裝備/單件維持原位。
+  if(!single&&targetSlot!=ushort.MaxValue&&
+     !target.Any(i=>i.Slot==targetSlot))
+  {
+   var stack=target.FirstOrDefault(i=>i.ItemId==item.ItemId&&
+       i.Count<=StackCapacity(item.ItemId)-count&&Allowed(i.Slot)&&CanStackAt(i.Slot));
+   if(stack.ItemId>0)targetSlot=stack.Slot;
   }
   if(!Allowed(targetSlot))return(null,0);
   var other=positions.TryGetValue(targetSlot,out int targetIndex)?target[targetIndex]:default;

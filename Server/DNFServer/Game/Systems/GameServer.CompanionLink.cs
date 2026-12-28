@@ -2,9 +2,12 @@
 #nullable enable
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace FreshRoot;
 
@@ -31,6 +34,162 @@ public sealed partial class GameServer
         if (Interlocked.Exchange(ref notice.Observed,1)==0)
             _log.Write($"DIAG companion-discovery peer={s.Peer} party={group.PartyNumber} slots={group.Numbers.Length}");
         return true;
+    }
+
+    // Cloud players are remote: the shortcut pipe that locally registers AI
+    // members does not exist on Linux, so the party HUD stays at 连接中.
+    // Give each AI member a synthetic relay identity through N11 (sent before
+    // N9, which caches actor+44 as the peer destination) and answer the
+    // owner's relay traffic as those peers.
+    private const uint CompanionPeerBase = 0x7E000000u;
+    private static uint CompanionPeerIdentity(int number) => CompanionPeerBase | (uint)(ushort)number;
+    private int _companionRelayLogged;
+
+    private async Task PublishCompanionPeersAsync(Stream stream,GameSession s,CompanionFormation group)
+    {
+        if (s.Peer<=0 || group.Numbers.Length is <1 or >3) return;
+        var ep=s.UdpEndpoint;
+        if (ep==null || ep.PortWord==0)
+            ep=new PartyUdp.UdpEndpoint(5,0,0,280,512);
+        var peers=new List<(ushort,PartyUdp.UdpEndpoint,uint,byte)>();
+        foreach (int id in group.Numbers)
+        {
+            if (id is <=0 or >=ushort.MaxValue) return;
+            peers.Add(((ushort)id,ep,CompanionPeerIdentity(id),PartyUdp.DefaultStamina));
+        }
+        NoteRelayWindow(s);
+        await SendAsync(stream,s,0,11,PartyUdp.BuildPeers11(peers),
+            $"companion-peers11 owner={group.Owner} peers=[{string.Join(",",group.Numbers)}]");
+    }
+
+    private async Task<bool> TryAnswerCompanionRelayAsync(GameSession owner,RelayConnection link,byte[] frame,uint target,CancellationToken ct)
+    {
+        if (owner.PartyId!=0 || owner.Selected==null || owner.CompanionGroup is not {} group ||
+            !OwnsCompanionRoster(owner,group) || !ModCatalog.CollectionEnabled) return false;
+        var slots=new List<int>();
+        if (target==0)
+        {
+            if (!ObserveCompanionDiscovery(owner,CaptureRelayActor(owner),frame)) return false;
+            for (int i=0;i<group.Numbers.Length;i++) slots.Add(i);
+        }
+        else
+        {
+            int found=-1;
+            for (int i=0;i<group.Numbers.Length;i++)
+                if (CompanionPeerIdentity(group.Numbers[i])==target) found=i;
+            if (found<0) return false;
+            slots.Add(found);
+        }
+        uint me=(uint)owner.Peer;
+        bool bootstrap=frame.Length==34 && frame[12]==0 && frame[13]==2 &&
+            BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(18))==12;
+        if (Interlocked.Increment(ref _companionRelayLogged)<=60)
+            _log.Write($"DIAG companion-relay peer={me} target={target} bytes={frame.Length} bootstrap={(bootstrap?1:0)} payload={Convert.ToHexString(frame.AsSpan(13,Math.Min(48,frame.Length-13)))}");
+        var replies=new List<byte[]>();
+        foreach (int i in slots)
+        {
+            uint peer=CompanionPeerIdentity(group.Numbers[i]);
+            byte slot=(byte)(i+1);
+            if (bootstrap)
+            {
+                var reply=(byte[])frame.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(4),peer);
+                BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(8),me);
+                reply[20]=slot;
+                // The echoed discovery body is opcode 0, slot 0, subtype 3.
+                // Subtype 3 is ignored, and slot 0 is the owner, so the
+                // companion connecting flag stays set. Answer as subtype 1
+                // from this companion slot; that path clears 0x20A5E1.
+                RewriteCompanionBootstrapBody(reply,slot);
+                replies.Add(reply);
+            }
+        }
+        if (replies.Count==0) return true;
+        await link.WriteGate.WaitAsync(ct);
+        try
+        {
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            var stream=link.Client.GetStream();
+            foreach (var reply in replies)
+                await stream.WriteAsync(reply,timeout.Token);
+        }
+        finally { link.WriteGate.Release(); }
+        if (_companionRelayLogged<=60)
+            _log.Write($"DIAG companion-relay-reply peer={me} replies={replies.Count} bootstrap={(bootstrap?1:0)}");
+        return true;
+    }
+
+
+    // Peer opcode 0 body: slot, subtype, state, u16. Body is rotated/XORed
+    // with the client key (rot 5, xor 0xAD). Checksum is the client's CRC.
+    private static void RewriteCompanionBootstrapBody(byte[] reply, byte slot)
+    {
+        if (reply.Length < 34) return;
+        Span<byte> body = reply.AsSpan(29, 5);
+        Span<byte> plain = stackalloc byte[5];
+        for (int i = 0; i < 5; i++)
+            plain[i] = (byte)(Rol8(body[i], 5) ^ 0xAD);
+        plain[0] = slot;
+        plain[1] = 1;
+        if (plain[2] == 2) plain[2] = 1;
+        for (int i = 0; i < 5; i++)
+            body[i] = Ror8((byte)(plain[i] ^ 0xAD), 5);
+        BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(25), CompanionPeerCrc(plain));
+    }
+
+    private static byte Rol8(byte value, int count)
+    {
+        count &= 7;
+        return count == 0 ? value : (byte)((value << count) | (value >> (8 - count)));
+    }
+
+    private static byte Ror8(byte value, int count)
+    {
+        count &= 7;
+        return count == 0 ? value : (byte)((value >> count) | (value << (8 - count)));
+    }
+
+    private static uint CompanionPeerCrc(ReadOnlySpan<byte> data)
+    {
+        uint[] table = CompanionCrcTable();
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in data)
+        {
+            int sb = b < 128 ? b : b - 256;
+            crc = (crc >> 8) ^ table[(sb ^ (int)crc) & 0xFF];
+        }
+        return ~crc;
+    }
+
+    private static uint[]? _companionCrcTable;
+    private static uint[] CompanionCrcTable()
+    {
+        if (_companionCrcTable != null) return _companionCrcTable;
+        var table = new uint[256];
+        const uint polyA = 0x0D080109u;
+        const uint polyB = 0x40B09020u;
+        uint esi = 1;
+        uint r14 = 0x80;
+        while (true)
+        {
+            uint eax = (esi & 1) != 0 ? polyA + polyB : 0;
+            esi >>= 1;
+            uint ebp = r14 * 2;
+            esi ^= eax;
+            uint edi = 0;
+            while (true)
+            {
+                uint edx = table[edi] ^ esi;
+                table[(edi + r14) & 0xFF] = edx;
+                edi += ebp;
+                if (edi >= 0x100) break;
+            }
+            r14 >>= 1;
+            if (r14 == 0) break;
+        }
+        _companionCrcTable = table;
+        return table;
     }
 
     private static bool LinkField(JsonElement payload,string name,uint expected) =>

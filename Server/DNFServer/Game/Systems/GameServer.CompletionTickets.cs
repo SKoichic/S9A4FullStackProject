@@ -40,7 +40,8 @@ public sealed partial class GameServer {
   int stage=CharStore.GetGrowType(s.Selected)>>4;
   var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
   uint terminal=AwakeningProfiles.CompletedTerminal(s.Selected,awakening);
-  if(terminal!=0&&stage is >=1 and <=3 && (login || completedEvents.Contains(terminal))) {
+  if(terminal!=0&&(stage is 1 or 2 || stage==3 && completedEvents.Contains(terminal))) {
+
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)terminal);ack.Add(0);Wire.PutU32(ack,0);
    AppendAwakeningState(ack, s, stage);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
@@ -55,12 +56,19 @@ public sealed partial class GameServer {
   s.TicketProjectionCharacter=s.Selected.Id;
  }
  private async Task ReconcileTicketProjectionAsync(Stream stream,GameSession s,ushort op) {
-  if(op is not (1715 or 485 or 29 or 31) || s.Phase!="Town" || s.Selected==null || s.Account!=s.Selected.AccountId || s.TicketProjectionCharacter==s.Selected.Id)return;
+  if(op is not (1715 or 485 or 29 or 31) || s.Phase!="Town" || DuelChannel(s) || s.Selected==null || s.Account!=s.Selected.AccountId || s.TicketProjectionCharacter==s.Selected.Id)return;
   var before=_store.FindCharacter(s.Selected.Id);if(before==null)return;
   var complete=CharStore.GetCompletedQuests(before);
   var events=AwakeningProfiles.SlotChains.Where(c=>complete.Contains(c[1])).SelectMany(c=>c).ToArray();
   if((CharStore.GetGrowType(before)>>4)==0&&events.Length==0){s.TicketProjectionCharacter=before.Id;return;}
   var updated=_store.ReconcileCompletionTickets(before);if(updated==null)return;
-  ApplyTicketRow(s,updated);await ProjectCompletionTicketsAsync(stream,s,events,login:true);
+  ApplyTicketRow(s,updated);await ProjectCompletionTicketsAsync(stream,s,events);
+  // Do NOT reinstall GuildShow here: 86968ce did (entered:true right
+  // after the C31 ticket projection) and the client crashed on town
+  // entry 2026-12-25 13:07 -- log shows it survived the first
+  // GuildShow, sent C31, received the ticket projection, then reset
+  // on the next write (the reinstalled N58). cb02935 sequence (no
+  // reinstall) logged in and opened the guild window repeatedly.
+
  }
 }

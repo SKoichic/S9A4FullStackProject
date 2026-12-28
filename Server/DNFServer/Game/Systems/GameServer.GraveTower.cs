@@ -91,6 +91,34 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2052,packet,"grave-roster2052");
     }
 
+    // 選圖的「角色绑定地下城」：名字來自 0/1615（組號 10 = dungeonincountinfo.etc 冥靈之塔），
+    // 層數來自 0/2052，兩邊按名字對應；缺少 0/1615 時框是空的（dof 亡者峽谷修復）。
+    // 0/1615 每收一次會清掉客戶端全部名單，所以只在亡者峽谷打開選圖時、在 0/27 之前下發。
+    private async Task PublishGraveBindingAsync(Stream stream,GameSession s)
+    {
+        if(!AtGraveGate(s) || s.Selected is not {} row) return;
+        var state=await EnsureAuctionStateAsync();
+        GraveBook? book;
+        await _auctionLock.WaitAsync();
+        try { book=ReadFestival(state,row.AccountId).Grave.On(GraveWeek()); }
+        finally { _auctionLock.Release(); }
+        if(book==null || !CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
+        var members=book.Members.Take(GraveTowerCN.Seats).ToArray();
+        var packet=new List<byte>();
+        Wire.PutU16(packet,(ushort)members.Length);
+        foreach(var (id,member) in members)
+        {
+            var name=System.Text.Encoding.UTF8.GetBytes(member.Name ?? "");
+            if(name.Length>29) name=name[..29];
+            Wire.PutU32(packet,10);
+            Wire.PutU16(packet,(ushort)Math.Clamp(id,0,ushort.MaxValue));
+            Wire.PutU32(packet,(uint)name.Length);
+            packet.AddRange(name);
+            Wire.PutU32(packet,0);
+        }
+        await SendAsync(stream,s,0,1615,packet.ToArray(),"grave-binding1615");
+    }
+
     private async Task<bool> DeliverGraveAsync(Stream stream,GameSession s,GraveTowerCN.Run? run)
     {
         if(!CurrentPlayer(s) || _store.PostgresUp || s.Selected is not {} row ||
@@ -131,13 +159,34 @@ public sealed partial class GameServer
         return true;
     }
 
+    // 正常副本載入完成序列（同GameServer C37主路徑）：只發37+30時
+    // 客戶端不啟動傳送門/計時（冥靈0/100層時間不動、祭壇進圖異常）。
+    private async Task SendFinishLoadingAsync(Stream stream,GameSession s,string tag)
+    {
+        await SendAsync(stream,s,1,37,Packets.Ack(),tag+"-load37");
+        await SendAsync(stream,s,0,30,new byte[5],tag+"-ready30");
+        await SendAsync(stream,s,0,19,SkillPacketFor(s),tag+"-skill19");
+        await SendSwitchInventoryAsync(stream,s,tag+"-1361");
+        await SendAsync(stream,s,0,120,S100LogBytes.TownOp120Noti.ToArray(),tag+"-noti120");
+        await SendAsync(stream,s,0,36,FatiguePacketFor(s),tag+"-fatigue36");
+        byte[] op3=S100LogBytes.DungeonOp3.ToArray();
+        op3[1]=(byte)(s.Selected!.Id & 0xFF);
+        op3[2]=(byte)((s.Selected!.Id >> 8) & 0xFF);
+        await SendAsync(stream,s,0,3,op3,tag+"-op3");
+        await SendAsync(stream,s,0,172,S100LogBytes.Town172.ToArray(),tag+"-172");
+        await SendAsync(stream,s,0,174,S100LogBytes.Town174.ToArray(),tag+"-174");
+        await SendAsync(stream,s,0,528,S100LogBytes.Town528.ToArray(),tag+"-528");
+        await SendPcRoomBuffAsync(stream,s,tag+"-473",DateTimeOffset.UtcNow);
+        await RefreshPrivilegeBuffAsync(stream,s);
+        if(s.PlayerDead) await SendAsync(stream,s,0,32,PlayerLife32(s),tag+"-dead32");
+    }
+
     private async Task LoadGraveAsync(Stream stream,GameSession s)
     {
         if(!CurrentPlayer(s) || s.Grave is not {} run || !run.Matches(s) || run.Ended) return;
         s.Phase="Dungeon";
         run.OnLoad();
-        await SendAsync(stream,s,1,37,Packets.Ack(),"grave-load37");
-        await SendAsync(stream,s,0,30,new byte[5],"grave-ready30");
+        await SendFinishLoadingAsync(stream,s,"grave");
         if(run.PendingObject is {} report && run.Floor==0 && !s.PlayerDead)
         {
             run.PendingObject=null;
@@ -243,9 +292,15 @@ public sealed partial class GameServer
 
     private async Task GraveDefeatAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s) ||
-            s.PlayerDead || s.SettlementStarted) return;
+        if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s)) return;
         uint actor=BitConverter.ToUInt32(body,0);
+        // 玩家已死/已結算時仍回 N38，否則屍體白影不消失且客戶端重送。
+        if(s.PlayerDead || s.SettlementStarted)
+        {
+            if(actor<=ushort.MaxValue)
+                await SendAsync(stream,s,0,38,[(byte)actor,(byte)(actor>>8),0,0,0,0,255,0,0],"grave-death-replay38");
+            return;
+        }
         if(QuestObjects.IsObjectReport(body))
         {
             if(run.Floor!=0 || actor!=GraveTowerCN.Dummy || !s.AcceptedQuests.Contains(12476u)) return;
@@ -254,16 +309,15 @@ public sealed partial class GameServer
             return;
         }
         if(!run.Loaded || s.Phase!="Dungeon" || run.Floor==0 || actor!=run.Actor ||
-            run.Actors.Length!=1 || !CombatDeathFrame.ActorFlag(body)) return;
+            run.Actors.Length!=1 || !CombatDeathFrame.LivingActor(body)) return;
+
         byte[]? stage=null;
         if(run.Cleared!=run.Floor)
         {
-            if(run.Ended || run.Expired)
-            {
-                run.Ended=true;
-                await ActivityFeedbackAsync(stream,s,"冥灵之塔 · 本层限时已到，已通关的楼层仍可结算。");
+            if(run.Ended)
                 return;
-            }
+            // 倒計時歸零後客戶端放毒霧，怪物全滅時毒霧停止；dof 亡者峽谷修復：
+            // 毒霧裡打死怪物也能過層，所以逾時後的擊殺不再拒絕。
             stage=await SaveGraveFloorAsync(s,run);
             if(stage==null)
             {
@@ -281,7 +335,7 @@ public sealed partial class GameServer
         }
     }
 
-    private async Task EndGraveAsync(Stream stream,GameSession s,byte[] body,bool results)
+    private async Task EndGraveAsync(Stream stream,GameSession s,string remote,byte[] body,bool results)
     {
         ushort command=(ushort)(results?1893:1892);
         if(s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s) ||
@@ -296,7 +350,11 @@ public sealed partial class GameServer
         run.Ended=true;
         if(!results)
         {
+            // C1892 是死亡/放棄離開：只回 Ack 客戶端不動（幽靈卡死、ESC 無效，
+            // 實測 09:49:30 後無下文）。Ack 後直接走 C42 回城流程，
+            // 已結算樓層獎勵由 case42 的 DeliverGrave 投遞。
             await SendAsync(stream,s,1,1892,Packets.Ack(),"grave-end1892");
+            await DispatchCoreAsync(stream,s,remote,42,Array.Empty<byte>());
             return;
         }
         if(run.Result==null)

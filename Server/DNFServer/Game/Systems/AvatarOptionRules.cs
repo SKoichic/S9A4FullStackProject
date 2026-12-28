@@ -131,6 +131,7 @@ public sealed partial class CharStore {
   // 登录及 C19 先走属性归一。另一件缺行时，不能把容错读取的部分结果整体回写。
   if(changed && (!AvatarRowsIntact(expected,"avatar_inventory",bag.Count,6) ||
                  !AvatarRowsIntact(expected,"worn_avatars",worn.Count,5)))return expected;
+
   return changed?CommitCharacterState(expected,WithWornAvatars(WithAvatarInventory(expected.StateJson,bag),worn)):expected;
  }
 }

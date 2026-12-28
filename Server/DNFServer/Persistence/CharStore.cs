@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Npgsql;
 
 namespace FreshRoot;
@@ -70,11 +71,21 @@ public sealed partial class CharStore
         public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
         public Dictionary<string,long[]> AccountCubes {get;set;} = new();
+        // 晶體倉庫（363-368）+靈魂倉庫（369-374）帳號總量，順序見
+        // CharStore.AccountFixedItemIds；舊存檔缺此欄位=首次載入加總遷移。
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,long[]>? AccountFixedItems {get;set;}
+        // 舊版新角色點卷一次性發放標記，保留欄位兼容舊存檔；
+        // 現行規則為每次創角都補足至 100 萬，不再以此標記限制。
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,bool>? NewCharCeraGranted {get;set;}
+
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         public Dictionary<string,SeasonState> Seasons {get;set;} = new();
         public GuildBook GuildRegistry {get;set;} = new();
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,RosterOrder>? RosterOrders {get;set;}
+
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
         public Dictionary<string, AdventureAccount> AdventureAccounts { get; set; } = new();
@@ -94,6 +105,15 @@ public sealed partial class CharStore
 	private readonly string _filePath;
 
 	private readonly object _gate = new object();
+
+	// 存檔 debounce：SaveFile 只發佈記憶體快照並排程落盤（120ms 內
+	// 多次存檔合併一次全量序列化+fsync），接任/完成 ACK 不再等磁碟。
+	// 快照整體原子替換，崩潰最多回退到 120ms 前的一致狀態，不會
+	// 出現獎勵已發但任務未完成之類的半套狀態。斷線、關機
+	// (ProcessExit) 與 create-account 都會 FlushPendingSave 立即落盤。
+	private readonly object _saveGate = new object();
+	private bool _savePending;
+	private bool _saveScheduled;
 
 	private FileDb _file = new FileDb();
 
@@ -139,21 +159,25 @@ public sealed partial class CharStore
 		_filePath = Path.Combine(root, "state", "store.json");
         GmPanelRates.Initialize(root,log);
 		Directory.CreateDirectory(Path.Combine(root, "state"));
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => FlushPendingSave();
 		// File.Exists also returns false on access errors. Only an absent main
 		// file with no player-owned auction state can start a new database.
 		try { _ = File.GetAttributes(_filePath); }
 		catch (FileNotFoundException)
+
 		{
 			GameServer.EnsureNoOrphanedAuction(StateDir);
 			return;
 		}
-
+		// A broken save must never become a fresh account database on the next write.
 		_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath))
 			?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
 		if (_file.Accounts == null || _file.Characters == null)
 			throw new InvalidDataException("存档内容不完整。" + _filePath);
 		PrepareAccountCera(_file);
+		PrepareAccountFixed(_file);
 		PrepareAccountCubes(_file);
+
 	}
 
     // Local CN100 uses a single wallet per account. Keep the character view
@@ -268,32 +292,73 @@ public sealed partial class CharStore
         }
     }
 
-    // Publish only after the flushed temporary file has replaced store.json.
-    // A later save must never pick up an earlier, rejected character change.
+    // 發佈記憶體快照並排程 debounce 落盤（見 _saveGate 欄位說明）。
+    // StageAccountCera 的校驗仍同步執行，校驗失敗照舊拋出拒絕本次變更；
+    // 只有序列化+fsync+替換檔案移到背景，失敗會記錄並自動重試，
+    // 期間記憶體狀態不回退（下一次成功落盤即追上）。
     private void SaveFile(FileDb next = null)
 	{
 		lock (_gate)
 		{
 			if (next != null)
-            {
-                StageAccountCera(next);
-                StageAccountCubes(next);
-            }
+			{
+				StageAccountCera(next);
+				StageAccountFixed(next);
+				StageAccountCubes(next);
+				_file = next;
+			}
+			_savePending = true;
+			ScheduleSaveLocked(120);
+		}
+	}
+
+	private void ScheduleSaveLocked(int delayMs)
+	{
+		if (_saveScheduled) return;
+		_saveScheduled = true;
+		_ = Task.Run(async () =>
+		{
+			await Task.Delay(delayMs);
+			FlushPendingSave();
+		});
+	}
+
+	// 立即把待落盤快照寫入 store.json（序列化在 _gate 內完成，
+	// 避免與原地修改共用集合的路徑競態；寫檔+fsync 在 _gate 外，
+	// 不再堵住其他封包）。無待落盤時直接返回。
+	public bool FlushPendingSave()
+	{
+		lock (_saveGate)
+		{
+			byte[] bytes;
+			lock (_gate)
+			{
+				_saveScheduled = false;
+				if (!_savePending) return true;
+				bytes = JsonSerializer.SerializeToUtf8Bytes(_file);
+				_savePending = false;
+			}
+
             string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			try
 			{
 				using (FileStream file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
 				{
-					JsonSerializer.Serialize(file, next ?? _file);
+					file.Write(bytes, 0, bytes.Length);
 					file.Flush(flushToDisk: true);
 				}
 				File.Move(temp, _filePath, overwrite: true);
-                if (next != null) _file = next;
+				return true;
 			}
 			catch (Exception ex)
 			{
-				_log.Write($"存档写入失败，保留上次存档。{ex.Message}");
-				throw;
+				_log.Write($"存档写入失败，保留上次存档并重试。{ex.Message}");
+				lock (_gate)
+				{
+					_savePending = true;
+					ScheduleSaveLocked(1000);
+				}
+				return false;
 			}
 			finally
 			{
@@ -303,6 +368,38 @@ public sealed partial class CharStore
 			}
 		}
 	}
+
+    // debounce 落盤 + 非同步日誌自測：臨時目錄，不碰真存檔。
+    internal static string SaveSelfTest()
+    {
+        string root = Path.Combine(Path.GetTempPath(),
+            "save-selftest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var log = new FileLog(root);
+            var cfg = AppConfig.Load(root, log);
+            var store = new CharStore(cfg, log, root);
+            store.EnsureAccount("save-selftest");
+            if (!store.FlushPendingSave())
+                throw new InvalidOperationException("save-selftest FAIL flush");
+            string saved = File.ReadAllText(Path.Combine(root, "state", "store.json"));
+            if (!saved.Contains("save-selftest"))
+                throw new InvalidOperationException("save-selftest FAIL persisted");
+            var reopened = new CharStore(cfg, log, root);
+            if (!reopened.GetAccount("save-selftest").Exists)
+                throw new InvalidOperationException("save-selftest FAIL reopen");
+            log.Write("save-selftest marker");
+            log.LogOp("S2C", "game", 561, 4, "save-selftest-op");
+            log.Flush();
+            string logged = File.ReadAllText(log.Path);
+            if (!logged.Contains("save-selftest marker") ||
+                !logged.Contains("save-selftest-op"))
+                throw new InvalidOperationException("save-selftest FAIL log");
+            return "save-selftest PASS debounce-flush reopen async-log";
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 
     private void SaveRosterRow(int index, CharRow row)
     {
@@ -323,6 +420,7 @@ public sealed partial class CharStore
             [row.AccountId] = RetainedAdventureContribution(row)
         };
         if (!StageWeddingRemoval(next,row)) return false;
+
         DropCharacterOptions(next,row);
         RemoveRosterPosition(next,row);
         next.Characters.RemoveAt(index);
@@ -822,6 +920,10 @@ public sealed partial class CharStore
 			exp = TotalExpForLevel(level),
 			gold = 0,
 			cera = 0,
+			duel_grade = DuelGradeSupreme1, // 新角色決鬥等級直接至尊1
+			duel_win_point = DuelNewWinPoint,
+			duel_wins = DuelNewWins,
+			duel_losses = 0,
 			fatigue = 156,
             fatigue_day = FatigueDay(DateTimeOffset.UtcNow),
 			tutorial_finished = false,
@@ -838,7 +940,7 @@ public sealed partial class CharStore
 			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
-			personal_cargo_expansion_stage = 0,
+			personal_cargo_expansion_stage = 16, // 新角色個人倉庫直接滿倉庫：8 + 16*16 = 264 格
 			created = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
 		});
 	}
@@ -1304,7 +1406,8 @@ public sealed partial class CharStore
 				Job = item2
 			};
             SaveRosterRow(num, charRow2);
-			return charRow2;
+            // 回傳同步後（點券/晶體/靈魂鏡像）的存檔列，而非同步前副本。
+			return _file.Characters[num];
 		}
 	}
 
@@ -1953,6 +2056,10 @@ public sealed partial class CharStore
 	// cubes stay in the crystal warehouse, they do NOT go to materials.
 	// AccountCubes owns all twelve balances. The per-role views allow existing
 	// costs and rewards to use these same native slots in one roster commit.
+	// Crystal (363-368) and soul (369-374) warehouses are account-shared
+	// like the original: totals live in FileDb.AccountFixedItems and are
+	// mirrored into every character's fixed slots (CharStore.AccountFixed).
+
 	public static int FixedCubeSlot(long itemId)
 	{
 		switch (itemId)
@@ -2064,6 +2171,7 @@ public sealed partial class CharStore
 		{
 			return (Start: fixedSlot, End: fixedSlot);
 		}
+		if (GiftCatalog.SanctuaryWeapon(itemId)) return (Start: 9, End: 64);
 		if (EquipmentMetadata.WornSlot(itemId) >= 0 || MailEquipIds.Contains(itemId))
 		{
 			return (Start: 9, End: 64);
@@ -2169,6 +2277,13 @@ public sealed partial class CharStore
 		if (row == null || row.AccountId != accountId || count is <= 0 or > int.MaxValue)
 			return (null,-1,0,false);
 		if (MedalDaphne.Dedicated(itemId)) return AddMedal(row,itemId,count);
+		if (IsPetTabItem(itemId))
+		{
+			var planned = PlanPetTabItem(row.StateJson,row,itemId,count,out var petGrant);
+			var petSaved = planned == null ? null : CommitCharacterState(row,planned);
+			return petSaved == null ? (null,-1,0,false)
+				: (petSaved,petGrant.Slot,petGrant.Count,petGrant.IsNew);
+		}
 		var inv = GetInventory(row);
 		if (!PlaceInBag(row,inv,itemId,count,out var grant,
 			quickFirst:preferQuickbar || CategoryRange(itemId).Start == 65)) return (null,-1,0,false);
@@ -2487,12 +2602,14 @@ public sealed partial class CharStore
         return StartingSkills(row.Job, GetGrowType(row), row.Level);
     }
 
-	public static long GetSpSpent(CharRow row)
+	public static long GetSpSpent(CharRow row,bool duel=false)
 	{
 		try
 		{
 			var jsonDocument = ReadState(row.StateJson);
-			if (jsonDocument.RootElement.TryGetProperty("sp_spent", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var value2))
+			if (duel && !jsonDocument.RootElement.TryGetProperty("duel_sp_spent", out _))
+				return GetSpSpent(row);
+			if (jsonDocument.RootElement.TryGetProperty(duel ? "duel_sp_spent" : "sp_spent", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var value2))
 			{
 				return Math.Max(0L, value2);
 			}
@@ -2503,24 +2620,25 @@ public sealed partial class CharStore
 		return 0L;
 	}
 
-	public static long AvailableSp(CharRow row)
+	public static long AvailableSp(CharRow row,bool duel=false)
 	{
-		return Math.Max(0L, PanelSp(row,row.Level) - GetSpSpent(row));
+		return Math.Max(0L, PanelSp(row,row.Level) - GetSpSpent(row,duel));
 	}
 
-    private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent)
+    private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)
     {
         var root = JsonNode.Parse(stateJson)!.AsObject();
-        WriteSkills(root, skills, spSpent);
+        if (duel) WriteSkills(root, skills, spSpent, "duel_skills", "duel_sp_spent");
+        else WriteSkills(root, skills, spSpent);
         return root.ToJsonString();
     }
 
     // Dragging a shortcut and training a rank both require the exact skill plan
     // and point balance from which the change was calculated.
-    internal CharRow? CommitSkillPlan(CharRow expected, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent)
+    internal CharRow? CommitSkillPlan(CharRow expected, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)
     {
         if (skills.Count > byte.MaxValue || spSpent < 0) return null;
-        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, spSpent));
+        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, spSpent, duel));
     }
 
 	public static List<uint> GetCompletedQuests(CharRow row)
@@ -2947,6 +3065,7 @@ public sealed partial class CharStore
         _file.Characters.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ||
         FormerCharacterNameHeld(name,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
+
     internal bool IsCharacterNameAvailable(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
@@ -3033,20 +3152,29 @@ public sealed partial class CharStore
             id = Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
-            if (wallet > 0) charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
+            // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：每次創建
+            // 新角色都把餘額補足至 100 萬，低於補到 100 萬、高於不扣；
+            // 刪角重建可再次補足（用戶明確要求）。只由創角觸發。
+            // StageAccountCera 會把新角色與帳號錢包的差額入帳並同步所有角色。
+            wallet = Math.Max(wallet, 1_000_000);
+            charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
+            // 帳號倉庫同步開滿：商城擴展銷售表最後一檔為 248 格，
+            // 已高於此值不降級。個人倉庫已在 NewState 設為滿階 264 格。
+            int accountCargoMax = 32 + (AccountCargoSales.Length - 1) * 8;
+            if (_file.AccountCargoCapacity.GetValueOrDefault(accountId) < accountCargoMax)
+            {
+                next.AccountCargoCapacity = new(_file.AccountCargoCapacity);
+                next.AccountCargoCapacity[accountId] = accountCargoMax;
+            }
             if (_file.AccountCubes.TryGetValue(accountId,out var cubes))
-                charRow=WithAccountCubes(charRow,cubes);
+                charRow = WithAccountCubes(charRow, cubes);
+
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
-            // 仍持有 _gate。SaveFile 在替换成功后才发布 next，失败已记日志。
-            // 只将未提交的写入失败作为建角失败回复，保留原名单、余额与下一个编号。
-            try { SaveFile(next); }
-            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) &&
-                                       !ReferenceEquals(_file, next))
-            {
-                return null;
-            }
-			return charRow;
+            SaveFile(next);
+            // 回傳已繼承帳號晶體/靈魂鏡像的存檔列。
+			return _file.Characters.First(c => c.Id == id);
+
 		}
 	}
 

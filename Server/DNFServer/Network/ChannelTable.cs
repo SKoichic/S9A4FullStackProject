@@ -27,9 +27,10 @@ public sealed class ChannelTable
 		1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 99u,
 		100u, 101u, 111u, 103u, 104u, 105u, 106u, 107u, 108u, 110u,
 		102u, 115u, 114u, 113u, 109u, 112u
+
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 8, 13, 23, 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -106,10 +107,67 @@ public sealed class ChannelTable
             text=text.TrimEnd()+"\n\n[dungeon]\n`[dtt]` `帝国竞技场` 320 336\n[/dungeon]\n"+
                 "\n[server]\n118\n1 `帝国竞技场` 39 `[dtt]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.90~100`\n[/server]\n";
         }
+        // 團隊頻道頁按類型找攻堅頻道：漩渦45/普雷50/希洛克67/奧茲瑪76。
+        // 部署腳本只有普通頻道時團隊頁無頻道可進，內存補齊缺失攻堅組
+        // （組號/類型/副本表對照完整 channel_info.etc），不改磁盤腳本。
+        text = WithRaidChannel(text,115,45,"超时空漩涡","fiendwar",
+            Enumerable.Range(291100339,25).Concat(new[]{5346}).Concat(Enumerable.Range(5350,9)).Append(400000016),"Lv.95~100");
+        text = WithRaidChannel(text,114,50,"普雷·伊希斯","prey",
+            Enumerable.Range(4988,12).Concat(new[]{5001,5002,5003}).Concat(Enumerable.Range(400000032,15)),"Lv.95~100");
+        text = WithRaidChannel(text,113,67,"希洛克攻坚战","siroco",
+            Enumerable.Range(100000231,42),"Lv.100~100");
+        text = WithRaidChannel(text,109,76,"混沌之奥兹玛","ozma",
+            Enumerable.Range(100000592,21).Concat(Enumerable.Range(400001551,10)),"Lv.100~100");
+        // 半攻堅/特殊頻道同類缺失：部署腳本只有普通頻道時，洞察之眼63/
+        // 流放者69/冥域71/黑鴉72/希洛克征戰73/啟示74/安徒恩23 在頻道表與
+        // 目錄都沒有端點，客戶端切換查無目標只報「擁擠/無可連接頻道」。
+        // 組號/類型對照服務端判定（IsOculusChannel 103/63、DarkChannel
+        // 104/71、RevelationChannel 106/74、征戰 110/73、安徒恩 112/23；
+        // 流放者105/黑鴉107 取 SpecialTypes 剩餘 69/72），副本表取各玩法
+        // 已登記的入場圖，不改磁盤腳本。
+        text = WithRaidChannel(text,103,63,"洞察之眼","oculus",
+            new[]{100000007,100000213,400000389,100002669},"Lv.100~100");
+        text = WithRaidChannel(text,104,71,"冥域时空","darkdimension",
+            new[]{9650}.Concat(Enumerable.Range(400000897,20)),"Lv.100~100");
+        text = WithRaidChannel(text,105,69,"流放者山脉","mtrangeofexile",
+            new[]{100000377,100000490,100000379,100000380,100000381}
+                .Concat(Enumerable.Range(100000382,5)).Concat(Enumerable.Range(100002664,5)),"Lv.100~100");
+        text = WithRaidChannel(text,106,74,"启示之夜","revelation",
+            new[]{100000548},"Lv.100~100");
+        text = WithRaidChannel(text,107,72,"黑鸦之境","blackpurgatory",
+            Enumerable.Range(100000521,7).Append(100002663),"Lv.100~100");
+        text = WithRaidChannel(text,110,73,"希洛克征战模式","sirocochallenge",
+            Enumerable.Range(100000531,9),"Lv.100~100");
+        text = WithRaidChannel(text,112,23,"安徒恩攻坚战","anton",
+            Enumerable.Range(210,7).Concat(Enumerable.Range(218,7)),"Lv.100~100");
+
         // 00CFF670 按频道类型取精锐组。普通攻坚 67/76 不进入小队组 2。
         // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
         text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);
         text = WithSquadChannel(text,109,76,78,"奥兹玛小队","ozma_squad",400001556,5);
+		// 决斗场页按频道类型筛选：自由决斗 13、排位决斗 8（110cn 同型）。
+		// 本地脚本缺失时在内存补齐，不改磁盘脚本；已有同型行不重复注入。
+		if (!Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+13\s+") ||
+			!Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+8\s+"))
+		{
+			if (!text.Contains("`[pvp]`", StringComparison.OrdinalIgnoreCase))
+				text = text.TrimEnd() + "\n\n[dungeon]\n`[pvp]` `决斗场`\n[/dungeon]\n";
+			var duel = new List<string>();
+			if (!Regex.IsMatch(text, @"(?m)^\s*251\s+`") && !Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+13\s+"))
+				duel.Add("251 `自由决斗场` 13 `[pvp]` 0 0 0 0 0 50 100 0 0 0 0 `Lv.50~100`");
+			if (!Regex.IsMatch(text, @"(?m)^\s*252\s+`") && !Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+8\s+"))
+				duel.Add("252 `排位决斗场` 8 `[pvp]` 0 0 0 0 0 50 100 0 0 0 0 `Lv.50~100`");
+			if (duel.Count > 0)
+			{
+				// 必须并入既有 1 组区块：另起一个同组 [server] 1 区块会让客户端
+				// 解析时覆盖原频道，自动连接找不到上次频道而无限重试。
+				var group1 = Regex.Match(text, @"(?is)(\[server\]\s*1\s*\r?\n)(.*?)(\[/server\])");
+				text = group1.Success
+					? text.Insert(group1.Groups[2].Index + group1.Groups[2].Length,
+						string.Join("\n", duel) + "\n")
+					: text.TrimEnd() + "\n\n[server]\n1\n" + string.Join("\n", duel) + "\n[/server]\n";
+			}
+		}
 		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
@@ -198,6 +256,37 @@ public sealed class ChannelTable
 			return result3;
 		}
 	}
+
+    private static string WithRaidChannel(string text,int group,int type,string name,
+        string key,IEnumerable<int> maps,string level)
+    {
+        if (Regex.IsMatch(text,$@"\[server\]\s*{group}\s*\r?\n",RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(text,$@"(?m)^\s*\d+\s+`[^`]+`\s+{type}\s+")) return text;
+        string dungeon=text.Contains($"`[{key}]`",StringComparison.OrdinalIgnoreCase) ? "" :
+            $"\n[dungeon]\n`[{key}]` `{name}` {string.Join(" ",maps)}\n[/dungeon]\n";
+        return text.TrimEnd()+dungeon+
+            $"\n[server]\n{group}\n1 `{name}` {type} `[{key}]` 0 0 0 0 0 0 0 0 0 0 0 `{level}`\n[/server]\n";
+    }
+
+    internal static string SelfTest()
+    {
+        var table=new ChannelTable(DefaultScript());
+        (uint Group,int Type)[] raids={(115,45),(114,50),(113,67),(109,76),(113,68),(109,78),(103,63),(104,71),(105,69),(106,74),(107,72),(110,73),(112,23)};
+        foreach(var (group,type) in raids)
+            if(!table.Endpoints.Any(e=>e.Def.Group==group&&e.Def.Type==type))
+                return $"channel-selftest FAIL missing group={group} type={type}";
+        if(table.Endpoints.Select(e=>e.Port).Distinct().Count()!=table.Endpoints.Count)
+            return "channel-selftest FAIL duplicate endpoint port";
+        if(!table.ScriptText.Contains("`[fiendwar]`")||!table.ScriptText.Contains("`[ozma]`")||
+           !table.ScriptText.Contains("`[oculus]`")||!table.ScriptText.Contains("`[sirocochallenge]`"))
+            return "channel-selftest FAIL script missing raid dungeon";
+        var again=new ChannelTable(table.ScriptText);
+        if(again.Endpoints.Count(e=>e.Def.Type==45)!=1||again.Endpoints.Count(e=>e.Def.Type==76)!=1||
+           again.Endpoints.Count(e=>e.Def.Type==63)!=1||again.Endpoints.Count(e=>e.Def.Type==73)!=1||
+           !raids.All(r=>table.GroupOrder.Contains(r.Group)&&table.DirectoryEndpoints.Any(e=>e.Def.Group==r.Group)))
+            return "channel-selftest FAIL raid channel duplicated";
+        return $"channel-selftest PASS endpoints={table.Endpoints.Count} raids=4 squads=2 special=7";
+    }
 
     private static string WithSquadChannel(string text,int group,int ordinary,int squad,string name,
         string key,int first,int count)

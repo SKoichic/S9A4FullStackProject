@@ -86,7 +86,9 @@ public sealed partial class GameServer
         return rest;
     }
 
-    private int RestLeft(GameSession s) => s.Selected is {} row ? RestFor(s,row).Current() : 0;
+    // 黑鑽常開：出圖不虛弱，已有虛弱進城清除（顯示一律0，存檔在UpdateTownRest清）。
+    private int RestLeft(GameSession s) => s.Perks.BlackDiamond ? 0 :
+        s.Selected is {} row ? RestFor(s,row).Current() : 0;
 
     // Preserve this edition's 600 seconds of online rest, starting at 50%.
     // N4 updates the native stamina value. It is independent of fatigue.
@@ -109,6 +111,14 @@ public sealed partial class GameServer
     {
         if (s.Selected is not {} row || !CurrentPlayer(s)) return;
         var rest=RestFor(s,row);
+        if (s.Perks.BlackDiamond && rest.LeftMs>0)
+        {
+            if (_store.SaveTownRest(row,0) is {} cleared && !ReferenceEquals(cleared,row))
+                ApplyTicketRow(s,cleared);
+            rest.Reset(0,false);
+            await SendAsync(stream,s,0,4,new byte[]{100},"town-rest-blackdiamond-clear4");
+            return;
+        }
         if (rest.LeftMs<=0) return;
         int n=rest.Current();
         bool town=s.Phase=="Town";
@@ -127,19 +137,26 @@ public sealed partial class GameServer
         if (n==0) rest.Reset(0,false);
     }
 
+    // 修煉場(5000)是練習場, 進出不算撤退, 不套虛弱; 其餘特殊副本同理。
+    internal static bool IsPracticeDungeon(uint id) => id==5000;
+    internal static bool RetreatDungeonWeakens(uint id) =>
+        id!=0 && !IsPracticeDungeon(id) && !TutorialCatalog.IsTutorial(id) &&
+        id!=CharStore.RevelationDungeon && id!=100000151u &&
+        SpecialDungeons.Find(id)==null;
+
     private bool RetreatBeforeClear(GameSession s) =>
         CurrentPlayer(s) && s.Phase=="Dungeon" && s.DungeonEnteredAt!=default &&
-        s.DungeonId!=0 && !s.SettlementStarted && !s.SettlementPublished &&
-        !s.Op31Sent && !PendingClearOnExit(s) && !TutorialCatalog.IsTutorial(s.DungeonId) &&
-        s.EmpireFight==null && s.Gathering==null && !ReachedStoryObjective(s) &&
+        RetreatDungeonWeakens(s.DungeonId) && !s.SettlementStarted && !s.SettlementPublished &&
+        !s.Op31Sent && !PendingClearOnExit(s) && !ReachedStoryObjective(s) &&
+        s.EmpireFight==null && s.Gathering==null &&
+
         s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && s.SpecialPartyMode==0 && !IsAnyRaidChannel(s) &&
         s.ForestRun==null && s.AccelerationRun==null && s.GrowthRun==null && s.SoulTournament==null &&
-        s.WatcherRun==null && s.SanctuaryRun==null && s.MiangRun==null && s.DarkRun==null && s.Hope==null &&
-        s.DungeonId!=CharStore.RevelationDungeon && s.DungeonId!=100000151u &&
-        SpecialDungeons.Find(s.DungeonId)==null;
+        s.WatcherRun==null && s.SanctuaryRun==null && s.MiangRun==null && s.DarkRun==null && s.Hope==null;
 
     private void RecordRetreat(GameSession s)
     {
+        if (s.Perks.BlackDiamond) return; // 黑鑽常開，撤退不虛弱
         if (s.Selected is not {} row || !CurrentPlayer(s) || CharStore.PcRestProtected(row,DateTimeOffset.UtcNow) ||
             _store.SaveTownRest(row,600) is not {} saved) return;
         if (!ReferenceEquals(row,saved)) ApplyTicketRow(s,saved);

@@ -72,6 +72,7 @@ public sealed partial class GameServer
     private byte[] SkillPacketFor(GameSession s)
     {
         var row=s.Selected;
+        bool duel=DuelChannel(s);
         List<byte>? other=null;
         if (row!=null && _store.OtherStyle(row) is {} alt)
         {
@@ -80,15 +81,17 @@ public sealed partial class GameServer
             other=Packets.EncodeSkillStyle((int)CharStore.AvailableSp(alt),skills,
                 CharStore.AvailableTp(alt),CharStore.SkillCommands(alt));
         }
+
         return Packets.BuildSkillInfo(AvailableSp(s,row?.Level??1),SkillList(s),
-            row==null ? 0 : CharStore.AvailableTp(row), row==null ? null : CharStore.SkillCommands(row),
+            row==null ? 0 : CharStore.AvailableTp(row,duel), row==null || duel ? null : CharStore.SkillCommands(row),
             other,CharStore.StyleIndex(row));
+
     }
 
     private async Task HandleSkillCommandsAsync(Stream stream,GameSession s,byte[] body)
     {
         var before=s.Selected;
-        var updated=before!=null && CurrentPlayer(s) && s.Phase is ("Town" or "Dungeon")
+        var updated=before!=null && !DuelChannel(s) && CurrentPlayer(s) && s.Phase is ("Town" or "Dungeon")
             ? _store.SaveSkillCommands(before,body) : null;
         if (updated!=null && updated!=before) ApplyTicketRow(s,updated);
         // 03028228 clears the editor wait state. On success the native client

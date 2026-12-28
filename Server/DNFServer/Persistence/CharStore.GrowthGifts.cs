@@ -130,12 +130,13 @@ public sealed partial class CharStore
     // 使用本版的 6 点日界线，按角色和药剂编号记录每日使用；不吞掉满疲劳、已扩满时的道具。
     internal CharRow ConsumeGrowthSupply(CharRow row,ushort slot,long item)
     {
-        if(row==null || LockedInBag(row,slot) || row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
-        var started=DateTimeOffset.UtcNow;
+        if(row==null || LockedInBag(row,slot))return null;
         var removed=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inv);
-        if(removed==null || WriteDebitedInventory(row,removed,inv,started) is not {} state)return null;
+        if(removed==null)return null;
+        string state=WithInventory(removed.ToJsonString(),inv);
         if(RestGuardMinutes(item) is >0 and var guardMinutes)
         {
+            if(!AllowedBagPosition(row,item,slot) || row.Level<1)return null;
             var now=DateTimeOffset.UtcNow;
             if(PcRestProtected(row,now))return null;
             var root=JsonNode.Parse(state).AsObject();
@@ -145,18 +146,30 @@ public sealed partial class CharStore
         }
         if(FatiguePotions.Handles(item))
         {
+            if(!AllowedBagPosition(row,item,slot))return null;
             var clock=DateTimeOffset.UtcNow;
             var root=JsonNode.Parse(NormalizeFatigueState(state,clock)).AsObject();
             if(!TryRestoreFatigue(row,root,item,clock))return null;
             return CommitCharacterState(row,root.ToJsonString());
         }
-        if(item is 2660298 or 490025819 or PassItems.Expansion)
+        if(item is 490025819 or PassItems.Expansion or >=2660296 and <=2660298)
         {
-            // 2660298 in the fixed packs adds one 8-slot stage per use.
+            if(row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
             int stage=GetExpansionStage(row);
-            if(stage is <0 or >=3)return null;
+            // 商城三階段券只認對應階段；活動/探險記券任意階段可用。
+            // 兩種券共用同一 stage 計數，每角色最多擴 3 次（+24 格），
+            // 已擴滿不扣券。
+            if(stage>=3 || item is >=2660296 and <=2660298 && stage!=item-2660296)return null;
             state=WithExpansionStage(state,stage+1);
             if(GetExpansionStage(row with {StateJson=state})!=stage+1)return null;
+        }
+        else if(item is 490710286 or 490710287)
+        {
+            if(row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
+            int target=item==490710286 ? 2 : 4; // 銀質 40 格、黃金 72 格
+            if(GetCargoStage(row)>=target)return null;
+            state=WithCargoStage(state,target);
+            if(GetCargoStage(row with {StateJson=state})!=target)return null;
         }
         else if(PassItems.CargoStage(item) is >0 and var target)
         {

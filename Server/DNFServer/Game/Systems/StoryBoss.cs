@@ -60,11 +60,16 @@ internal sealed record StoryBoss(uint Dungeon,uint Map,ushort Actor,uint Code)
         Packets.BaseRoomMonsters(map).Any(m=>m.Item1==actor && m.Item2==code && m.Item4==3);
 
     // Other placements have an explicit IS REWARD 0 in the final CMT.
+
     // They still take part in the scene, room clear and duplicate suppression.
     internal static bool NoReward(GameSession s,uint actor) =>
         s.ActiveDungeonRoute is { } route && route.Quest == s.SirocoChainQuest &&
         route.Dungeon == s.DungeonId && (route.Quest,s.DungeonId,s.MapId,actor) switch
         {
+            // 延遲終點電影隱藏銷毀占位怪, 零經驗/掉落 (3204 電影227 等)。
+            (3204,24,53486,456) => true,
+            (3206,25,53500,456) => true,
+            (3243,35,91428,448) => true,
             (3275,239,70171,437) => PriorBoss(s,70168,436,70150),    // 425 -> 426
             (3465,159,70352,461) => PriorBoss(s,70311,460,70177),    // 2011 -> 2012
             (3468,160,70353,449) => PriorBoss(s,70338,448,70185),    // 2016 -> 2017
@@ -73,6 +78,7 @@ internal sealed record StoryBoss(uint Dungeon,uint Map,ushort Actor,uint Code)
             (3851,193,70486,460) => PriorBoss(s,70458,459,70218),    // 2704 -> 2705 -> 2706
             (3864,194,70530,472) => PriorBoss(s,70528,471,70205),    // 2715 -> 2716
             (3984,312,76989,463) => PriorBoss(s,76979,461,74652),    // 2843 -> ACT destroy
+
             // Nested GROUP INFO members and confirmed die-cinematic targets.
             // Skasa's opening uses the entire group. The last room keeps its parent.
             (3327,45,92171,402 or 407 or 408 or 409) => true,  // CMT 544

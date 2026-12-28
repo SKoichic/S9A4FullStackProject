@@ -76,6 +76,7 @@ public sealed partial class GameServer
         }
         if(questsChanged && s.Phase=="Town"){
             await SendAsync(stream,s,0,342,QuestCatalog.Completed(updated,AccelerationRoadStage(s,updated)),"daily-quests342",compressed:true);
+
             await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated, Activities)),"daily-quests21");
         }
     }

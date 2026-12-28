@@ -24,6 +24,7 @@ public sealed partial class GameServer
     // or acknowledge network peers. Keep the N9 order and exclude slot zero.
     private async Task PublishCompanionLoadedAsync(Stream stream,GameSession s,byte[] report)
     {
+        if (CompanionSoloView(s)) return;
         if (s.CompanionTrip is not {} trip || report.Length!=8 || s.Stream!=stream ||
             s.Phase!="Dungeon" || s.PendingRoom!=null || s.MapId==0 || s.DungeonId==0 ||
             s.DungeonEnteredAt==default || s.Closing || s.ExitHandled || s.PlayerDead ||

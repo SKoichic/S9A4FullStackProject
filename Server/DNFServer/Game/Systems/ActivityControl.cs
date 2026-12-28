@@ -115,7 +115,8 @@ public sealed partial class ActivityControl
     //   462  (0x1CE) = 希洛克攻坚战 (ch_type=67)
     //   482  (0x1E2) = 混沌之奥兹玛 (ch_type=76)
     //   2449 (0x991) = 超时空漩涡   (ch_type=45)
-    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449 };
+    // 2514 緹娜NPC可見事件：常開下發，否則旅館找不到緹娜。
+    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449, 2514 };
 
     // GM 的总开关和各项开关共同决定是否开放。旧活动起日只用于轮换与局标识。
     internal static DateTimeOffset Anchor(Entry entry, DateTimeOffset now) =>
@@ -160,6 +161,18 @@ public sealed partial class ActivityControl
         day=entry.Id==Sanctuary.Event ? 14 : (now-Anchor(entry,now)).Days;
         return true;
     }
+
+    // 服務端有實裝（窗口數據/計數/領取）的活動編號全集，含下發別名
+    // 312/322/4179 與常開團本。GM 清單裡若有表外編號（例如舊版
+    // 「回歸勇士送好禮」這類本版未實裝活動），客戶端只會按 PVF 開出
+    // 使命名稱 Static Text、進度全 0 的空窗口，故一律不下發入口；
+    // 開關本身保留在存檔，實裝後把編號加進本表即可開放。
+    private static readonly HashSet<ushort> ImplementedEventIds = new()
+    {
+        143,312,313,320,322,368,389,414,427,462,482,601,615,851,2107,
+        2208,2347,2365,2370,2403,2449,2483,2484,2520,2535,2552,2557,
+        2615,2631,2636,2637,2646,4171,4179,4180,4181,4182,4188,10003
+    };
 
     // N108、周常、袖珍罐和旅程会在一次心跳里重复查询。只复用当前实例的编号和 N108 固定表头，
     // 每次仍检查带时间参数的果汁机条件。对外的快照及编号数组都保持独立。
@@ -214,20 +227,25 @@ public sealed partial class ActivityControl
         BuildVisibleEventIds(snapshot,OnlineWelfare03.MachineAvailable(snapshot,DateTimeOffset.UtcNow));
 
     private static ushort[] BuildVisibleEventIds(Snapshot snapshot,bool juicer)
+
     {
         var activeEvents=snapshot.MasterEnabled
-            ? snapshot.Events.Where(e=>e.Enabled).Select(e=>e.Id) : Array.Empty<ushort>();
+            ? snapshot.Events.Where(e=>e.Enabled && ImplementedEventIds.Contains(e.Id)).Select(e=>e.Id)
+            : Array.Empty<ushort>();
         if (snapshot.MasterEnabled && snapshot.Events.Any(e=>e.Enabled && e.Id==HoneyTimeCN.Id) && !HoneyTimeCN.RewardsPresent)
             activeEvents=activeEvents.Where(id=>id!=HoneyTimeCN.Id);
         // Native SongOfBlade HUD (A1D8BD) and info2085 (58F8F3) use event851.
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
-        // 旧设置保留原值。即便旧表已满、无法补入 2107，也只按主项显示两个入口。
-        activeEvents=activeEvents.Where(id=>id is not (368 or 851))
-            .SelectMany(id=>id==BladeSongCatalog.ActivityId ? new ushort[]{368,851} : new ushort[]{id});
+        // 同一活动只有一份时段。旧存档中 368、851 的单独开关留存，
+        // 但不能在 2107 已关闭时额外显示无法参与和领取的两个入口。
+        if (snapshot.Events.Any(e=>e.Id==2107))
+            activeEvents=activeEvents.Where(id=>id is not (368 or 851))
+                .SelectMany(id=>id==2107 ? new ushort[]{368,851} : new ushort[]{id});
         // 购买必须同时开放 2483 和 2484。只关购买入口时，已有合约仍由 2484 提供服务。
         if (!snapshot.Events.Any(e=>e.Id==2484 && e.Enabled))
             activeEvents=activeEvents.Where(id=>id!=2483);
+
         // Native Danjin Journey needs both 312 (ordinary missions) and
         // 389 (challenge and rewards). Never expose 312 independently.
         activeEvents=activeEvents.Where(id=>id!=312)
@@ -242,17 +260,42 @@ public sealed partial class ActivityControl
         // This alias is output only. Never read it as a second toggle.
         activeEvents=activeEvents.Where(id=>id!=4179)
             .SelectMany(id=>id==4181 ? new ushort[]{4181,4179} : new ushort[]{id});
+        // Guild hongbao tab gate: activity 2378 is always published
+        // (dof100service console-v4.2 NativeFinishedModule WithEvent
+        // 2378), now that C1294/1296/1297/1298 are implemented.
         // The anniversary town is an event. Its portal follows the same
         // explicit switch as both quests, independently of the raid channels.
-        return activeEvents.Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
+        return activeEvents.Concat(new ushort[]{2378}).Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
     }
+    // 官方抓包 108 長記錄（活動日曆條目）：短記錄只影響開關判定，不生成
+    // 日曆/HUD 入口。字符串長度為 GBK 字節數，逐條原樣保留，勿手改。
+    private static readonly Dictionary<ushort, byte[]> OfficialFullRecords = new()
+    {
+        [2615] = Convert.FromHexString("370A01000000000000000000000001020408000000C3BFD6DCC8CECEF108000000C3BFD6DCC8CECEF100000000809D0D6BFF7B366B0000000024000000CDEAB3C9C3BFD6DCCEAFCDD0BBF1C8A1BBFDB7D6A3ACC1ECC8A1BDD7B6CEBDB1C0F8A1A300"),
+        [389] = Convert.FromHexString("85010100000000000000000000000102041A000000D3EBCDC1B9DED0AFCAD6A1A4B0A2C0ADB5C2C1F7C0CBD6AEC2C31A000000D3EBCDC1B9DED0AFCAD6A1A4B0A2C0ADB5C2C1F7C0CBD6AEC2C300000000809D0D6BFF7B366B0000000028000000CDEAB3C9C1F7C0CBD6AEC2C3C8CECEF1A3ACBBFDC0DBD1D0BEBFC1A6B2A2C1ECC8A1BDB1C0F8A1A300"),
+        [851] = Convert.FromHexString("53030100000000000000000000000102040C000000B3C9B3A4BCD3CBD9D7F7D5BD0C000000B3C9B3A4BCD3CBD9D7F7D5BD00000000809D0D6BFF7B366B000000001C000000CDEAB3C9B3C9B3A4C8CECEF1B2A2C1ECC8A1BDD7B6CEBDB1C0F8A1A300"),
+        [368] = Convert.FromHexString("70010100000000000000000000000102040C000000C9FDBCB6BCD3CBD9D7F7D5BD0C000000C9FDBCB6BCD3CBD9D7F7D5BD00000000809D0D6BFF7B366B000000001A000000B2E9BFB4B3C9B3A4BCD3CBD9D7F7D5BDC8CECEF1D3EBBDB1C0F800"),
+        [4188] = Convert.FromHexString("5C100100000000000000000000000102040E000000BEABC1E9D6AEC9ADB4F3C3B0CFD50E000000BEABC1E9D6AEC9ADB4F3C3B0CFD500000000809D0D6BFF7B366B320000006C6976652F6576656E742F63686E2F323032322F303432315F656C666576656E742F63616C656E6461722E7875692F302F3020000000B4A9D4BDBEABC1E9D6AEC9ADA3ACCDEAB3C9B9D8BFA8C1ECC8A1BDB1C0F8A1A301"),
+        [4180] = Convert.FromHexString("541001000000000000000000000001020408000000BEABC1E9D5BDB8E808000000BEABC1E9D5BDB8E800000000809D0D6BFF7B366B320000006C6976652F6576656E742F63686E2F323032322F303432315F656C666576656E742F63616C656E6461722E7875692F302F302A000000BDA8C9E8D3AAB5D8A1A2D5D0C4BCCABFB1F8D3EBD1D0BEBFBFC6BCBCA3ACCAD8BBA4CAC0BDE7CAF7A1A301"),
+        [4181] = Convert.FromHexString("551001000000000000000000000001020408000000BEABC1E9B1A6BDE408000000BEABC1E9B1A6BDE400000000809D0D6BFF7B366B320000006C6976652F6576656E742F63686E2F323032322F303432315F656C666576656E742F63616C656E6461722E7875692F302F3022000000CAD5BCAFB1A6CAAFA3ACCFE2C7B6B1A6BDE4B2A2B7A2CFD6D7E9BACFD0A7B9FBA1A301"),
+        [4182] = Convert.FromHexString("561001000000000000000000000001020410000000BEABC1E9B4ABCBB5A1A4CAC0BDE7CAF710000000BEABC1E9B4ABCBB5A1A4CAC0BDE7CAF700000000809D0D6BFF7B366B320000006C6976652F6576656E742F63686E2F323032322F303432315F656C666576656E742F63616C656E6461722E7875692F302F3038000000D4DAC8FCC0F6D1C7B7BFBCE4D5D2B0AEB6FBCEC2BDD3C8A1D5CBBAC5C8CECEF1A3ACC7B0CDF9BEABC1E9B4E5CAD8BBA4CAC0BDE7CAF7A1A301"),
+        [2370] = Convert.FromHexString("42090100000000000000000000000102040C000000C8FCC0F6D1C7B5C4BBA8C0BA0C000000C8FCC0F6D1C7B5C4BBA8C0BA00000000809D0D6BFF7B366B5400000075692F6576656E742F63686E5F6576656E745F323031362F3136303832355F6461696C795F617474656E64616E63652F666C6F776572626173636B65746F66736572696163616C656E6461722E7875692F302F3020000000CDEAB3C9BBA8C0BABBEEB6AFC8CECEF1A3ACC1ECC8A1B6D4D3A6BDB1C0F8A1A301"),
+        [601] = Convert.FromHexString("59020100000000000000000000000102040E000000CFF1CBD8D3C2CABFB4F3B4B4D4EC0E000000CFF1CBD8D3C2CABFB4F3B4B4D4EC00000000809D0D6BFF7B366B0000000026000000BEADD3AACFF1CBD8C1ECB5D8A1A2CDEAB3C9BBEEB6AFC8CECEF1B2A2C1ECC8A1BDB1C0F8A1A300"),
+        [4171] = Convert.FromHexString("4B1001000000000000000000000001020416000000C3FCD4CBBEF1D4F1A2F2A3BABBECE3E7B5C4D3E0CFEC16000000C3FCD4CBBEF1D4F1A2F2A3BABBECE3E7B5C4D3E0CFEC00000000809D0D6BFF7B366B3D0000004C6976652F4576656E742F43686E2F323032312F303931345F4465636973696F6E73756E746F44657374696E79322F55492F63616C2E7875692F302F3046000000D4DAC8FCC0F6D1C7C2C3B9DDD3EBC5B7B1B4CBB9A1A4C2DECAB2B0CDBAD5BDBBCCB8A3ACCDEAB3C9BBEEB6AFC8CECEF1BAF3BDF8C8EBB5C2C2E5CBB9BFF3C9BDCDE2CEA7A1A301"),
+    };
     // Same event list for the native activity packet and [show quest on event].
     public byte[] VisibilityPacket()
     {
         var view=ReadVisibility();
         var snapshot=view.Settings;
         var active=view.Ids;
-        var bytes=view.BeginPacket();
+        var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
+        foreach(var id in active)
+        {
+            if (OfficialFullRecords.TryGetValue(id, out var full)) { bytes.AddRange(full); continue; }
+            Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);
+        }
+
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.
         // Event2520 routes the first absolute Unix timestamp to DE3900.
         // An unset end stays unlimited in storage; 2038 is only the signed-I32 display horizon.

@@ -23,13 +23,14 @@ public sealed partial class CharStore {
      FusionPart? Fusion=null,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
      uint TitleEnchant=0)
- {
+{
      // B 兼容：1.2 将称号珠表号与序号打包为 TitleEnchant，展开为旧字段供 A 对齐代码读取。
      public ushort TitleTable => (ushort)TitleEnchant;
      public ushort TitleOption => (ushort)(TitleEnchant >> 16);
- }
+}
 
- public static Dictionary<int,CraftState> GetItemEnchant(CharRow row) => GetCraftState(row);
+public static Dictionary<int,CraftState> GetItemEnchant(CharRow row) => GetCraftState(row);
+
 
  public sealed record FusionPart(uint Item, CraftState? Source, int? Durability, string? Unsealed, string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
@@ -109,10 +110,9 @@ public sealed partial class CharStore {
   return CommitWithPassFact(row,passType,1,()=>CommitCharacterState(row,state));
  }
 
- // Preserve the existing five books' selection and stacking rules.
  private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
- internal static bool GoldAmplificationBook(long item) => LegacyGoldBook(item) ||
-     item is 10319311 or 490020111 or 490710361;
+ internal static bool GoldAmplificationBook(long item) => LegacyGoldBook(item) || item is 10319311 or 490020111 or 490710361;
+
 
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice)
  {

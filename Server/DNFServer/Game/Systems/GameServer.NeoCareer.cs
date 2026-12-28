@@ -64,6 +64,8 @@ public sealed partial class CharStore
             next[id]=(p.Level,place);
         }
         AwakeningSp.GrantFreeSkill(row.Job,career,row.Level,AwakeningSp.Enabled(row),next);
+        if(AwakeningSp.Enabled(row))ApplyAutomaticAwakening(next,row.Job,career,row.Level);
+
         return next.Count<=byte.MaxValue ? next : null;
     }
 
@@ -105,6 +107,7 @@ public sealed partial class CharStore
         if (root==null) return null;
         root["grow_type"]=target;
         WriteSkills(root,skills,0);
+        root.Remove("duel_skills");root.Remove("duel_sp_spent"); // 換職業後 PK 套下次進決鬥按新職業複製
         // SkillSwitchCN.ActiveSwitch hides a registration that the new
         // profession cannot use. Never delete or rewrite the player's gear.
         if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;

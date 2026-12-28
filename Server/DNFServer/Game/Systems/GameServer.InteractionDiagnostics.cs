@@ -23,6 +23,7 @@ public sealed partial class GameServer
     }
 
     // Never trace authentication or chat bodies.
+
     private void TracePlayerInteraction(GameSession session, ushort opcode, byte[] body)
     {
         if (opcode == 1302) { ObserveAttackReport(session, body); return; }

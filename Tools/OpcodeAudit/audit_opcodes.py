@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE = ROOT.parent / "poemtry-of-elves" / "src" / "FreshRoot"
 DEFAULT_TARGET = ROOT / "Server" / "DNFServer"
-CASE_RE = re.compile(r"\bcase\s+(\d{1,5})\s*(?::|when)")
+CASE_RE = re.compile(r"\bcase\s+(.+?)\s*(?::|when\b)")
 OP_IS_RE = re.compile(r"\bop\s+is\s+([0-9\s\bor]+)")
 
 
@@ -25,7 +25,9 @@ def dispatch_cases(path: Path, start: str, end: str):
     res = collections.defaultdict(list)
     for idx in range(i, j):
         for m in CASE_RE.finditer(lines[idx]):
-            res[int(m.group(1))].append((idx + 1, lines[idx].strip()))
+            labels = [int(n) for n in re.findall(r"\d{1,5}", m.group(1))]
+            for n in labels:
+                res[n].append((idx + 1, lines[idx].strip()))
     return res
 
 

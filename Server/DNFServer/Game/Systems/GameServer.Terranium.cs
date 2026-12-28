@@ -180,6 +180,42 @@ public sealed partial class GameServer
         return b.ToArray();
     }
 
+    // C707 是通用 NPC 商店限購查詢（body=U32 NPC id），不是時空石專屬：
+    // 客戶端點 NPC 先發 C707 等 ACK 才開選單/商店。此前非時空石 NPC 一律
+    // 落 unknown 無回覆，緹娜（2514 可見後）及熊貓/袖珍罐/像素/飛空艇/
+    // 騎士/巴恩/探險迷妹/長老等有限購商店的 NPC 點了都沒選單。
+    // ACK707 四組：角色買/角色賣/帳號買/帳號賣，每組 U32 筆數+(物品,已購)。
+    // 本服限購皆帳號級（Festival），故只填第三組；購買端仍各自驗上限。
+    internal static byte[] NpcShopCounts707(IReadOnlyList<(uint Item,int Quantity)> rows)
+    {
+        var b=new List<byte>{1};
+        Wire.PutU32(b,0); Wire.PutU32(b,0);
+        var sorted=rows.Where(r=>r.Item!=0 && r.Quantity>0).OrderBy(r=>r.Item).ToArray();
+        Wire.PutU32(b,(uint)sorted.Length);
+        foreach(var (item,quantity) in sorted){ Wire.PutU32(b,item); Wire.PutU32(b,(uint)quantity); }
+        Wire.PutU32(b,0);
+        return b.ToArray();
+    }
+
+    private static byte[] ShopLimitCounts707(Festival festival,int day)
+    {
+        // Period 三種值域互不重疊：活動期=0、日=FestivalDay、週=(day-3)/7。
+        int week=(day-3)/7;
+        var counts=new Dictionary<uint,int>();
+        void Add(Dictionary<uint,ShopCount> source)
+        {
+            foreach(var (item,count) in source)
+                if(count.Quantity>0 && (count.Period==0 || count.Period==day || count.Period==week))
+                    counts[item]=Math.Max(counts.GetValueOrDefault(item),count.Quantity);
+        }
+        Add(festival.MayPurchases03);
+        Add(festival.SidePurchases03);
+        Add(festival.SanctuaryPurchases);
+        Add(festival.Elder);
+        Add(festival.DustCN.Shop);
+        return NpcShopCounts707(counts.Select(kv=>(kv.Key,kv.Value)).ToArray());
+    }
+
     private static byte[] TerraniumRates(uint npc)
     {
         // C885: no rotating additions. Fixed stock comes from [shop item].
@@ -203,6 +239,7 @@ public sealed partial class GameServer
             _terraniumWindows.Remove(s);
             // Even closed/unknown traders must end the previous window and
             // receive a refusal. Never carry an authorization into another stall.
+
             if(!AtTerranium(s,npc) || s.Selected is not {} row)
             {
                 await SendAsync(stream,s,1,op,Packets.Fail(4),"terranium-location");

@@ -120,8 +120,9 @@ internal static class SoulRushCN
         internal bool Defeat(GameSession s,byte[] body)
         {
             if(!Matches(s) || s.Phase!="Dungeon" || !Loaded || !Alive || s.PlayerDead || s.SettlementStarted ||
-               !CombatDeathFrame.ActorFlag(body) || BitConverter.ToUInt32(body)!=Actor ||
+               !CombatDeathFrame.LivingActor(body) || BitConverter.ToUInt32(body)!=Actor ||
                CombatDeathFrame.UnownedExit(body) ||
+
                Ended || !cleared.Add(Index)) return false;
             Points+=5*(Here.Type+1);
             s.RoomKills.Add(Actor);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -110,12 +111,14 @@ public static class SkillBranches
         var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("all-job-skills.json")))!;
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(input)!;
     });
+    internal static IEnumerable<int> Ids(int job) =>
+        Data.Value.TryGetValue(job,out var skills) ? skills.Keys : Array.Empty<int>();
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);
     public static SkillCatalog.Def Get(int job,int id,byte grow)
     {
         if (ModCareers.ExclusiveSkill(job,id) && ((grow&15)!=5 || !ModCareers.Available(job,5))) return null;
         if(!Data.Value.TryGetValue(job,out var skills)||!skills.TryGetValue(id,out var data))return null;
-        int branch=grow&15;if(branch>5)return null;
+        int branch=grow&15;if(branch>5||!ModCareers.Available(job,branch))return null;
         int cap=data.Growth.Length>0?(data.Growth.Length>branch?data.Growth[branch]:0):data.Max.FirstOrDefault();
         // ATGunner 的转换技能在角色表直接授予一级，不开放普通购买。
         if (job==5 && branch==5 && id==197 && ModCareers.Available(job,branch))

@@ -14,6 +14,7 @@ public sealed partial class CharStore
     private const string SpecialBagWeek="special_item_inventory_week";
     private const string SpecialCargoWeek="special_item_cargo_week";
     internal static bool SpecialWeekly(long item) => TimeRiftWeekly(item) || BastetWeekly(item) || item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
+
         or >=490019787 and <=490019789
         or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass
         or 490017521 or 490017512 or 490017513 or 490023466 or 490013623 or 490707012
@@ -29,7 +30,7 @@ public sealed partial class CharStore
     // action only restores a special reward. 10314965 is a boss-drop ticket,
     // so it must not restore a flip or be consumed by the generic item route.
     internal static bool SpecialTicket(long item) => ActivityResetCN.Effect(item)!=item ||
-        item == DaybreakExtra || HopeUseTicket(item) || ChesterTicket(item) || CrowDailyTicket(item) || item is
+        item == DaybreakExtra || item == AssaultExtra || HopeUseTicket(item) || ChesterTicket(item) || CrowDailyTicket(item) || item is
         10310974 or >=10318001 and <=10318003 or 10313049 or 10313951 or 10315111 or 490709257
         or 10319668 or 10319669 or 490709260;
     internal static bool SpecialSingle(long item) => item==JoannGoldJar.Item || StoryVolume(item) || item is 490710163 or >=10306646 and <=10306648 or 490026420 or 490026291 or 490709062 or >=490708182 and <=490708184 or 10307551 or >=10314843 and <=10314847 or 10319264 or 10319265 or 10319319 or 10319320 or
@@ -57,6 +58,7 @@ public sealed partial class CharStore
     {
         if(!SpecialTicket(item) || !AllowedBagPosition(row,item,slot))return null;
         if(item==DaybreakExtra)return AddDaybreakEntry(row,slot,now);
+        if(item==AssaultExtra)return AddHarlemEntry(row,slot,now,AssaultExtra,"assault");
         if(HopeUseTicket(item))return RestoreHope(row,slot,item,now);
         var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var remaining);
         if(root==null)return null;

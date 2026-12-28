@@ -50,29 +50,8 @@ public sealed partial class GameServer
         s.SpecialRunKind==8 && s.DungeonId is 100000612 or 400001555 or 400001560 &&
         s.Ozma?.CompletedAt(s.DungeonId)==true;
 
-    // 5346 另有剧情入口，400000046 另有普通地下城。只认当前攻坚的入场凭证、成员和完整终局。
-    // Paid 是本团首次入场确认的票种，正常扣票或 GM 免票均沿用现有入场处理。
-    // C39 的预存牌与 C46 的结算重试共用此判断，不能要求已经公布结算，也不能只看地下城编号。
-    internal static bool PaidLegacyRaidClear(GameSession s,CharRow row)
-    {
-        if (!CharStore.LegacyRaid(s) || s.Phase!="Dungeon" || !s.SettlementStarted ||
-            s.DungeonEnteredAt==default || s.Selected is not {} actor || actor.Id!=row.Id ||
-            actor.AccountId!=row.AccountId || s.Account!=row.AccountId ||
-            ActiveAdmission(s) is not {} pass || !pass.Members.Contains((row.Id,row.AccountId)) ||
-            !pass.Allows(s.DungeonId)) return false;
-        uint id=(uint)row.Id;
-        if (s.SpecialRunKind==9)
-            return pass is {Paid:PreyRun.EntryCostItem,Paths:RaidPath.PreyNormal} &&
-                PreyRun.IsSkyNest(s.DungeonId) && s.Prey is {Path:PreyRun.Route.Normal} bird &&
-                bird.RewardEligible(id) && bird.Credited(s.DungeonId,id) && PreyBossDefeated(s);
-        return s.SpecialRunKind==12 && pass is {Paid:CosmoFiendWarRun.EntryCostItem,Paths:RaidPath.FiendWarSolo} &&
-            s.CosmoFiend is {} war && war.CompletedAt(s.DungeonId) && war.Credited(s.DungeonId,id) &&
-            FiendWarBossDefeated(s);
-    }
-
     internal static bool FestivalRaidCleared(GameSession s, CharRow row)
     {
-        if (PaidLegacyRaidClear(s,row)) return true;
         if (s.SpecialRunKind == 12 && CosmoFiendWarRun.IsClassicRaid(s.DungeonId) &&
             s.CosmoFiend?.CompletedAt(s.DungeonId)==true && s.CosmoFiend.Credited(s.DungeonId,(uint)row.Id)) return true;
         if (s.SpecialRunKind == 9 && s.DungeonId is 5003 or 291100397 &&
@@ -182,15 +161,10 @@ public sealed partial class GameServer
     }
 
     // 参数只标识客户端点击的任务或积分档，门槛、物品、积分和领奖位全部取本版表。
-    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay,
-        Action<string>? reason=null) =>
+    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay,Action<string>? reason=null) =>
         FestivalOperationAsync(stream,s,4182,(_,current,day)=>
         {
-            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32)
-            {
-                reason?.Invoke("任务时间或编号已变化，请重新打开世界树。");
-                return null;
-            }
+            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32) { reason?.Invoke("任务时间或编号已变化，请重新打开世界树。"); return null; }
             uint bit=1u<<index;
             var p=current.Tree.At(day);
             long item;
@@ -207,11 +181,7 @@ public sealed partial class GameServer
             else
             {
                 var rule=FestivalRules.TreeMissions.SingleOrDefault(m=>m.Group==group && m.Id==index);
-                if (rule==null)
-                {
-                    reason?.Invoke("未找到这项任务，请重新打开世界树。");
-                    return null;
-                }
+                if (rule==null) { reason?.Invoke("未找到这项任务，请重新打开世界树。"); return null; }
                 var mask=group switch { "daily"=>p.DailyMask,"weekly"=>p.WeeklyMask,
                     "challenge"=>p.ChallengeMask,_=>uint.MaxValue };
                 if ((mask & bit)!=0)

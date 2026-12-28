@@ -65,8 +65,11 @@ public sealed partial class GameServer
     }
 
     // 与角色请求、选角、结算定时器使用同一把锁。界面的状态仅作提示。
+    // 不要求玩家連線是 loopback：雲端玩家遠端連入，GM 通道本身已是
+    // loopback+token 鑑權（gm-http）或本機命名管道，編輯權限由通道把關。
     internal bool GmTownReady(int id) =>
         _online.TryGetValue(id,out var s) && !s.Closing && s.IsLoopback && s.Stream != null && CurrentPlayer(s) &&
+
         s.Selected?.Id == id && s.Phase == "Town" && s.PendingRoom == null && s.SpecialRunKind == 0 &&
         s.AccelerationRun == null && s.GrowthRun == null && s.ForestRun == null && s.MiangRun == null &&
         s.Sirocco == null && s.Ozma == null;
@@ -167,6 +170,38 @@ public sealed partial class GameServer
         }
     }
 
+    // 公會熱更新後刷新所有在線城鎮角色的公會顯示（加入/退出/滿級/改名）。
+    // 與玩家請求同一把鎖，避免與角色操作交錯下發。
+    internal async Task RefreshGmGuildAsync()
+    {
+        if (_testCommandContext.Value) { await RefreshGmGuildCoreAsync(); return; }
+        if (!await _testCommandGate.WaitAsync(3000)) return;
+        _testCommandContext.Value = true;
+        try { await RefreshGmGuildCoreAsync(); }
+        finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+    }
+
+    private async Task RefreshGmGuildCoreAsync()
+    {
+        foreach (var (id, s) in _online.ToArray())
+        {
+            if (!GmTownReady(id) || s.Stream is not { } stream || s.Selected is not { } row)
+                continue;
+            try
+            {
+                if (_store.GuildFor(row, DateTimeOffset.UtcNow) is { } view)
+                    await GuildShowAsync(stream, s, view);
+                else
+                    await SendAsync(stream, s, 0, 151, Array.Empty<byte>(), "gm-guild-left");
+            }
+            catch (Exception error)
+            {
+                _log.Write($"GM guild refresh failed char={id} {error.GetType().Name}");
+            }
+        }
+    }
+
+
     private async Task SyncGmEditAsync(GameSession s,CharRow before,string op,string panel,bool direct)
     {
         if (s.Stream is not { } stream || s.Selected == null)
@@ -180,7 +215,7 @@ public sealed partial class GameServer
         if (s.Selected is not { } row) return;
         bool undo = op == "gm-undo";
         bool quests = undo || op.StartsWith("quest-",StringComparison.Ordinal) || op == "level" || panel is "role" or "jobs";
-        bool gear = undo || op == "gm-gear-set" || panel is "bag" or "affix" or "cargo" or "guild";
+        bool gear = undo || op == "gm-gear-set" || op == "gm-gear-quality-all" || op == "gm-gear-plus15" || panel is "bag" or "affix" or "cargo" or "guild";
         if (undo || op == "gold" || CharStore.GetGold(row)!=CharStore.GetGold(before))
             await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)Math.Max(0,CharStore.GetGold(row))),"gm-gold14");
         if (undo || op == "cera" || CharStore.GetCera(row)!=CharStore.GetCera(before))
@@ -189,6 +224,20 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,36,FatiguePacketFor(s),"gm-fatigue36");
         if (gear || quests) await SendGmItemChangesAsync(stream,s,before,row);
         if (gear || quests) await SendQuestCharacterStateAsync(stream,s);
+        if (op == "duel" || undo)
+        {
+            // Duel grade lives in mode0, win point gain in NOTI37:
+            // resend both so an online town character updates without
+            // relogging (only an increase carries a gain delta).
+            if (op == "duel") await SendQuestCharacterStateAsync(stream,s);
+            await SendAsync(stream,s,0,37,Packets.ExpBody((byte)row.Level,CharStore.GetExp(row),
+                (ushort)AvailableSp(s,row.Level),DuelWinPointGain(s,row)),"gm-duel37");
+            // 段位達標即完成決鬥任務（4742/4744）：重發已接列表，
+            // 在線玩家不用重登就看到任務變完成可交付。
+            if (op == "duel")
+                await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),
+                    "gm-duel-active561","gm-duel-completed342");
+        }
         if (quests)
         {
             await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),
@@ -241,12 +290,28 @@ public sealed partial class GameServer
             if (_store.GuildFor(row,DateTimeOffset.UtcNow) is { } view) await GuildShowAsync(stream,s,view);
             else await SendAsync(stream,s,0,151,Array.Empty<byte>(),"gm-guild-left");
         }
-        if (undo || op == "gm-count-set" || panel == "challenges")
+        if (undo || op == "gm-count-set" || op == "gm-count-reset" || panel == "challenges")
         {
             await SendDungeonCountsAsync(stream,s);
             await SendAsync(stream,s,0,1734,RewardCountsFor(row),"gm-counts1734");
             await SendExileCounts1947Async(stream,s);
             await SendRaidEntranceInfoAsync(stream,s);
+            // 統整清單新增的亡者峽谷/哈林/希望等次數同樣在線重發，不踢人。
+            await PublishAltarEntriesAsync(stream,s);
+            await PublishHarlemEntriesAsync(stream,s);
+            await PublishEkernCountsAsync(stream,s);
+            if (row.Level>=25)
+            {
+                var land=new byte[6];
+                BitConverter.GetBytes(LostLandCN.Dungeon).CopyTo(land,0);
+                land[4]=(byte)CharStore.LandLeft(row,FestivalDay(DateTimeOffset.UtcNow));
+                land[5]=255;
+                await SendAsync(stream,s,0,537,land,"gm-land537");
+            }
+            if (CharStore.HopeUnlocked(row))
+                await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(row,DateTimeOffset.UtcNow),"gm-hope537");
+            if (CharStore.RevelationUnlocked(row))
+                await SendAsync(stream,s,0,537,_store.RevelationCounts(row),"gm-revelation537");
         }
     }
 }

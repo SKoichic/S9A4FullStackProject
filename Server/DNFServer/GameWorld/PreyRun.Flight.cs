@@ -11,8 +11,8 @@ public sealed partial class PreyRun
     private static readonly uint[] SkyRoute=[317,320,318,320,319,320];
     private readonly object _flightGate=new();
     internal readonly SemaphoreSlim FlightDelivery=new(1,1);
-    private DateTimeOffset _lastHp,_departure,_arrival,_protectedUntil,_phaseDelay;
     internal DateTimeOffset FlightFailedAt { get; private set; }
+    private DateTimeOffset _lastHp,_departure,_arrival,_protectedUntil,_phaseDelay;
     private int _damage,_phaseOneHp,_station;
     private bool _enhanced;
     private byte _flyingPhase;
@@ -117,6 +117,7 @@ public sealed partial class PreyRun
     {
         _damage=Math.Min(MaxHp,_damage+points);
         if (CurrentHp==0) { FlightFailedAt=at; Failed=true; }
+
     }
 
     private void FailedDefence(uint id,DateTimeOffset now)

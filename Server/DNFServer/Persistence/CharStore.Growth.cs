@@ -11,10 +11,10 @@ public sealed partial class CharStore
     private static Dictionary<int,(int Level,int Slot)> StartingSkills(int job, byte grow, int level) =>
         SkillBranches.Initial(grow,level,job).ToDictionary(r => r[0], r => (r[1],r[2]));
 
-    private static Dictionary<int,(int Level,int Slot)> StoredSkills(JsonElement root)
+    private static Dictionary<int,(int Level,int Slot)> StoredSkills(JsonElement root,string key="skills")
     {
         var result = new Dictionary<int,(int Level,int Slot)>();
-        if (!root.TryGetProperty("skills",out var entries) || entries.ValueKind != JsonValueKind.Array)
+        if (!root.TryGetProperty(key,out var entries) || entries.ValueKind != JsonValueKind.Array)
             return result;
         foreach (var e in entries.EnumerateArray())
         {
@@ -27,30 +27,93 @@ public sealed partial class CharStore
         return result;
     }
 
-    private static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent)
+    private static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent,
+        string key="skills", string spentKey="sp_spent")
     {
         var rows = new JsonArray();
         foreach (var (id,skill) in skills.OrderBy(k => k.Key))
             rows.Add(new JsonArray(id,skill.Level,skill.Slot));
-        root["skills"] = rows;
-        root["sp_spent"] = Math.Max(0L,spent);
+        root[key] = rows;
+        root[spentKey] = Math.Max(0L,spent);
+    }
+
+    // 卷軸折扣開啟後，二覺主動由系統自動加滿（見 AwakeningSp.AutoRanks），
+    // 不花 SP、客戶端也拒絕手動變更。只升不降，保留原快捷欄位置；
+    // 契約 +5 的顯示等級由 DisplaySkills 處理，存檔只存基礎上限。
+    internal static void ApplyAutomaticAwakening(Dictionary<int,(int Level,int Slot)> skills,int job,byte grow,int level)
+    {
+        foreach(var (id,rank) in AwakeningSp.AutoRanks(job,grow,level))
+        {
+            if(skills.TryGetValue(id,out var old)&&old.Level>=rank)continue;
+            var def=SkillBranches.Get(job,id,grow);if(def==null)continue;
+            int slot;
+            try{slot=skills.TryGetValue(id,out old)?old.Slot:
+                SkillCatalog.AllocateSlot(skills.Values.Select(s=>s.Slot).ToHashSet(),def.Active);}
+            catch(System.IO.InvalidDataException){continue;}
+            skills[id]=(rank,slot);
+        }
+    }
+
+    // 刷圖與 PK 兩套配點同步自動加滿；PK 套未初始化時不憑空建立，
+    // 首次進決鬥複製刷圖套即帶入。已花 SP 的退還由呼叫端先 Reprice。
+    internal static void ApplyAutomaticAwakening(JsonObject root,int job,byte grow,int level)
+    {
+        foreach(var (key,spentKey) in new[]{("skills","sp_spent"),("duel_skills","duel_sp_spent")})
+        {
+            if(root[key] is not JsonArray)continue;
+            using var doc=JsonDocument.Parse(root.ToJsonString());
+            var skills=StoredSkills(doc.RootElement,key);
+            var before=new Dictionary<int,(int Level,int Slot)>(skills);
+            ApplyAutomaticAwakening(skills,job,grow,level);
+            if(skills.Count==before.Count&&skills.All(p=>before.TryGetValue(p.Key,out var v)&&v==p.Value))continue;
+            WriteSkills(root,skills,root[spentKey]?.GetValue<long>()??0,key,spentKey);
+        }
+    }
+
+    // PK 配點與刷圖配點分離(110cn DuelSkills): duel_skills 缺失是遷移標記,
+    // 首次進決鬥頻道以當前刷圖配點複製初始化, 之後兩套獨立保存。
+    internal static bool HasDuelSkills(CharRow row)
+    {
+        var doc=ReadState(row.StateJson);
+        return doc.RootElement.TryGetProperty("duel_skills",out var e) && e.ValueKind==JsonValueKind.Array;
+    }
+
+
+    internal static Dictionary<int,(int Level,int Slot)> GetSkillsFor(CharRow row,bool duel)=>
+        duel ? GetDuelSkills(row) : GetSkills(row);
+
+    internal CharRow InitializeDuelSkills(CharRow row)
+    {
+        if (HasDuelSkills(row)) return row;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        WriteSkills(root,GetSkills(row),GetSpSpent(row),"duel_skills","duel_sp_spent");
+        return CommitCharacterState(row,root.ToJsonString()) ?? row;
     }
 
     // A branch may give a free rank at level 5, 10 or 15 even if the player
     // chose that branch at creation. A single EXP award may span all three.
     private static void GrantGrowthSkills(JsonObject root, int job, byte before, int oldLevel, byte grow, int level)
     {
+        GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"skills","sp_spent");
+        // PK 套已初始化時贈技同步到兩套, 否則轉職/覺醒後 PK 套缺技能。
+        if (root["duel_skills"] is JsonArray)
+            GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"duel_skills","duel_sp_spent");
+    }
+
+    private static void GrantGrowthSkillsFor(JsonObject root, int job, byte before, int oldLevel, byte grow, int level,
+        string key, string spentKey)
+    {
         if (!SkillBranches.HasBranch(job,grow & 15)) return;
         using var doc = JsonDocument.Parse(root.ToJsonString());
-        var skills = StoredSkills(doc.RootElement);
-        long spent = root["sp_spent"]?.GetValue<long>() ?? 0;
+        var skills = StoredSkills(doc.RootElement,key);
+        long spent = root[spentKey]?.GetValue<long>() ?? 0;
         bool discount = root["completed_quests"] is JsonArray quests &&
             quests.Any(q => q?.GetValue<uint>() is 6413 or EnlightenmentQuest);
         if (skills.Count == 0)
         {
-            skills=StartingSkills(job,grow,level);
-            AwakeningSp.GrantFreeSkill(job,grow,level,discount,skills);
-            WriteSkills(root,skills,spent);
+            var starting=StartingSkills(job,grow,level);
+            if(discount)ApplyAutomaticAwakening(starting,job,grow,level);
+            WriteSkills(root,starting,spent,key,spentKey);
             return;
         }
 
@@ -69,24 +132,17 @@ public sealed partial class CharStore
             for (int rank=start+1;rank<=end;rank++) spent-=AwakeningSp.Cost(discount,job,id,def,rank);
         }
         SkillBranches.Grant(skills,grow,level,job);
-        AwakeningSp.GrantFreeSkill(job,grow,level,discount,skills);
-        WriteSkills(root,skills,spent);
+        if(discount)ApplyAutomaticAwakening(skills,job,grow,level);
+        WriteSkills(root,skills,spent,key,spentKey);
     }
 
     // explain_43: over-level ranks are returned on the login after contract
     // expiration. Do not treat an absent contract record as an expired one.
     internal CharRow ReconcileGrowthAtSelection(CharRow row)
     {
-        var projected=ProjectGrowthSkills(row);
-        return projected==row ? row : CommitCharacterState(row,projected.StateJson) ?? row;
-    }
-
-    // Also used to validate an inactive skill page without publishing it.
-    private CharRow ProjectGrowthSkills(CharRow row)
-    {
         byte grow = GetGrowType(row);
         if (!SkillBranches.HasBranch(row.Job,grow & 15)) return row;
-        var doc = ReadState(row.StateJson);
+        using var doc = JsonDocument.Parse(row.StateJson);
         var previous = StoredSkills(doc.RootElement);
         var floors = StartingSkills(row.Job,grow,row.Level);
         var skills = previous.Count == 0
@@ -156,19 +212,33 @@ public sealed partial class CharStore
             skills[id] = (v.Level,next);
             slots.Add(next);
         }
-        AwakeningSp.GrantFreeSkill(row.Job,grow,row.Level,discount,skills);
+        // 已拿卷軸/已三覺的存量角色在此追溯自動加滿；先 Reprice 退還
+        // 已花 SP 再補免費等級，順序不可換，否則帳目對不上退不到。
+        if(discount)ApplyAutomaticAwakening(skills,row.Job,grow,row.Level);
         bool sameSkills = spent == GetSpSpent(row) && skills.Count == previous.Count &&
             skills.All(p=>previous.TryGetValue(p.Key,out var v) && v==p.Value);
-        if (doc.RootElement.TryGetProperty("expert_job",out _))
+        // PK 套同步：補贈技、退折扣、自動加滿。未初始化不建立，
+        // 首次進決鬥複製已修好的刷圖套。
+        Dictionary<int,(int Level,int Slot)> duelSkills=null;
+        long duelSpent=0;bool duelChanged=false;
+        if(HasDuelSkills(row))
         {
-            var root=JsonNode.Parse(row.StateJson)!.AsObject();
-            if (ExpertJobs.RefreshRank(root,row.Level))
-            {
-                if (!sameSkills && skills.Count<=byte.MaxValue) WriteSkills(root,skills,spent);
-                return row with {StateJson=root.ToJsonString()};
-            }
+            var duelPrevious=StoredSkills(doc.RootElement,"duel_skills");
+            duelSkills=new Dictionary<int,(int Level,int Slot)>(duelPrevious);
+            SkillBranches.Grant(duelSkills,grow,row.Level,row.Job);
+            duelSpent=discount?AwakeningSp.Reprice(row,true):GetSpSpent(row,true);
+            if(discount)ApplyAutomaticAwakening(duelSkills,row.Job,grow,row.Level);
+            duelChanged=duelSpent!=GetSpSpent(row,true)||duelSkills.Count!=duelPrevious.Count||
+                duelSkills.Any(p=>!duelPrevious.TryGetValue(p.Key,out var v)||v!=p.Value);
         }
-        if (sameSkills || skills.Count>byte.MaxValue) return row;
-        return row with {StateJson=WithSkillsAndSpSpent(row.StateJson,skills,Math.Max(0,spent))};
+        if(sameSkills&&!duelChanged&&!doc.RootElement.TryGetProperty("expert_job",out _))return row;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        bool expertChanged=doc.RootElement.TryGetProperty("expert_job",out _)&&
+            ExpertJobs.RefreshRank(root,row.Level);
+        if(sameSkills&&!duelChanged&&!expertChanged)return row;
+        if(!sameSkills&&skills.Count<=byte.MaxValue)WriteSkills(root,skills,Math.Max(0,spent));
+        if(duelChanged&&duelSkills.Count<=byte.MaxValue)
+            WriteSkills(root,duelSkills,Math.Max(0,duelSpent),"duel_skills","duel_sp_spent");
+        return CommitCharacterState(row,root.ToJsonString()) ?? row;
     }
 }

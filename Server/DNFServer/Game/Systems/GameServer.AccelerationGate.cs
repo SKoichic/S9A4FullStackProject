@@ -81,6 +81,7 @@ public static partial class QuestCatalog
 
 public sealed partial class GameServer
 {
+    private const uint ElvenSign = 153;
     // 选角初发在进入 Town 以前，退图首发在清空战斗状态以前。按实际收包角色判定。
     // 持有通行条件不会让普通地图、队伍和不符合等级的加速图通过进图校验。
     private int AccelerationRoadStage(GameSession s,CharRow? row)
