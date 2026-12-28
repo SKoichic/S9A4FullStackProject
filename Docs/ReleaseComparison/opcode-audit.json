@@ -257,6 +257,7 @@
   "GameServer.GaleBuff.cs",
   "GameServer.MenuOptions.cs",
   "GameServer.PlayerTrade.cs",
+  "GameServer.PotFragments.cs",
   "GameServer.RaidReconnect.cs",
   "GameServer.RaidSearch.cs",
   "GameServer.RosterLayout.cs",

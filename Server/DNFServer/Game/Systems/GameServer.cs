@@ -5991,7 +5991,16 @@ public sealed partial class GameServer
             if(s.MiangRun is {} miangFight && (!CurrentPlayer(s) || s.SettlementStarted || !miangFight.Active(s)))break;
             if (Ekern.Is(s.DungeonId) && await HandleEkernObjectAsync(stream,s,sid,body)) break;
             if (await HandleQuestObjectAsync(stream, s, sid, body)) break;
-            if(!await GrantWisdomLootAsync(stream,s,sid))break;
+            // 智慧第八阶段是出货标记，不是新的一只敌人。处理后就结束本条
+            // C39，避免同一实例再发一次空 N38、增加击杀数或触发普通掉落。
+            if (s.DungeonId==CharStore.WisdomDungeon && sid<=ushort.MaxValue &&
+                Packets.WisdomPhase(s.MapId,(ushort)sid)==8)
+            {
+                if (s.WisdomLootGranted && CurrentPlayer(s) && s.MapId==s.WisdomBossMap)
+                    await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"wisdom-replay38");
+                else await GrantWisdomLootAsync(stream,s,sid);
+                break;
+            }
             _log.Write($"DIAG death-report dungeon={s.DungeonId} map={s.MapId} actor={sid} owner={(body.Length>=6?BitConverter.ToUInt16(body,4):0)} phase={s.Phase}");
 			            // Replay a death notification when the client retries; never re-award EXP or drops.
             if(sid<=ushort.MaxValue&&s.KilledByMap.TryGetValue(s.MapId,out var confirmed)&&confirmed.Contains(sid)){
@@ -6246,7 +6255,6 @@ public sealed partial class GameServer
                     loot.AddRange(await BrokenJarDrop03Async(s,(ushort)sid));
                 if (!sceneRemoval && loot.Count<byte.MaxValue)
                     loot.AddRange(await RollDustAsync(s,(ushort)sid));
-                if (!sceneRemoval) RollPotFragment(s,(ushort)sid,loot,Random.Shared.Next(100),DateTimeOffset.UtcNow);
 				await SendAsync(stream, s, 0, 38, EnemyGround(s,modEnemy,(ushort)sid, 0, loot),
 					loot.Count == 0 ? "die-monster38" : "story-ground38");
 			}
@@ -7851,8 +7859,6 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-
 
 
 

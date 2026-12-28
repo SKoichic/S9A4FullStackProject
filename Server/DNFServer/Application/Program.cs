@@ -192,6 +192,12 @@ public static class Program
 				Console.WriteLine(premiumTest);
 				return premiumTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "cash-basket-selftest":
+			{
+				string basketTest = CharStore.CashBasketSelfTest();
+				Console.WriteLine(basketTest);
+				return basketTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":

@@ -86,7 +86,7 @@ public sealed partial class CharStore
     internal CharRow? PurchaseBasket(CharRow row,List<CashLine> lines,long now,out string reason)
     {
         reason="请重新选择购物车内的商品和数量。";
-        if(lines.Count is <2 or >32) return null;
+        if(lines.Count is <1 or >32) return null;
         var next=row;
         var grants=new List<(CashShopCatalog.Offer,int)>();
         foreach(var line in lines)
@@ -125,23 +125,35 @@ public sealed partial class GameServer
     {
         var products=Enumerable.Range(0,body[2]).Select(i=>BitConverter.ToUInt32(body,7+15*i)).ToArray();
         var row=s.Selected;
-        async Task Fail(uint product,string hint,ushort error=Packets.CashShopExplained)
+        async Task Fail(uint product,string hint,ushort error=Packets.CashShopExplained,bool nothingCharged=true)
         {
             await SendAsync(stream,s,1,64,Packets.CashShopRejected(error,product,products.Length,products.Length),"mixed-cash-denied");
-            await SendAsync(stream,s,0,53,Packets.CeraWallet53(row==null?0:CharStore.GetCera(row)),"mixed-balance");
-            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,hint.TrimEnd('。')+"，整单未扣点券。");
+            await SendAsync(stream,s,0,53,Packets.CeraWallet53(s.Selected==null?0:CharStore.GetCera(s.Selected)),"mixed-balance");
+            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,hint.TrimEnd('。')+
+                (nothingCharged ? "，整单未扣点券。" : "，其余已结算商品保留。"));
         }
         if (row==null || !CurrentPlayer(s) || s.Phase!="Town")
         { await Fail(products[0],"请回到城镇再购买");return; }
         var lines=new List<CharStore.CashLine>();
+        // 金币契约随购物车批量结算：整单预校验后由 CharStore 一次扣金币并写入各契约时长。
+        var goldProducts=new List<uint>();
+        long goldCost=0;
         long remaining=CharStore.GetCera(row);
         for (int i=0;i<products.Length;i++)
         {
             uint sale=products[i];
             if (CashShopCatalog.TryGet(sale,out var offer) && offer!=null)
             {
+                if (CharStore.GoldContract(sale).Item!=0)
+                {
+                    if (!CharStore.ValidGoldContractOffer(sale))
+                    { await Fail(sale,"请重新选择商品");return; }
+                    goldProducts.Add(sale);
+                    goldCost=checked(goldCost+CharStore.GoldContract(sale).Gold);
+                    continue;
+                }
                 if (SpecialPurchase(sale,offer.Item))
-                { await Fail(sale,"扩展、契约和专属活动商品请单独购买");return; }
+                { await Fail(sale,"扩展和专属活动商品请单独购买");return; }
                 if (CharStore.IsShopOwl(offer.Item) &&
                     CharStore.OwlOrderConflict(row,1+lines.Count(x=>CharStore.IsShopOwl(x.Offer.Item))))
                 {
@@ -161,17 +173,50 @@ public sealed partial class GameServer
             remaining-=lines[^1].Offer.Cera;
             if (remaining<0){await Fail(sale,"点券余额不足",11);return;}
         }
-        var saved=_store.PurchaseBasket(row,lines,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out string reason);
-        if(saved==null){await Fail(products[0],reason);return;}
-        ApplyTicketRow(s,saved);
+        if (goldCost>0 && CharStore.GetGold(row)<goldCost)
+        { await Fail(goldProducts[0],"金币余额不足");return; }
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var saved=row;
+        if(lines.Count>0)
+        {
+            var ordinary=_store.PurchaseBasket(row,lines,now,out string reason);
+            if(ordinary==null){await Fail(products[0],reason);return;}
+            saved=ordinary;
+            ApplyTicketRow(s,saved);
+        }
+        async Task RefreshOrdinaryAsync()
+        {
+            if(lines.Count==0)return;
+            if(lines.Any(l=>l.Avatar))await SendAvatarInventoryAsync(stream,s);
+            if(lines.Any(l=>!l.Avatar && CharStore.ShopPetEgg(l.Offer.Item)))await SendPetsAsync(stream,s);
+            if(lines.Any(l=>MedalDaphne.Dedicated(l.Offer.Item)))
+                await SendAsync(stream,s,0,13,MedalInventory(saved),"mixed-medal13");
+            if(lines.Any(l=>!l.Avatar && l.Offer.Item!=CharStore.CharacterRenameCard &&
+                !CharStore.ShopPetEgg(l.Offer.Item) && !MedalDaphne.Dedicated(l.Offer.Item)))
+                await SendItemMain13Async(stream,s);
+        }
+        if(goldProducts.Count>0)
+        {
+            var contracts=_store.PurchaseGoldContracts(saved,goldProducts,out string contractReason);
+            if(contracts==null)
+            {
+                _log.Write($"DIAG mixed-cash-contract-denied id={s.Selected?.Id} commodities=[{string.Join(",",goldProducts)}] gold={goldCost} reason={contractReason}");
+                await RefreshOrdinaryAsync();
+                await Fail(goldProducts[0],contractReason,Packets.CashShopExplained,nothingCharged:lines.Count==0);
+                return;
+            }
+            saved=contracts;
+            ApplyTicketRow(s,saved);
+        }
+        _log.Write($"DIAG mixed-cash-basket id={s.Selected?.Id} commodities=[{string.Join(",",products)}] contracts=[{string.Join(",",goldProducts)}] gold={goldCost} cera={CharStore.GetCera(saved)} -> Purchased");
         await SendPurchaseRowsAsync(stream,s,products);
-        if(lines.Any(l=>l.Avatar))await SendAvatarInventoryAsync(stream,s);
-        if(lines.Any(l=>!l.Avatar && CharStore.ShopPetEgg(l.Offer.Item)))await SendPetsAsync(stream,s);
-        if(lines.Any(l=>MedalDaphne.Dedicated(l.Offer.Item)))
-            await SendAsync(stream,s,0,13,MedalInventory(saved),"mixed-medal13");
-        if(lines.Any(l=>!l.Avatar && l.Offer.Item!=CharStore.CharacterRenameCard &&
-            !CharStore.ShopPetEgg(l.Offer.Item) && !MedalDaphne.Dedicated(l.Offer.Item)))
-            await SendItemMain13Async(stream,s);
+        await RefreshOrdinaryAsync();
+        if(goldProducts.Count>0)
+        {
+            await SendPremiumContractsAsync(stream,s);
+            _log.Write($"DIAG mixed-cash-gold id={s.Selected?.Id} cost={goldCost} balance={CharStore.GetGold(saved)}");
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)Math.Max(0,CharStore.GetGold(saved))),"mixed-gold14");
+        }
         await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(saved)),"mixed-balance");
         if(lines.Any(l=>!l.Avatar && l.Offer.Item==CharStore.CharacterRenameCard))
             await ActivityFeedbackAsync(stream,s,CharacterRenameHint);

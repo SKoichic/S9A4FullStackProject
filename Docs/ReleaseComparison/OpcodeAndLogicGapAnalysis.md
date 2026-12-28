@@ -425,3 +425,18 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
   - **达人契约到期**：选角 `SelectBurstAsync` 与 `DispatchCoreAsync` 入口均执行 `ExpireSkillMaster`，`SkillMasterRefreshAt` 到期后再触发 `SendPremiumContractsAsync` 重算技能展示。
 - 验证：新增 `premium-selftest`（契约/服务道具解析、期限延长、服务用量读写与日切、N897 快照、`UseContractItem` 扣道具并延期、`IncrementServiceUsage`）；`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` → **0 警告 0 错误**；全部 28 项离线自检通过；`audit_opcodes.py` 复核 MISSING 0；`dist/服务端/核心/FreshRoot.dll`（40,896,000 B）已更新。
 - 未做：`PremiumContracts` 中 `HandleCharacterServiceRequestAsync` 的 `character_services` 写入路径未作为 897 主路径启用（原因见上）；实机登录+进城+副本验收由用户执行。
+
+### 副本白影与商城购物车批量购买修复（2026-12-28 补丁）
+
+- **副本击杀怪物留白影**：合入 `8302224` 时把死亡处理中的 `GrantWisdomLootAsync` 调用改成了 `if(!await GrantWisdomLootAsync(stream,s,sid))break;`，非智慧副本的所有 C39 在写 `death-report`、回 N38 之前被提前结束，客户端收不到死亡确认而反复重试并留下白影。恢复为仅 `DungeonId==CharStore.WisdomDungeon` 且 `Packets.WisdomPhase(MapId, actor)==8` 的出货标记进入智慧分支：已发放时回放空 N38（`wisdom-replay38`），未发放时调用 `GrantWisdomLootAsync` 后结束；其它怪物恢复 `death-report` → N38 正常结算。
+- **商城多商品无法批量依次购买**：日志中的 4 行购物车（103061/105771/105770/105772，均为金币契约）被 `BuyMixedBasketAsync` 的 `SpecialPurchase` 以“扩展、契约和专属活动商品请单独购买”整单拒绝。改动：`CharStore.ValidGoldContractOffer` 统一单买与购物车的目录/价格校验；新增 `CharStore.PurchaseGoldContracts` 一次校验并扣减全部金币，经 `CommitPremiumGift` 一次写入各契约时长；`BuyMixedBasketAsync` 识别金币契约行，普通商品仍走既有 `PurchaseBasket`（放宽为允许 1 行），两者可混合结算，按原行数逐行回 N64（`SendPurchaseRowsAsync`），随后刷新背包/装扮/宠物/徽章、契约 1755/66/889、金币 14 与点券 53；失败路径提示不再对已部分结算的订单声称整单未扣点券。扩展、专属活动等其它特殊商品仍保持单买规则。
+- **自检与构建**：新增 `cash-basket-selftest`（4 个金币契约整单扣 9,500,000 金币并分别写入 22/27/84/97 四类契约 7 天时长；金币不足不落账；单行普通商品可经 `PurchaseBasket` 结算），与 `premium-selftest`/`growth-selftest`/`save-selftest` 全部通过；构建 0 警告 0 错误；`audit_opcodes.py` → A 313 / B 406 / common 272 / **MISSING 0**。
+- **部署与未做**：`dist/服务端/核心/FreshRoot.dll` 与验收运行目录的 `服务端/核心/FreshRoot.dll` 已更新为本次 Release 构建，未提交 Git；游戏内实机验收由用户执行（白影是否消失；4 个金币契约整单购买后金币扣减与四类契约时长）。
+
+### 副本拾取与罐子修复（2026-12-28 第二批补丁）
+
+- **副本拾取入包两次**：普通物品拾取分支先发 N14 背包更新、再回 C43 成功与 N39 地面移除；客户端在 C43 成功时已按本地地面物件入包，随后再应用 N14 导致同一次拾取叠加两次。将 `ground-item14` 移到 `ground-pick43`、`ground-remove39` 之后发送，用服务端权威数量覆盖，与同一处理器内金币拾取（`ground-gold43` → `ground-gold39` → `ground-gold14`）的时序一致。
+- **副本罐子拾取报错背包空间不足**：`GameServer.PotFragments.cs` 中遗留的 `RollPotFragment` 仍以旧 15% 规则生成 `490026290` 地面掉落，但没有 `BrokenJarDrops03` 的 `JarRoom03` 回执；拾取时统一进入 `PickBrokenJar03Async` 校验失败并回 `Fail(22)`。按 DNF100CN-Perfect 与 1.2 修复源码移除旧 `GameServer.PotFragments.cs` 及其调用，`GrantWisdomLootAsync` 改用 `Packets.GroundDeath`，罐子碎片掉落只由带回执的 `BrokenJarDrops03Async` 产生。
+- **基础功能复核**：逐项对照 DNF100CN-Perfect 的背包/仓库（`CharStore.Bag*`、`PersonalCargo`、`AccountCargoItems`、`InventorySort`）、掉落（`DungeonRewards`、`StoryDrops`、`AutoPickup`、`PickupBroadcast`）、装备（`EquipmentCraft`、`CharStore.BagReceipts`、`AttendanceStone`）、时装（`AvatarOptionRules`、`CharStore.AvatarMoves`、`GiftCatalog`）与任务（`QuestRewards`、`QuestCompletion`、`QuestObjects`、`StorySettlement`、`SirocoQuestChain`）。上游 1.2 之后的认证修复（如 `07cf6bdc` 商城跨格堆叠、`22d08b92` 掉落接线、`0bfc4fa6` 主线结算防护、`f65849fd` 阿尔伯特碎片、`18524a32` 账号仓库自由材料/金币存取）已在 B 的 1.2 基线与兼容层中；其余差异为 B 独有的锁/排序/共享快照/跨日校验等增强，不反向覆盖。
+- **验证**：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` → **0 警告 0 错误**；`audit_opcodes.py` → A 313 / B 406 / common 272、**MISSING 0**，因移除 A 仍保留的旧 `GameServer.PotFragments.cs`，A-only `.cs` 由 58 变为 **59**（opcode-audit.json/.txt 已同步）；`auto-pickup-selftest`、`premium-selftest`、`growth-selftest`、`save-selftest`、`cash-basket-selftest` 全部 PASS。
+- **部署与未做**：`dist/服务端/核心/FreshRoot.dll` 与验收运行目录的 `服务端/核心/FreshRoot.dll` 已更新为本次 Release 构建，未提交 Git；副本普通拾取与罐子拾取的实机验收由用户执行。

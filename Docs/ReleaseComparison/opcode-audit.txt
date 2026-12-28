@@ -1,13 +1,13 @@
 A dispatch cases: 313  B dispatch cases: 406  common: 272
 A only: 41  (B guard covered: 41  -> MISSING: 0)
 B only: 134
-A only .cs: 58  B only .cs: 662  A only resources: 0
+A only .cs: 59  B only .cs: 662  A only resources: 0
 
 MISSING opcodes (0): []
 GUARD-COVERED opcodes (41): [67, 68, 73, 126, 140, 151, 152, 153, 154, 155, 156, 158, 224, 247, 248, 249, 261, 265, 303, 339, 346, 348, 349, 350, 351, 352, 365, 731, 732, 733, 734, 735, 736, 737, 753, 824, 1445, 1446, 1447, 1761, 1762]
 B-ONLY opcodes (134): [9, 14, 25, 30, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 94, 121, 135, 195, 211, 212, 238, 239, 240, 251, 255, 258, 267, 268, 291, 315, 317, 324, 331, 338, 375, 409, 415, 449, 450, 490, 494, 520, 560, 637, 745, 777, 778, 806, 862, 867, 874, 1026, 1027, 1028, 1029, 1030, 1031, 1032, 1033, 1034, 1035, 1036, 1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048, 1107, 1122, 1279, 1285, 1286, 1287, 1288, 1346, 1405, 1443, 1452, 1453, 1460, 1461, 1499, 1519, 1530, 1539, 1561, 1584, 1586, 1593, 1594, 1610, 1632, 1633, 1718, 1719, 1723, 1724, 1769, 1793, 1794, 1795, 1798, 1799, 1802, 1803, 1804, 1810, 1836, 1857, 1858, 1859, 1860, 1861, 1862, 1875, 1892, 1893, 1901, 1902, 1903, 1908, 1919, 1937, 1938, 1939, 1940, 1941, 1942, 1956]
 
-A-only .cs files (58):
+A-only .cs files (59):
   AccountCargoPolicy.Pvf.cs
   AeternaCN.Outfits.cs
   AuthHttpHost.Workshop.cs
@@ -39,6 +39,7 @@ A-only .cs files (58):
   GameServer.GaleBuff.cs
   GameServer.MenuOptions.cs
   GameServer.PlayerTrade.cs
+  GameServer.PotFragments.cs
   GameServer.RaidReconnect.cs
   GameServer.RaidSearch.cs
   GameServer.RosterLayout.cs
