@@ -9,7 +9,7 @@ namespace FreshRoot;
 
 // P5 兼容：A 的公会模块只需 professions 表的堆叠上限与可交易集合，
 // 完整专业制作体系仍由 B 现有 ExpertJobs 承担。
-public static class Professions
+public static partial class Professions
 {
     public record Rules(Dictionary<int, int> Stacks, HashSet<int> Trade);
     public static readonly Lazy<Rules> Catalog = new(() =>

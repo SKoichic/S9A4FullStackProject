@@ -19,7 +19,7 @@ internal static class GrowthDungeons
             info[9] = Boss.Y;
         }
     }
-    internal sealed record Run(int Character, Route Path);
+    internal sealed partial record Run(int Character, Route Path);
     internal sealed record Rule(int Fame, int DailyLimit, params Route[] Routes);
 
     // 名望和账号每日入场上限见 FIX-0009/成长支援司令部-百鬼与四图依据.md。

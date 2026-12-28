@@ -32,7 +32,7 @@
   <!-- 静态资源表统一从 Resources/ 加载，逻辑名保持 FreshRoot.<文件名> 与原版一致。 -->
   <ItemGroup>
     <EmbeddedResource Include="Resources\*.json" LogicalName="FreshRoot.%(Filename)%(Extension)"
-                      Exclude="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json;Resources\shortcut-rules.json" />
+                      Exclude="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json;Resources\shortcut-rules.json;Resources\blade2021.json" />
     <EmbeddedResource Include="Resources\shortcut-rules.json" LogicalName="FreshRoot.shortcut-rules.json"
                       Condition="'$(CN100Shortcuts)' == 'true'" />
     <EmbeddedResource Include="Resources\*.json.gz" LogicalName="FreshRoot.%(Filename)%(Extension)" />
@@ -42,6 +42,8 @@
   <ItemGroup>
     <Content Include="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json"
              CopyToOutputDirectory="PreserveNewest" />
+    <!-- Blade2021.cs 从程序目录（或 AppContext 数据 FreshRoot.Blade2021Rules）读取规则表，与 poemtry 打包方式一致。 -->
+    <Content Include="Resources\blade2021.json" Link="blade2021.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- 按 README 约定保留运行期数据目录说明与 PVF 输入位置。 -->

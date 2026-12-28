@@ -17,7 +17,7 @@ internal static partial class GraveTowerCN
         Enumerable.Range(0,12).Select(i=>new SirocoQuestChain.Room(
             i==11 ? Summit : Opening+(uint)i,0,(byte)(11-i),false)).ToArray(),0);
 
-    internal sealed class Run(int character,string account,int week)
+    internal sealed partial class Run(int character,string account,int week)
     {
         internal int Character {get;}=character;
         internal string Account {get;}=account;

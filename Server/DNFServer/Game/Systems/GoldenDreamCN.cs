@@ -80,7 +80,7 @@ internal static class GoldenDreamCN
     internal static uint Remaining(CharRow? row) =>
         row!=null && Pending(row) && RescueCount(row)==1 ? 0u : 1u;
 
-    internal sealed class Run
+    internal sealed partial class Run
     {
         private readonly int character;
         private readonly string account;

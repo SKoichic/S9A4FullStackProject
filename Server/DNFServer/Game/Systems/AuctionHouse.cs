@@ -139,6 +139,8 @@ public sealed partial class GameServer
         public List<AuctionMailItem> Items { get; set; } = new();
         public long CreatedAt { get; set; }
         public long ExpiresAt { get; set; }
+        // poemtry 兼容层：第三方/通行券奖励邮件的去重回执键（可空，旧档不回填）。
+        public string? DungeonReceipt { get; set; }
         public bool Read { get; set; }
         public bool Claimed { get; set; }
         public bool GoldClaimed { get; set; }

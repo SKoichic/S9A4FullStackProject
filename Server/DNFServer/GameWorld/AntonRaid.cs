@@ -44,6 +44,10 @@ public sealed class AntonRaid
     public bool TicketConsumed { get; set; }
     public bool WeekClearRecorded { get; set; }
     public bool MovieAcknowledged { get; set; }
+    // poemtry 团队攻坚（Sirocco/Ozma RaidLink）使用的队伍选项；0 为默认。
+    public byte InviteMode { get; set; }
+    public byte HardMode { get; set; }
+    public byte ModeOption { get; set; }
     public Dictionary<int, int> DungeonStates { get; set; } = new();
     public Dictionary<int, int> Clears { get; set; } = new();
     public Dictionary<int, int> Symbols { get; set; } = new();

@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace FreshRoot;
 
-public sealed class GameSession
+public sealed partial class GameSession
 {
     internal SoloPerks Perks = SoloPerks.Legacy;
     internal uint PcRoomBuff;
@@ -117,6 +117,18 @@ public sealed class GameSession
     internal uint SeriaEntryTown;
     internal uint SeriaWarpTown;
     internal (int Character,uint Dungeon,DateTimeOffset Entered)? AwakeningTitleReport;
+    internal (int Character,uint Serial)? PetRenameTarget;
+    // poemtry 新功能模块（史诗操作去重、冒险团/故事对象、技能切换等）所需的会话状态。
+    internal ushort? EpicSequence = null;
+    internal long EpicFrame = 0;
+    internal readonly Queue<(int Character,ushort Op,ushort Sequence,long Frame)> EpicRequests = new();
+    public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
+    public bool SkillSwitchPushed;
+    public long ConquestWake;
+    public int AdventureRegionDay;
+    public int GroundDropCounter;
+    public int PrionBuffShown = -1;
+    internal SoulTournament Tournament { get => SoulTournament; set => SoulTournament = value; }
     internal bool AdventureRosterSent;
 
     public bool EntryQuestSyncPending;
@@ -154,6 +166,8 @@ public sealed class GameSession
     internal (int Character,byte List,ushort Slot,uint Item,ushort Material,long Until) LastRemodel;
     internal (int Character,byte List,ushort Slot,uint Item,long Until) LastLightRoll;
     internal readonly Dictionary<int,long> PotionReadyAt = new();
+	// 永恒大陆喇叭（op17）节流：下次可发言的 TickCount64。
+	internal long NextHorn;
 
 	public string Phase = "CharacterList";
 	// 副本日誌記憶體緩衝（Boss結算/回城/斷線/上限才落檔）。

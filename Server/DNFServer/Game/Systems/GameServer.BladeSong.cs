@@ -188,20 +188,50 @@ public sealed partial class GameServer
     // + U8 0 + U8 非首次=1/刚指定后首次=0 + 5B 0 + U8 引导偏好 + 32B 0。
     // 2085：U32 0 + U32 0 + 100×(U32 进度 + U8 已领 + 3B 0)，
     // 不参加时 100 行全 0。
-    private async Task SendBladeSongInfoAsync(Stream stream, GameSession s, CharStore.BladeSongState state)
+    // noti1589：参与位 + 已领等级 + 首播位 + 道路积分/节点/章节（2021 版追加变长段）。
+    public static byte[] BladeInfo1589(bool participating, int claimed, bool hideGuide,
+        int value = 0, IReadOnlyDictionary<ushort, int>? records = null, int? chapters = null, int started = 0)
+    {
+        int count = records?.Count ?? 0;
+        if (count > 255) throw new ArgumentOutOfRangeException(nameof(records));
+        using var buffer = new MemoryStream(43 + 6 * count);
+        using var w = new BinaryWriter(buffer);
+        w.Write(participating);
+        w.Write((ushort)(participating ? Math.Clamp(claimed, 0, 100) : 0));
+        w.Write((byte)0); // no five-byte records
+        w.Write((byte)1); // suppress automatic popup 0x84e
+        w.Write(value);
+        w.Write((byte)count);
+        if (records != null) foreach (var pair in records) { w.Write(pair.Key); w.Write(pair.Value); }
+        w.Write(hideGuide);
+        for (int i = 0; i < 16; i++)
+        {
+            int mask = chapters.GetValueOrDefault();
+            int prior = (1 << i) - 1;
+            byte status = !participating || !chapters.HasValue ? (byte)0 :
+                (mask & (1 << i)) != 0 ? (byte)2 : started == i + 1 && (mask & prior) == prior ? (byte)1 : (byte)0;
+            w.Write(status);
+            w.Write((byte)(status == 2 ? 1 : 0));
+        }
+        return buffer.ToArray();
+    }
+
+    private async Task SendBladeSongInfoAsync(Stream stream, GameSession s, CharStore.BladeSongState state, bool refreshRoad = false)
     {
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
-        var info = new byte[43];
-        info[0] = (byte)(participating ? 1 : 0);
-        BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
-        info[4] = (byte)(participating && state.InfoFirstPending ? 0 : 1);
-        info[10] = (byte)(participating && state.GuidePreference ? 1 : 0);
+        // 2021 版道路数据只在城镇或显式刷新（领奖/日常结算）时随 1589 下发。
+        bool road = participating && Blade2021.Enabled && s.Selected!.Level >= 100 &&
+            (refreshRoad || s.Phase == "Town");
+        var info = BladeInfo1589(participating, state.ClaimedLevelReward, state.GuidePreference,
+            road ? state.Journal.Points : 0, road ? Blade2021.RoadCounts(s.Selected!) : null,
+            road ? state.Journal.Experiences : null, road ? state.Journal.ExperienceStarted : 0);
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
         var missions = new byte[808];
         if (participating)
         {
-            foreach (var row in state.Missions)
+            if (Blade2021.Enabled) Blade2021.Packet(missions, state, s.Selected!);
+            else foreach (var row in state.Missions)
             {
                 int at = 8 + row.Id * 8;
                 BitConverter.GetBytes((uint)Math.Max(0, row.Progress)).CopyTo(missions, at);
@@ -209,6 +239,13 @@ public sealed partial class GameServer
             }
         }
         await SendAsync(stream, s, 0, 2085, missions, "blade-song-missions2085");
+        if (participating && Blade2021.Enabled && Activities.Active(global::FreshRoot.Festival.Tiger) && s.Phase == "Town")
+        {
+            var stampState = _store.GetSeason(s.Account);
+            stampState.Reset(DateTimeOffset.UtcNow);
+            global::FreshRoot.Festival.SyncTigerBlade(stampState, state.Journal);
+            await SendAsync(stream, s, 0, 2152, Packets.TigerPanel(stampState), "blade-tiger2152");
+        }
         _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference} missions1-5=[{string.Join(",",state.Missions.Where(m=>m.Id is >=1 and <=5).OrderBy(m=>m.Id).Select(m=>m.Progress))}] day={state.MissionDay} week={state.MissionWeek}");
     }
 
@@ -371,7 +408,7 @@ public sealed partial class GameServer
     // 看起来就像没实装。阶段前置（enable mission reward）仍按原表解锁领奖，
     // 三次觉醒等条件本身需要满级状态，不靠等级门槛代拦。
     private static bool RefreshBladeSongProgress(CharStore.BladeSongState state, CharRow row,
-        bool enteredTown = false, uint dungeon = 0, int raid = 0, int actionMission = 0)
+        bool enteredTown = false, uint dungeon = 0, int raid = 0, int actionMission = 0, int cast = 0)
     {
         if (row == null || state.CharId == 0 || state.CharId != row.Id ||
             state.AccountId != row.AccountId) return false;
@@ -417,8 +454,10 @@ public sealed partial class GameServer
                 "clear raid" when raid > 0 && stored.Progress < mission.Target &&
                     mission.Conditions.Contains(raid) => stored.Progress + 1,
                 // 只接已确认成功的操作。学习技能、完成觉醒、穿戴普通装备均不可代算。
-                "use awakening skill" when mission.Id == actionMission &&
-                    mission.Conditions.Length == 1 && stage >= mission.Conditions[0] => 1,
+                // cast 为服务端确认的觉醒技能号（1 觉 297 / 2 觉 300），与 actionMission 二选一。
+                "use awakening skill" when mission.Conditions.Length == 1 && stage >= mission.Conditions[0] &&
+                    (mission.Id == actionMission ||
+                     cast != 0 && cast == (mission.Conditions[0] == 2 ? 297 : 300)) => 1,
                 "set switching skill" when mission.Id == actionMission => 1,
                 _ => stored.Progress,
             };
@@ -615,6 +654,7 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
+        if (f.Length > 0 && f[0] == 609) { await HandleEpicChangeRequestAsync(stream, s, body); return; }
         if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
         uint replyEvent = f[0];
         if (!s.Authed || string.IsNullOrEmpty(s.Account) || !BladeSongOpen())

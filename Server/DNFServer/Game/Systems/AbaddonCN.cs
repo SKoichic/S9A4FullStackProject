@@ -28,7 +28,7 @@ internal static partial class AbaddonCN
         return Dungeons.SingleOrDefault(x=>x.Dungeon==(id==first ? first+difficulty : id));
     }
 
-    internal sealed class Run(Area area,int character,string account,int day,byte difficulty)
+    internal sealed partial class Run(Area area,int character,string account,int day,byte difficulty)
     {
         internal Area Source {get;}=area;
         internal int Character {get;}=character;

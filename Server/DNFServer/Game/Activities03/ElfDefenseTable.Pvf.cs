@@ -7,7 +7,7 @@ internal static class ElfDefenseTable
     internal static readonly int[] Resources=[0,25,1,25,2,25,3,25,4,25];
     internal static readonly int[] Player=[27,300,500,0];
     internal static readonly int[] Tree=[99,1,0];
-    internal sealed record Spawn(int Index,int X,int Y,int Tag,int Variant,int Count,int Tick,int Extra);
+    internal sealed partial record Spawn(int Index,int X,int Y,int Tag,int Variant,int Count,int Tick,int Extra);
     internal sealed record Stage(int Round,int Width,Spawn[] Entries);
     internal static readonly Stage[] Stages =
     [

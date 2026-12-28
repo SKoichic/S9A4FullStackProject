@@ -1,4 +1,4 @@
-﻿using System;using System.IO;using System.IO.Compression;using System.Linq;using System.Text.Json;using System.Collections.Generic;
+using System;using System.IO;using System.IO.Compression;using System.Linq;using System.Text.Json;using System.Collections.Generic;
 namespace FreshRoot;
 public static class SirocoQuestChain {
  // list/dungeon.lst and Dungeon/2ndAwakening/2ndAwakening.dgn.
@@ -11,6 +11,19 @@ public static class SirocoQuestChain {
  };
  public sealed record Room(uint Id,byte X,byte Y,bool Layer);
  public sealed record Layout(uint Quest,uint Dungeon,uint First,uint Boss,uint Target,Room[] Rooms,byte Maze=255,bool Secondary=false);
+ // 自适应副本生成需要知道哪些任务/副本已有手工布局，避免覆盖剧情、支线与史诗任务房间。
+ internal static readonly Lazy<HashSet<uint>> ExistingQuestIds=new(()=>{
+  var set=Layouts.Value.Select(l=>l.Quest).ToHashSet();
+  using var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json");
+  if(sub!=null)foreach(var l in JsonSerializer.Deserialize<Layout[]>(sub)!)set.Add(l.Quest);
+  return set;
+ });
+ internal static readonly Lazy<HashSet<uint>> ExistingLayoutDungeons=new(()=>{
+  var set=Layouts.Value.Select(l=>l.Dungeon).ToHashSet();
+  using var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json");
+  if(sub!=null)foreach(var l in JsonSerializer.Deserialize<Layout[]>(sub)!)set.Add(l.Dungeon);
+  return set;
+ });
  public static readonly Lazy<Layout[]> Layouts=new(()=>{
   var asm=typeof(SirocoQuestChain).Assembly;
   using var input=asm.GetManifestResourceStream("FreshRoot.siroco-quest-layouts.json")!;
@@ -132,6 +145,7 @@ public static class SirocoQuestChain {
   12385 => [80,0,1000,180,400,200],
   12388 => [80,3,160,110,400,230],
   12392 or 12395 or 12399 => [80,0,11,176,2000,230],
+  8662 => [39,0,698,66,280,180],
   _ => EpicQuests.Range(q)
  };
  public static bool RangeReached(GameSession s,uint quest){

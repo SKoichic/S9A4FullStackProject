@@ -86,6 +86,14 @@ public static partial class Packets
 {
     public static bool IsStorm(uint id) => id == 100000003 || id is >= 100000008 and <= 100000150;
     public static bool RetainGateRoom(uint dungeon,uint quest) => dungeon==88 && quest is 3528 or 3529 or 3533;
+    public static bool SeasonRecommended(CharRow row, uint id)
+    {
+        if (row == null || id == 0 || IsTrainingRoom(id) || TutorialCatalog.IsTutorial(id)) return false;
+        if (BladeSongDungeons.Find(id) is { } blade)
+            return blade.Kind == "activity" && BladeSongCatalog.RecommendLevelByStage.Any(s => s.Stage == blade.Stage && row.Level >= s.MinLevel && row.Level <= s.MaxLevel);
+        if (IsStorm(id) || id is 100000177 or 100000151 or 100002511 or 100002512 or >= 400002101 and <= 400002104 or 9650 or 100000285) return row.Level >= 96;
+        return DungeonBasisLevel.TryGetValue(id, out int level) && level > 0 && Math.Abs(row.Level - Math.Min(level, 100)) <= 10;
+    }
 }
 
 

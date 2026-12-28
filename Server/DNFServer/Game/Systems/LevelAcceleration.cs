@@ -24,7 +24,7 @@ internal static class LevelAcceleration
         }
     }
 
-    internal sealed record Run(int Character, Route Route);
+    internal sealed partial record Run(int Character, Route Route);
     private static readonly Lazy<Dictionary<uint, Route>> Table = new(() =>
     {
         using var data = typeof(LevelAcceleration).Assembly

@@ -11,44 +11,6 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    private async Task RenamePetAsync(Stream stream, GameSession s, byte[] body)
-    {
-        var before = s.Selected;
-        int len = body.Length >= 7 ? BitConverter.ToInt32(body,3) : 0;
-        var encoding = Encoding.GetEncoding(54936);
-        if (before == null || !CurrentPlayer(s) || s.Phase!="Town" || len is <=0 or >20 ||
-            len+7!=body.Length || body[2] is not (0 or 7))
-        {
-            await SendAsync(stream,s,1,100,Packets.Fail(20),"pet-name-invalid100");
-            return;
-        }
-        string requested = encoding.GetString(body,7,len);
-        if (string.IsNullOrWhiteSpace(requested) || requested.Any(char.IsControl) ||
-            !encoding.GetBytes(requested).AsSpan().SequenceEqual(body.AsSpan(7)))
-        {
-            await SendAsync(stream,s,1,100,Packets.Fail(20),"pet-name-invalid100");
-            return;
-        }
-        string name = requested=="没有名字" ? "" : requested;
-        var saved = _store.UsePetSupply(before,body[2],BitConverter.ToUInt16(body),25,name);
-        if (saved == null)
-        {
-            await SendAsync(stream,s,1,100,Packets.Fail(20),"pet-name-rejected100");
-            return;
-        }
-        ApplyTicketRow(s,saved);
-        await SendAsync(stream,s,1,100,Packets.Ack(body[..3]),"pet-name100");
-        var actor = new List<byte>();
-        Wire.PutU16(actor,(ushort)saved.Id);
-        var text = encoding.GetBytes(name);
-        Wire.PutU32(actor,(uint)text.Length);
-        actor.AddRange(text);
-        await SendAsync(stream,s,0,101,actor.ToArray(),"pet-name101");
-        if (body[2] == 0) await SendQuestInventoryChangesAsync(stream,s,before,saved);
-        await SendPetsAsync(stream,s);
-        await SendAsync(stream,s,0,2,UserInfo637For(s,2),"pet-name-scene2");
-    }
-
     private async Task UsePetItemAsync(Stream stream,GameSession s,ushort slot,byte list,uint instance,uint code)
     {
         var before=s.Selected;

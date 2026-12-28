@@ -54,7 +54,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,1,op,new byte[]{1},"medal-gem-success");
   await ActivityFeedbackAsync(stream,s,$"守护珠已镶嵌到当前勋章的第 {body[10]+1} 孔。");
  }
- private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
+ private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body,ushort responseOp=21){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   ForestFestival.Offer forest=null;
   string purchaseFailure="",miangReceipt="",landReceipt="",portReceipt="";
@@ -68,7 +68,7 @@ public sealed partial class GameServer {
       !LocalReceipt(BitConverter.ToUInt32(body,8),BitConverter.ToUInt32(body,12));
   if (ownReceipt && CurrentPlayer(s) && GoodsReplay(s,before.Id,21,body))
   {
-      await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"npc-buy-replay21");
+      await SendAsync(stream,s,1,responseOp,Packets.Fail(Packets.NpcShopExplained),"npc-buy-replay21");
       await ActivityFeedbackAsync(stream,s,replayNotice);
       return;
   }
@@ -219,7 +219,7 @@ public sealed partial class GameServer {
        ??_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty,out purchaseFailure);
   }
   if(result==null){
-      await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"npc-buy-rejected21");
+      await SendAsync(stream,s,1,responseOp,Packets.Fail(Packets.NpcShopExplained),"npc-buy-rejected21");
       if (CurrentPlayer(s))
       {
           if (string.IsNullOrWhiteSpace(purchaseFailure))
@@ -241,7 +241,7 @@ public sealed partial class GameServer {
           CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row));
   ack.AddRange(purchaseRow.AsSpan(3).ToArray());
   ack.Add(0);
-  await SendAsync(stream,s,1,21,ack.ToArray(),"npc-buy21");
+  await SendAsync(stream,s,1,responseOp,ack.ToArray(),"npc-buy21");
   await SendCraftChangesAsync(stream,s,before);
   if(CharStore.IsPetTabItem(result.Item)){
       await SendPetsAsync(stream,s);

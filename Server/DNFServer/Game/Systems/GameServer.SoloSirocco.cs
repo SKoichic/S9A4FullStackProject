@@ -8,9 +8,10 @@ namespace FreshRoot;
 
 public sealed partial class SiroccoRun
 {
+    public bool TrialMode;
     internal bool SoloDoors => Admission is {Paid:>0,Members.Length:1,Paths:RaidPath.SiroccoNormal or RaidPath.SiroccoHard};
     internal bool HardDoors => Admission.Paths==RaidPath.SiroccoHard;
-    private uint FirstGate => HardDoors ? 100000343u : 100000231u;
+    public uint FirstGate => HardDoors ? 100000343u : 100000231u;
     internal bool IsGate(uint id) => SoloDoors && id>=FirstGate && id<FirstGate+4;
     internal bool MatchGate(uint id,uint map) => IsGate(id) && SpecialDungeons.Find(id)?.Boss==map;
     private uint _soloMap;

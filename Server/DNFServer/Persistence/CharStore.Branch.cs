@@ -63,7 +63,7 @@ public sealed partial class CharStore
         return CommitCharacterState(expected,state.ToJsonString());
     }
 }
-public static class SkillBranches
+public static partial class SkillBranches
 {
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,int[][]>>> InitialGrants=new(()=>{
         var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("initial-job-skills.json")))!;

@@ -9,7 +9,7 @@ internal static partial class AeternaCN
 {
     // The offline channel keeps its previously displayed points while the player walks
     // between regions. A town refresh is not a new random draw.
-    internal sealed class View(int character,long opened)
+    internal sealed partial class View(int character,long opened)
     {
         internal readonly int Character=character;
         internal uint Shown=uint.MaxValue;
@@ -21,6 +21,9 @@ internal static partial class AeternaCN
         internal int DailyAnchor;
         internal bool OnlineFull;
         internal AeternaCollection? LastBook;
+        internal int PendingSlot;
+        internal CharRow? PendingOwner;
+        internal DateTimeOffset PendingAdmission;
         internal Disguise? PendingDisguise;
         internal Disguise? CurrentDisguise;
         internal (int Slot,int Amount,long Time)? LastCatalyst;
@@ -33,7 +36,7 @@ internal static partial class AeternaCN
         }
     }
 
-    internal sealed class Run
+    internal sealed partial class Run
     {
         internal readonly int Character;
         internal readonly string Account;

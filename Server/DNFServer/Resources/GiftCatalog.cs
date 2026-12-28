@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -51,7 +51,7 @@ public static partial class GiftCatalog
         return Array.IndexOf(slots,kind.Trim('[',']'));
     }
     public sealed record Reward(long Item,long Count,string Kind,int Model=3,int Ability=0,int Upgrade=0,byte Forge=0);
-    public sealed record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
+    public sealed partial record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
         List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> Avatars,
         List<Reward> Rewards,List<int> NewAvatarSlots)
     { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; internal long StoneEnd {get;init;} }

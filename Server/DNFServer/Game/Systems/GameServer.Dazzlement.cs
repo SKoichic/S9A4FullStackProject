@@ -9,7 +9,7 @@ namespace FreshRoot;
 
 internal static partial class DazzlementCN
 {
-    internal sealed class Run
+    internal sealed partial class Run
     {
         internal readonly int Day,Depth,Character;
         internal readonly string Account;

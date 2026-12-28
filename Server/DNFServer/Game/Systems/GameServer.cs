@@ -607,7 +607,12 @@ public sealed partial class GameServer
 		s.NativeOptionsAccount = null;
         await SendAccountOptionsAsync(stream,s);
 		await PublishActivityDisplayAsync(stream,s,"roster-activities108");
-		await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "roster-bladesong1588"); // 成长加速作战选角，关闭时保留原空包
+		{
+			var levelupActivity = PrimaryLevelupActivity(s);
+			byte[] rosterEvent1588 = levelupActivity == LevelupActivity.GrowthBooster ? GrowthBoosterRosterBody(s) : BladeSongRosterBody(s);
+			await SendAsync(stream, s, 0, 1588, rosterEvent1588, levelupActivity == LevelupActivity.GrowthBooster ? "roster-growth1588" : "roster-bladesong1588");
+		}
+		if (Activities.Active(802)) await SendPass21(stream, s, _store.GetSeason(s.Account));
 		await PublishPrivilegeRosterAsync(stream,s);
         if (!primed) await SendAdventureNameAsync(stream, s);
         await SendRosterImagesAsync(stream,s);
@@ -1090,6 +1095,8 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+		// poemtry 迁移：遗物克隆券（507 action=65 等）优先匹配，非该类券返回 false 继续原流程。
+		if (await TryArtifactCloneAsync(stream,s,slot,zero0,zero1,action,zero2,zero3)) return;
 		// Dispatch by the item actually occupying the requested slot.
 		if (action==193)
         {
@@ -1761,6 +1768,7 @@ public sealed partial class GameServer
 		byte list = body[2];
 		uint instance = BitConverter.ToUInt32(body, 3);
 		uint itemCode = BitConverter.ToUInt32(body, 7);
+        if (await TryOpenSixToolAsync(stream,s,list,slot,instance,itemCode)) return;
         if (s.Grief!=null && itemCode is not (10160849 or 10160850))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"grief-item-restricted44");
@@ -2629,6 +2637,12 @@ public sealed partial class GameServer
         await PublishBattlePassAsync(stream,s);
         await PublishAccelerationEntryAsync(stream,s,reopen:entering);
         await PublishBladeSongAsync(stream,s); // 成长加速作战进城 noti1589+2085（活动关着不发）
+        await PublishGrowthBoosterAsync(stream,s); // 升级加速作战(368)进城状态
+        if (Activities.Active(802) && CurrentPlayer(s))
+        {
+            await Pass21Fact(stream,s,BladePass2021.Fact.Attendance,publish:true);
+            await DeliverPass21(s,_store.GetSeason(s.Account));
+        }
         // 客戶端建城鎮場景時重建鍵位/選項表，會清掉選角階段下發的設置；
         // 進城下發尾部重發已保存的快捷鍵與選項，否則快捷鍵無法記憶。
         await RestoreNativeOptionsAsync(stream,s,"town-restore");
@@ -2753,6 +2767,13 @@ public sealed partial class GameServer
             CharStore.GetEquipSlotStat(before) != CharStore.GetEquipSlotStat(s.Selected)) ||
             (before is { Level: < 100 } && s.Selected?.Level >= 100))
             await UpdateBladeSongTownMissionsAsync(stream,s,before,townHandIn ? (ushort)34 : op);
+        if (before!=null && s.Selected?.Id==before.Id && CurrentPlayer(s) && before.StateJson!=s.Selected.StateJson)
+            await GrowthBoosterFactAsync(stream,s);
+        if (before!=null && s.Selected?.Id==before.Id && CurrentPlayer(s) && Activities.Active(802))
+        {
+            if (op is 16 or 36 or 42) await Pass21Fact(stream,s,BladePass2021.Fact.Fatigue,CharStore.GetFatigue(before)-CharStore.GetFatigue(s.Selected));
+            if (op==63 && s.Phase=="Town") await Pass21Fact(stream,s,BladePass2021.Fact.Shop);
+        }
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
         if(op is 34 or 507 || townHandIn)
         {
@@ -2972,7 +2993,7 @@ public sealed partial class GameServer
         case 17 when PriestRequest(s,body):
             await SpeakToPriestAsync(stream,s,remote,body);
             break;
-        case 272: await HandlePetBeadAsync(stream,s,body);break;
+        case 272: await HandleBeadEnchantAsync(stream,s,body);break;
         case 1956: await HandleDanjinJarAsync(stream,s,body);break;
         case 1724: await SelectRosterImageAsync(stream,s,body);break;
         case 1786: await HandleBeastAsync(stream,s,body);break;
@@ -3013,6 +3034,12 @@ public sealed partial class GameServer
         case 1954:
         case 1955:
         {
+            // poemtry 迁移：刃影通行券(802) 与升级加速作战(368) 共用 680/681。
+            if (op is 680 or 681 && body.Length>=4 && BitConverter.ToInt32(body,0)==802)
+            {
+                await Pass21Request(stream,s,op,body);
+                break;
+            }
             // Keep the native daily gift and both growth HUDs independent
             // from other events sharing an opcode.
             if (op==680 && body.Length>=4 && BitConverter.ToUInt32(body,0) is 312 or 389)
@@ -3028,7 +3055,10 @@ public sealed partial class GameServer
             if (op==680 && body.Length>=4 && BitConverter.ToUInt32(body,0) is 320 or 368 or 851 or 2107)
             {
                 if (!await HandleAssaultGiftRequestAsync(stream,s,body))
-                    await HandleBladeSongRewardAsync(stream,s,body);
+                {
+                    if (!await TryHandleGrowthBoosterRewardAsync(stream,s,body))
+                        await HandleBladeSongRewardAsync(stream,s,body);
+                }
                 break;
             }
             Task<bool> event03=Task.FromResult(false);
@@ -6211,6 +6241,7 @@ public sealed partial class GameServer
                     loot.AddRange(await BrokenJarDrop03Async(s,(ushort)sid));
                 if (!sceneRemoval && loot.Count<byte.MaxValue)
                     loot.AddRange(await RollDustAsync(s,(ushort)sid));
+                if (!sceneRemoval) RollPotFragment(s,(ushort)sid,loot,Random.Shared.Next(100),DateTimeOffset.UtcNow);
 				await SendAsync(stream, s, 0, 38, EnemyGround(s,modEnemy,(ushort)sid, 0, loot),
 					loot.Count == 0 ? "die-monster38" : "story-ground38");
 			}
@@ -6739,6 +6770,12 @@ public sealed partial class GameServer
                 // A retry reads the same stored card for all four raids.
                 if (!RecordBladeSongClear(s) && (s.GrowthRun != null ||
                     WatcherDungeons.Handles(s.DungeonId) || CharStore.UsesSavedRaidCard(s))) break;
+                if (s.Selected != null)
+                {
+                    await GrowthBoosterFactAsync(stream,s,dungeon:s.DungeonId,raid:EpicQuests.RaidResult.From(s).Raid);
+                    if (Activities.Active(802) && Packets.SeasonRecommended(s.Selected,s.DungeonId))
+                        await Pass21Fact(stream,s,BladePass2021.Fact.RecommendedClear);
+                }
                 s.SettlementPublished = true;
                 if (s.SpecialRunKind is 8 or 9 or 10 or 12) await PublishRaidResultAsync(stream,s);
                 recommendedBooked=_store.RecordAdventureDungeon(s,CaptureRecommendedWin03(s,withClear:true,clearScore));

@@ -41,14 +41,15 @@ public static class QuestCollectionDrops {
  }
 }
 public sealed partial class CharStore {
- public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null) {
+ // 成长加速/任务助手可由调用方注入（故事物件采集口径）；null 时沿用角色自身判据。
+ public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null,bool? growthActive=null,bool? helperActive=null) {
   var (next,deltas)=PlanQuestCollections(expected,dungeon,difficulty,code,kind,draw);
   if(next==null||ReferenceEquals(next,expected))return(next,deltas);
   var committed=CommitCharacterState(expected,next.StateJson);
   return(committed,committed==null?new():deltas);
  }
  // Stage the same drops when a tournament round also consumes fatigue or completes a quest.
- private (CharRow Row,List<(int Slot,long Item,long Count)> Updates) PlanQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null) {
+ private (CharRow Row,List<(int Slot,long Item,long Count)> Updates) PlanQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null,bool? growthActive=null,bool? helperActive=null) {
   var updates=new Dictionary<int,(int Slot,long Item,long Count)>();if(expected==null||difficulty<0||difficulty>4)return(null,new());
   List<(int Slot,long ItemId,long Count)>? inv=null;
   bool changed=false;bool? contract=null,helper=null;
@@ -70,8 +71,8 @@ public sealed partial class CharStore {
     long held=inv.Where(i=>i.ItemId==r[4]).Sum(i=>i.Count);long limit=r[7]<0?required[r[4]]:Math.Min(required[r[4]],r[7]);
     if(held>=limit)continue;int awarded=0;
     bool questTab=r[6] is >0 and <100 && CategoryRange(r[4]).Start==177;
-    if (r[6] is >0 and <100) contract ??= GrowthContractActive(expected);
-    if (questTab) helper ??= QuestHelperActive(expected,DateTimeOffset.UtcNow);
+    if (r[6] is >0 and <100) contract ??= growthActive ?? GrowthContractActive(expected);
+    if (questTab) helper ??= helperActive ?? QuestHelperActive(expected,DateTimeOffset.UtcNow);
     // chn_explain_2681932 limits the benefit to quest inventory.
     bool assisted=questTab && helper==true;
     for (int trial=0;trial<r[5];trial++)

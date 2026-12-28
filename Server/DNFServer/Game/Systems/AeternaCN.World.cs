@@ -10,7 +10,7 @@ internal static partial class AeternaCN
     internal sealed record MonsterGroup(int Id,int Experience,uint Dungeon,int RequiredLevel,
         int Cost,uint Target,uint[] Actors);
     internal sealed record Point(int Id,int X,int Y,int Type,int Motion);
-    internal sealed record Spawn(int Id,int Type,int Limit,int Initial,int MinPeriod,int MaxPeriod,
+    internal sealed partial record Spawn(int Id,int Type,int Limit,int Initial,int MinPeriod,int MaxPeriod,
         int Duration,int Minute,int Npc,int[] Groups)
     {
         internal int Delay() => Random.Shared.Next(MinPeriod,MaxPeriod+1)*1000;

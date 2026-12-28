@@ -6,7 +6,7 @@ namespace FreshRoot;
 
 // 希洛克攻坚 113 频道，四种模式由 RaidAdmission 分开准入。
 // 普通房沿用同版地图配置，随机领主和起点由 SiroccoRandom 按战局选取。
-public static class SiroccoDungeons
+public static partial class SiroccoDungeons
 {
     public const byte Kind = 10;
     public const int MinLevel = 100;

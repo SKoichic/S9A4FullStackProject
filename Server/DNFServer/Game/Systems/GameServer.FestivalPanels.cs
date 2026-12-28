@@ -183,8 +183,9 @@ public sealed partial class GameServer
     {
         bool Show(ushort key)=>(only==0||only==key)&&Activities.Active(key);
         if(Show(global::FreshRoot.Festival.Strong))await SendAsync(stream,s,0,1616,Packets.StrongPanel(st),"strong1616");
+        if(Show(global::FreshRoot.Festival.Tiger) && Blade2021.Enabled)global::FreshRoot.Festival.SyncTigerBlade(st,_store.GetBladeSong(s.Account).Journal);
         if(Show(global::FreshRoot.Festival.Tiger))await SendAsync(stream,s,0,2152,Packets.TigerPanel(st),"tiger2152");
-        if(Show(global::FreshRoot.Festival.Blade))await SendAsync(stream,s,0,2093,
+        if(Show(global::FreshRoot.Festival.Blade) && BladeLoginEligible(s.Selected))await SendAsync(stream,s,0,2093,
             [(byte)(st.Counts.ContainsKey("fest/blade")?1:0)],"blade-login2093");
         if(Show(global::FreshRoot.Festival.Road))await SendAsync(stream,s,0,2123,Packets.RoadPanel(st),"road2123");
         if(Show(global::FreshRoot.Festival.Other))await SendAsync(stream,s,0,1748,Packets.OtherPanel(st),"other1748");
@@ -204,8 +205,11 @@ public sealed partial class GameServer
         bool enabled=Activities.Active(key);
         var now=DateTimeOffset.UtcNow;
         var st=_store.GetSeason(s.Account);st.Reset(now);
+        if(op==1949 && Blade2021.Enabled)global::FreshRoot.Festival.SyncTigerBlade(st,_store.GetBladeSong(s.Account).Journal);
         int Count(string name)=>st.Counts.GetValueOrDefault(name);
-        bool ok=false;
+        // Only the automatic exploration status query can follow tutorial entry outside town.
+        bool ok=enabled && op==1873 && body.Length==25 && I(13)==4 && I(17)==0 && I(21)==0 &&
+            (s.Phase is "DungeonSelect" or "Dungeon") && TutorialCatalog.IsTutorial(s.DungeonId);
         int watchItem=0;ushort watchQty=0;
         // Claim only server-earned entitlements. Legacy auto-paid records
         // have no pending entitlement and cannot be claimed again.

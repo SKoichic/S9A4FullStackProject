@@ -19,31 +19,8 @@ public sealed partial class GameServer
         await SendAradStateAsync(s, view, 1395);
     }
 
-    private async Task HandleWeeklyDungeonsAsync(Stream stream, GameSession s, ushort op, byte[] body)
-    {
-        if (!CurrentPlayer(s)) return;
-        var data = op switch
-        {
-            781 when body.Length == 1 => _store.WeeklyCharacters(s.Selected, body[0]),
-            782 => _store.WeeklyCounts(s.Selected, body),
-            783 when body.Length == 5 => _store.WeeklyDungeons(s.Selected, body),
-            _ => null
-        };
-        if (data == null)
-        {
-            byte[] failure = op == 782
-                ? [.. Packets.Fail(1), body.Length > 0 ? body[0] : (byte)0, body.Length > 1 ? body[1] : (byte)28, 0]
-                : Packets.Fail(1);
-            await SendAsync(stream, s, 1, op, failure, "adventure-weekly-rejected");
-            return;
-        }
-        ushort notice = op == 781 ? (ushort)705 : op == 782 ? (ushort)706 : (ushort)708;
-        if (op == 782) await SendAsync(stream, s, 1, op, Packets.Ack(), "adventure-weekly782");
-        await SendAsync(stream, s, 0, notice, data, $"adventure-weekly{notice}");
-        if (op == 783)
-            foreach (var other in OtherAdventureMembers(s))
-                await SendToSessionAsync(other, 0, notice, data, "adventure-weekly-shared708");
-    }
+    // HandleWeeklyDungeonsAsync 已由本批迁入的 AdventureOptions.cs 提供（poemtry 新版：城镇/决斗频段校验、
+    // EpicReplay 去重与六人共享 708 推送），此处不再保留 S9A4 旧版重复实现。
 
     private static void PlanAradRefresh(GameSession s, AradView view)
     {
@@ -104,7 +81,8 @@ public sealed partial class GameServer
 
     private async Task HandleAradAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
-        if (!CurrentPlayer(s) || (s.Phase != "Town" && !(s.Phase == "Dungeon" && op is 1793 or 1794 or 1800 or 1805)))
+        bool tutorialList = op == 1800 && body is [0] && s.Phase is ("DungeonSelect" or "Dungeon") && TutorialCatalog.IsTutorial(s.DungeonId);
+        if (!CurrentPlayer(s) || (s.Phase != "Town" && !(s.Phase == "Dungeon" && op is 1793 or 1794 or 1800 or 1805) && !tutorialList))
         {
             await SendAsync(stream, s, 1, op, Packets.Fail(1), "arad-no-player");
             return;

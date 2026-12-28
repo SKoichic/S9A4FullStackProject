@@ -9,7 +9,7 @@ namespace FreshRoot;
 
 internal static partial class OperationHope
 {
-    internal sealed class Run
+    internal sealed partial class Run
     {
         internal readonly int Owner;
         internal readonly Guid Token;

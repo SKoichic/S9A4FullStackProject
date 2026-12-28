@@ -46,6 +46,8 @@ internal static partial class LostLandCN
             }
             // One [item] reference per pool. Less than 10000 leaves an empty
             // interval in that pool. Never normalize it or reroll on a retry.
+            int cost=code==37279 ? 5 : 1;
+            if(Keys<cost)return false;
             var picked=new List<int>();
             int start=code==37279?3:0, end=code==37279?9:3;
             for(int p=start;p<end;p++)
@@ -60,6 +62,8 @@ internal static partial class LostLandCN
                 }
             }
             var chest=new Chest($"{Here.Id}-{code}-{ordinal}",picked.ToArray());
+            if(picked.Count==0)return false;
+            Keys-=cost;
             opened.Add(key,chest);
             Due.Add(chest);
             return true;

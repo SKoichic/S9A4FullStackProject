@@ -9,7 +9,7 @@ namespace FreshRoot;
 internal static partial class WatcherDungeons
 {
     internal sealed record Route(int Weight, SirocoQuestChain.Layout Layout);
-    internal sealed record Run(int Character, Guid Token, SirocoQuestChain.Layout Layout)
+    internal sealed partial record Run(int Character, Guid Token, SirocoQuestChain.Layout Layout)
     {
         internal WatcherPursuit? Pursuit { get; set; }
         internal int PursuitLeft { get; set; }

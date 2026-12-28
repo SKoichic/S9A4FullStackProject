@@ -129,7 +129,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 ## 8. 执行进度（按 A = poemtry-of-elves 为权威源逐步合入）
 
 > 验收口径：`dotnet build Server/DNFServer/DNFServer.csproj -c Release` 0 警告 0 错误；`python Tools/OpcodeAudit/audit_opcodes.py` 复核缺口。
-> 对账基线变化：A 独有缺失 opcode **89 → 36 → 10 → 0**（P0 时 89，P1-P4 后 36，P5 后 10，P4b/P3b 后 0）；B 分发 case 285 → 324 → 328 → 334 → 335；共同 opcode 198 → 237 → 241 → 247；P5 的 40 个公会 opcode 由 `TryGuildAsync` 前置路由覆盖；P6 FreeDuel 的 `195/50-59` 等走 `RouteDuelAsync` 前置路由（非 switch case），不改变对账计数；B 独有的 `295`（角色选择展示位置保存）属于 B 新增协议分支，使 B-only 87 → 88。
+> 对账基线变化：A 独有缺失 opcode **89 → 36 → 10 → 0**（P0 时 89，P1-P4 后 36，P5 后 10，P4b/P3b 后 0）；B 分发 case 285 → 324 → 328 → 334 → 335 → 406（当前）；共同 opcode 198 → 237 → 241 → 247 → 272（当前）；当前 **A 313 / B 406 / common 272 / A-only 41 全由 `TryGuildAsync` 守卫覆盖 → MISSING 0**；P5 的 40 个公会 opcode 由 `TryGuildAsync` 前置路由覆盖；P6 FreeDuel 的 `195/50-59` 等走 `RouteDuelAsync` 前置路由（非 switch case），不改变对账计数；B 独有的 `295`（角色选择展示位置保存）属于 B 新增协议分支，使 B-only 87 → 88。
 
 | 阶段 | 状态 | 结果 |
 | --- | --- | --- |
@@ -146,6 +146,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 | **实机问题修复（个人金库/主副武器/角色排位/动作外观/冒险团名）** | ✅ 完成 | 见下表与文末「实机问题修复批次」适配说明；对账 B dispatch 335 / B-only 88 / common 247 / MISSING 0 |
 | **1.2 修复源码迁移（服务端 + 启动器 + 客户端组件）** | ✅ 完成 | 以 `100CN典藏单机版-1.0修复源码` 为 base、`1.2修复源码` 为 theirs 三方合入；服务端 491 文件（NEW 160 / MERGED_CLEAN 181 / CLEAN 134 / CONFLICT 16 已解）；启动器采用 1.2 完整源码结构（45 个 .cs + 33 个中文界面 + MOD 管理核心）并 0 警告 0 错误编译；原生客户端组件 32 文件；跳过 `100启动器/内置修复` 4656 文件；双基线对账均 MISSING 0 |
 | **Perfect 二期对齐（服务端 + 客户端组件）** | ✅ 完成 | 以 1.1 为 base、`DNF100CN-Perfect/02-开发源码/精灵的诗歌/src/FreshRoot` 为 theirs、本仓库为 ours 三方合入：64 个「本地有改动但上一轮被整体覆盖」的文件重新三方合并（10 个 0 冲突、22 个单冲突、11 个双冲突、21 个多冲突文件因依赖 Perfect 重构后的新 API 保留 Perfect 版本），19 个无 1.1 基线的文件逐个人工比对（5 个保留本地：`CharStore.CharacterRename`/`CompanionProfilePacket`/`GameServer.CharacterSession`/`GameServer.CompanionTown`/`LegacyArmorCN.Pvf`，其余 14 个保留 Perfect）；恢复 `GameServer.Shortcuts.cs` 的 `NoteBuffOpportunity`/`BuffWindow`、`GameServer.AutomaticCards.cs` 的 `SettlementCardRound.DisplayItems`、`GameServer.TownResume.cs` 的 `Allowed(row,stage,areaUnlocks)` 兼容签名与 `ResolveLoginRoomExit`、`GameServer.cs` 的 `case 1418 → RequestSeriaExitAsync`；`Packets.Roster` 合并为 4 参（appearance + favorites）、`Packets.DungeonInfo`/`StartMap` 补回 Perfect 的 difficulty/hell/extraItems；旧公会模型相关调用（`ClearGuildInvitations`/`WriteSceneGuild`/`UseGuildSecretAsync`/红包/自动入会/小组聊天/GM `guild-selftest`）按 P5 决策剥离或降级为拒绝；`audit_opcodes.py` 的 `case` 正则升级为支持 `case a or b or c` 组合标签（A 313 / B 406 / common 272 / A-only 41 全由守卫覆盖 → MISSING 0）；编译 0 警告 0 错误，已覆盖 `dist/服务端/核心/FreshRoot.dll` |
+| **poemtry 72 个新功能模块迁移（一/二/三类）** | ✅ 编译通过（35 个冲突大项移出待人工复核） | 72 个 S9A4 缺失 .cs 逐文件分三类：37 个入树（31 个原样 + 6 个适配）、35 个移入 deferred；新增 4 个 `*.PoemtryCompat.cs` 兼容层、8 个 poemtry 依赖文件；`GameServer.cs`/`FestivalRoutes`/`BladeSong`/`DungeonRewards`/`EventSkillUseCN` 补接线；0 警告 0 错误，audit MISSING 0；细目见文末「poemtry 72 个新功能模块迁移批次」 |
 | **P6 其余部分** | ⏳ 待办 | 11 个前置路由入口：`RouteRaidLinkAsync`、`RouteStoryEntryAsync`、`HandleClientGuildAsync`、`SendShopUsageAsync`、`SpecialObjectiveAsync`（含练习模式 1262-1264/403 与 `SpecialObjectives.Practice`）、`HandlePendingMiangAsync`、`RouteMiangPartyAsync`、`HandleAdventureBattleAsync`、`HandleRaidApplicationAsync`、`HandleRaidMarkerAsync`、`RaidSearchAsync`；以及 `316,326,327,814,825,1634,1793,1794,1876` 等团本/剧情 opcode 与 `GuildDungeon` 接入 |
 | **P7 同名 opcode 对齐** | ⏳ 待办 | 重点 18 项逐项对照：`21,202,254,256,272,549,680,681,780,1409-1412,1421,1551,1565,1788,1895,1920,1921,1953-1955` |
 
@@ -199,3 +200,212 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - 对账工具升级：`audit_opcodes.py` 的 `CASE_RE` 支持 `case 1015 or 1016 or 1017 or 1018:` 组合标签（此前把 1015-1018 误报为缺失），修正后 A 313 / B 406 / common 272 / A-only 41 全由守卫覆盖 → **MISSING 0**；`case 1418 → RequestSeriaExitAsync` 已在 `GameServer.cs` 恢复。
 - 客户端组件结论：Perfect 的 `native/client_runtime` 12 个文件与 1.1 基线内容完全一致（仅 CRLF/LF 差异），无 Perfect 独有修复；本仓库 32 个文件（含 1.2 与 companion 系列）已是其超集，无需覆盖。
 - 验证：`dotnet build Server/DNFServer/DNFServer.csproj -c Release` 0 警告 0 错误；`python Tools/OpcodeAudit/audit_opcodes.py` MISSING 0；`dist/服务端/核心/FreshRoot.dll` 已更新（39,743,488 B）。
+
+### poemtry 修复同步批次（2026-12-22 同步点 → 2026-12-26 HEAD）
+
+- 基线：S9A4 上次对齐 poemtry 为 2026-12-22（提交 `1700e36`），poemtry 之后有 31 个非合并提交（`085ab40` → `9fd0397`），涉及 204 个服务端 .cs。其中 72 个文件在 S9A4 中不存在（刃影之歌 `Blade2021`/`Summer21`/`MiningV34`/`GrowthCapsules`/`EpicChange`/`AvatarConversionCN`/`ArtifactCloneCN`/`DropControl` 等新功能模块），按「本次不做 P6 其余部分与 P7 同名 opcode 对齐」跳过；其余 132 个共享文件逐提交比对。本轮同步的修复：
+  - **教程房 53129/53130**（`49df244`）：`Resources/TutorialCatalog.cs` 的 `LoadTutorialRooms` 不再跳过 53127-53130；`GameServer.Tutorials.cs` 去掉 `s.DungeonId==7115` 排除；`Packets.RoomMonsterCount`、`Packets.ExtendedRooms.ClearedEnemyCount`/`IsExtendedFriend` 去掉 53127-53130 排除，修复男鬼剑(7115)教程进图被拒与清场计数差 2。
+  - **新手副本期查询**（`52ccfac`）：`GameServer.Arad.cs` 允许教程期间（`DungeonSelect/Dungeon`）的 op1800 角色目录查询；`GameServer.FestivalPanels.cs` 允许教程期 op1873 探索状态查询（`ok` 初值条件），修复新手副本加载时冒险团目录/活动状态被拒。
+  - **冥域时空/黑色魔物剧情副本**（`0831f4b`）：`Network/Packets.ExtendedRooms.cs` 在 100000976-987 房间剔除同行剧情 NPC（109011571/72/76）、展示假人 63821、事件毒鼠 109009924 及其左右 `Enemies` 计数；`GameServer/SirocoQuestChain.cs` 的 `ExileRange` 补 `8662 → [39,0,698,66,280,180]`（`12217` 本地已有）。`QuestCatalog` 的 12312/12422 虚拟补完成逻辑在 S9A4（1.2/Perfect 版本）中不存在对应实现，未改。
+  - **魔界大战周次数**（`17904e3`）：`CharStore.DungeonCounts.IsFiendWarDungeon` 排除剧情本 5428-5435 与挑战本 100000225-230，只保留 5416-5427/5436-5441/100002670-675 四种真实入场模式。
+  - **个人金库取出槽位**（`17904e3`）：`CharStore.PersonalCargo.PlanPersonalCargo` 在取出方向当请求目标槽超出 `BagRange` 时也回落为可叠加槽/该栏首个空槽（不再直接拒绝）。
+  - **GM 轮询日志降噪**（`95638b5`）：`GmWeb/GmPipeHost.cs` 不再记录 `status/characters/events-status` 成功日志，保留错误与其余操作日志。
+- 已核对但判定不适用的修复（S9A4 采用 1.2/Perfect 的独立实现或无对应功能，不再重复移植）：`085ab40` 刃影之歌新建角色 ID 报名（S9A4 为 `RegisterGrowthCharacter` 下标模型，无 `NewBladeCandidateId` 流程）；`ee74b6f` 文件模式跳过 PG 缓存（S9A4 未调用 `PvfModuleCache.Initialize`）；`6dfd75f` op707 合并未央/赛季限购（S9A4 的未央限购存 `AdventureAccount.PalacePurchases`，707 仅查 NPC 商店，不存在被未央独占）；`17904e3` 其余（频道切换 by-IP 握手、普利昂药水、个人金库内部交换、符文镶嵌字段变体）及 `782dbf1`/`8cf980e`/`cb073ba`（成长加速/成长支援活动模块在 S9A4 缺失）；`423a9c5`/`69df602`/`2fe814a` 的时装孔位染色下发与礼盒材料提示（S9A4 的 `Packets.AvatarRow168` 不带孔位参数、`GiftCatalog` 已注释 `[need material] belongs to purchase` 且无 `MissingMaterial` 异常类型）；`9cae621/9e9b2a8/ddc8dfe/8478377` 选角排序（S9A4 已有 1.2 原生 `RosterOrder`/`case 295`）；`009e856`/`e6ab811`/`bfe5cca`/`9fd0397`/`710145b` 主体为新功能整合（刃影之歌、采矿大亨 V34、GM 掉落、史诗变换、团本翻牌、引导频道、神话词条、克隆外观、服务端更新等）或依赖缺失模块的修复。
+- 验证：`dotnet build Server/DNFServer/DNFServer.csproj -c Release` 0 警告 0 错误；`audit_opcodes.py` A 313 / B 406 / common 272 / A-only 41 全由守卫覆盖 → **MISSING 0**；`dist/服务端/核心/FreshRoot.dll` 已覆盖（39,744,512 B）。
+
+### poemtry 72 个新功能模块迁移批次（2026-12-28）
+
+> 来源：`poemtry-of-elves/src/FreshRoot` 中 S9A4 不存在的 72 个服务端 .cs（即上节「按本次不做 P6/P7」跳过的新功能模块）。
+> 方法：72 文件原样拷入 → 逐文件编译收敛 → 按冲突程度分三类裁决 → 补接线 → 0 警告 0 错误 → 对账/部署/记录。原文件副本与移出文件保存在 `D:/tmp/pm72/`（`src/` = 72 个原文，`deferred/` = 35 个三类文件 + 2 个拉入后同样移出的冒险团依赖），供后续人工审核与增量迁移，不入仓库。
+> 分类口径：**一类** = 文件正文与 poemtry 完全一致、语义无冲突，直接迁入；**二类** = 文件正文或其接入点需改动、或依赖本批新增的共享补丁/兼容层才能成立；**三类** = 依赖 S9A4 缺失的成体系模型/API（或与 S9A4 已有等价实现重复且规模较大），移出并列为待办。
+
+#### 一、一类：直接迁入（31 个，正文与 poemtry 逐字节一致）
+
+- `Game/Systems/`：`ArtifactCloneCN.cs`、`AutogenDungeons.cs`、`AvatarLooks.cs`、`AwakeningFreeSkills.cs`、`Blade2021.cs`、`BladePass2021.cs`、`ClassQuestRules.cs`、`DropControl.cs`、`EpicChange.cs`、`EquipmentCatalog.cs`、`FatiguePotions.cs`、`GameServer.EpicChange.cs`、`GameServer.GrowthBooster.cs`、`GameServer.Pass21.cs`、`GameServer.PrionBuff.cs`、`GrowthDungeonRewards.cs`、`QuestSeries.cs`、`RaidRewardCatalog.cs`、`ServerUpdates.cs`、`SettlementExperience.cs`、`SkillSwitch.cs`、`Summer21.cs`、`TargetedAmplifyBooks.cs`
+- `Persistence/`：`CharStore.Drops.cs`、`CharStore.DungeonEntry.cs`、`CharStore.GrowthBooster.cs`、`CharStore.MythOptions.cs`、`CharStore.PrionPotion.cs`、`CharStore.SpecialRewards.cs`、`CharStore.WisdomBuff.cs`
+- `Resources/`：`SkillBranches.Pvf.cs`
+- 说明：一类仅指文件正文未改；它们引用的 poemtry 侧共享符号（`CharStore.UnlimitedFatigue`、`EpicReplay`、`QuestSnapshot`、`WatcherInfo`、`BladePass2021` 存档字段等）由下列「二类：共享补丁」与「兼容层」提供，因此后续改这些兼容层时需回归这 31 个文件。
+
+#### 二、二类：适配后迁入（6 个改动文件 + 共享补丁 + 4 个兼容层 + 8 个额外依赖）
+
+**1) 文件本身有改动（6 个）**
+
+- `Persistence/CharStore.EpicChange.cs`：`PlanLandMaterial` 的材料枚举 `EpicChangeCatalog.Sand → (int)EpicChangeCatalog.Sand`（S9A4 为 `int`）；`WriteReceivedItems` 返回可空，局部变量声明 `string? state`（消 CS8600）。
+- `Game/Systems/EquipmentEnchant.cs`：去掉与 S9A4 既有 `CharStore.CraftState` 重复的 `GetItemEnchant`（`GetCraftState` 已有）；标题附魔写入改为 S9A4 的打包字段 `TitleEnchant = (uint)titleTable | ((uint)titleOption << 16)`，清空写 `TitleEnchant = 0`（poemtry 为 `TitleTable`/`TitleOption` 两字段）。
+- `Game/Systems/GameServer.PetRename.cs`：补两个本地等价判定 `IsPortableForge(long) => WeaponCraftCN.Furnace(id)`、`OpensConversion(long)`（`AvatarDyes.IsMaterial || MythConversion.Supports || 指定道具 id`），替代 poemtry 缺失的共享表；补 `CharStore.GearSlotsOpen(row, params int[])`（走 S9A4 `LockedInBag`）。
+- `Game/Systems/GameServer.PotFragments.cs`：掉落场景号 `s.StoryParty?.NextScene()` 在 S9A4 不存在 → `scene = (ushort)(1999 + s.GroundDropCounter % 60000)`。
+- `Resources/GiftCatalog.Consumables.cs`：`GiftCatalog.Reward` 第 7 参在 S9A4 是 `byte Forge`（poemtry 为 `int Separate`）→ 构造处 `kind=="equipment"?(byte)separate:(byte)0`，校验 `item.Separate → item.Forge`。
+- `Game/Systems/SeriaDailyQuest.cs`：收尾 N21 改走本批新增 `QuestCatalog.GuidanceOffers(row, Activities)` 二元入口（S9A4 原为一元 `GuidanceOffers(row)`）。
+
+**2) 共享文件补丁（本批对既有文件的改动）**
+
+- `Application/GameSession.cs`：新增 `PetRenameTarget`、`EpicSequence`/`EpicFrame`/`EpicRequests`（史诗请求去重）、`StoryObjectReports`、`SkillSwitchPushed`、`ConquestWake`、`AdventureRegionDay`、`GroundDropCounter`、`PrionBuffShown`、`Tournament` 内部 setter（`SoulTournament` 转发）；移除未用的 `NextRuneChange` 与依赖移出的 `AdventureBattle`。
+- `Persistence/CharStore.cs`：`_startedOnPostgres => PostgresUp`（poemtry 存储模式判定，本仓库本地文件模式恒 false）。
+- `Persistence/CharStore.Season.cs`：`SeasonState` 增 `BladePass2021 BladePass`；`CommitSeasonState(..., int cost = 0)`，`cost != 0` 记 `DIAG season cost unsupported in S9A4 compatible layer` 并拒绝（S9A4 角色 cera 模型不支持赛季扣费）。
+- `Persistence/CharStore.PoemtryCompat.cs` 对应需求：`EpicLocked/EpicSpend`、`UpdateRegisteredGear` 见兼容层。
+- `Game/Systems/BladeSongRestrictions.cs`：`BladeSongGrant(..., int expansion = 0)`，`rangeEnd = expansion > 0 ? Math.Min(range.End, range.Start + 31 + expansion) : range.End`（支持背包扩展后的发放范围）。
+- `Game/Systems/AuctionHouse.cs`：`AuctionMail` 增 `string? DungeonReceipt`（第三方/通行券奖励邮件去重键，可空、旧档不回填）。
+- `Network/Packets.cs`：`AvatarRow168/NewAvatar916/UpdateAvatar14` 增可选 `byte[]? sockets`、`bool locked`；基础体改 156 B，尾部追加 `Block(sockets)+Block(colors 空)+U32 option`，空 sockets 时仍为 168 B（`AvatarLooks` 依赖）。
+- `Resources/QuestCatalog.cs`：新增 `GuidanceOffers(CharRow, ActivityControl)` 一元入口（沿用玩家活动开关，扣除已接受任务）。
+- `Game/Systems/GameServer.cs`（12 处接线）：
+  1. 选角 roster N1588 按 `PrimaryLevelupActivity` 二选一（成长加速 → `GrowthBoosterRosterBody`，否则 `BladeSongRosterBody`），活动 802 激活时追加 `SendPass21(stream, s, Season)`。
+  2. `TownBurstAsync` 末尾 `PublishGrowthBoosterAsync`；活动 802 且当前玩家时 `Pass21Fact(Attendance)` + `DeliverPass21`。
+  3. 活动请求多 case 首部：`op is 680 or 681 && body 前 4 字节 == 802 → Pass21Request`；`368/851/2107` 改为 `HandleAssaultGiftRequestAsync` 未命中后依次 `TryHandleGrowthBoosterRewardAsync`、`HandleBladeSongRewardAsync`。
+  4. `case 272` 改走 `HandleBeadEnchantAsync`（宠物目标内部回委托 `HandlePetBeadAsync`）。
+  5. `HandleUseTicketAsync` 解析后优先 `TryArtifactCloneAsync(..., zero3)`。
+  6. `UpdateBladeSongTownMissionsAsync` 之后：状态变化 → `GrowthBoosterFactAsync`；活动 802 时 `op 16/36/42` → `Pass21Fact(Fatigue)`、`op 63 && Phase=="Town"` → `Pass21Fact(Shop)`。
+  7. 结算段 `RecordBladeSongClear` 之后：`GrowthBoosterFactAsync(dungeon, raid)`；活动 802 且命中 `SeasonRecommended` → `Pass21Fact(RecommendedClear)`。
+  8. 普通故事掉落分支 `RollPotFragment(s, sid, loot, ...)`。
+  9. `HandleBladeSongRequestAsync` 首部 `f[0] == 609 → HandleEpicChangeRequestAsync`。
+- `Game/Systems/GameServer.FestivalRoutes.cs`：`id == 802 → Pass21Request`；`368/851/2107 → TryHandleGrowthBoosterRequestAsync` 未命中再 `HandleBladeSongRequestAsync`。
+- `Game/Systems/GameServer.DungeonRewards.cs`：地面死亡掉落改 `GroundDeathWithPot(s, (ushort)actor, 0, drops)`（智慧之石地面掉落）。
+- `Game/Systems/EventSkillUseCN.cs`：`RecordEventSkillAsync` 在 `skill==0` 返回后加 `GrowthBoosterFactAsync(cast: skill)`。
+
+**3) 新增兼容层（不覆盖既有实现，集中承载 poemtry 缺失的共享 helper）**
+
+- `Persistence/CharStore.PoemtryCompat.cs`：`UnlimitedFatigue/SetUnlimitedFatigue/UnlimitedEntries/ApplyFatigueCost`；`WisdomStoneIds/IsWisdomStone`；`EpicLocked`、`EpicSpend`（史诗操作扣料，走 `CharStore` 背包计划）；`UpdateRegisteredGear(row, state, slot, item)`（同步技能切换注册装备）；**重载** `RecordEpicHuntKill(CharRow?, uint dungeonId, uint monsterCode, int difficulty, string fact, bool solo, uint objectQuest = 0)`（系列任务走 `QuestSeries.Catalog/Match`；`fact=="kill" && objectQuest==0` 回落 S9A4 原 6 参实现；`objectQuest!=0` 原样返回）。
+- `Game/Systems/GameServer.PoemtryCompat.cs`：`SyncCommonInventoryAsync`；`WatcherInfo(GameSession)`（读 `GetSeason(Account).WatcherGauge`，钳 0..300000）；`EpicReplay/RememberEpic`（用 `s.EpicRequests`/`s.EpicFrame` 去重）；`QuestSnapshot(s, row, town=0, area=0)`（走 `QuestCatalog.Completed(row, 区域解锁, 道路阶段)`）；`QueueThirdMail(st, row, key, sender, title, items, gold=0)`（用 `AuctionMail.DungeonReceipt` 去重，附件上限 10，`SaveAuctionState`）。
+- `Network/Packets.PoemtryCompat.cs`：`TrainingRoomDungeon/TrainingRoomMap/IsTrainingRoom`；`ActorAvatarRowLength`；`HasNativeDungeonRooms`；`HasCuratedRoom`；`VariousBuff473/474`。
+- `Game/Systems/DungeonRewards.PoemtryCompat.cs`：`NewQuality()`（`CharStore.EncodeQuality(Random 0..100)`）、`ResolveWisdomWeight`、`ValidateWisdomRates`。
+
+**4) 额外拉入的 poemtry 依赖文件（8 个，不在 72 清单内，被在树文件直接引用）**
+
+`Game/Systems/GrowthBoosterCatalog.cs`、`SpecialRewardCatalog.cs`、`SpecialRewardCatalog.Pvf.cs`、`NamedMonsterCatalog.cs`、`EquipmentEnchant.Pvf.cs`、`TitleEnchant.cs`、`Network/SkillSwitchPackets.cs`、`Network/Packets.StoryCast.cs`。
+（`AdventureConquest.cs`、`AdventureTraining.cs` 曾拉入，后随依赖文件一并移出至 `deferred/`。）
+
+#### 三、三类：冲突较大，移出待人工审核（35 个，均在 `D:/tmp/pm72/deferred/`）
+
+**A. 依赖 S9A4 缺失的成体系模型/服务端 API（29 个）**
+
+| 文件 | 阻塞原因（缺失符号/模型） |
+| --- | --- |
+| `AdventureEconomy.cs`、`AdventureCampaign.cs`（另 `AdventureConquest.cs`/`AdventureTraining.cs` 为拉入依赖） | 冒险团经济/战役框架：`AdventureLedger`/`AdventureRules`/`FileDb.AdventureLedgers`、Gabriel 系、`SixPeers`、`AdventureRun`；S9A4 无该账本 |
+| `GuildRewards.cs` | 新公会模型字段 `CrystalCraftEndsAt`/`GuildCoin`/`WeeklyContribution`（S9A4 为 P5 简化公会模型，不恢复旧模型） |
+| `GameServer.CashShopCart.cs` | `Wallet53`/`CashCouponCatalog`/`MileageShop`/`PremiumContracts.TryResolveContractItem` |
+| `GameServer.Third.cs` | Hope 系列：`ClaimHopeCard`/`SaveHopeGroup`/`PlanHopeEntry`/`ThirdObjects`/`OperationHope.Run.*` |
+| `GameServer.SummerNative.cs` | Stella 系列：`StellaEncounter/Owner/Viewer/Show/Run`、`HandleDaphneBuyAsync` |
+| `GameServer.FestivalNative.cs` | `GameServer.Festival.*`、`MineLoginMs`、`MineZone.Hourly` |
+| `GameServer.Season.cs` | `GameSession.Season`/`JewelExpUntil`/`DestinyEntry`、`DestinyRules`、`SeasonRun`、`Festival.Milestone/Explore/Bump/Tiger` |
+| `FifthItems.cs` | `AdventureAccount.Data`、`NeoActionAsync`/`JarWindowAsync`/`PrivilegeAsync`/`SendCareerStateAsync`/`RouteTrialAsync`/`PublishChallengesAsync`/`ExpeditionSupplyAsync`/`ExpeditionSpeechAsync`/`ResetPit`/`ChallengeProgress`/`BlockMemo` |
+| `GameServer.GrowthEventItems.cs` | `UseInventoryExpansionTicket`/`UseSilverCargoTool`/`RestoreAutomaticAwakening`/`SkillInfoFor` |
+| `RuneWorkshop.cs` | `TalismanWorn14All`/`RefreshRuneSkillsAsync` |
+| `GameServer.ConsumableBoxes.cs` | `GiftCatalog.Plan.GoldDelta`/`DeferredItems`/`Craft`/`IsDropGear` |
+| `GameServer.Blade2021.cs` | `Blade21Settled`/`SendBladeSongInfoAsync(refreshRoad)` |
+| `GameServer.BladeTravel.cs` | `VisibilityPacket`（3 参）/`IsNeoChannel`/`Completed`（4 参） |
+| `GameServer.QuestSettlement.cs` | `ProjectCompletionTicketsAsync(awakeningCompleted, ...)`、`ExpertJobs.Info` |
+| `GrowthCapsules.cs`、`GrowthCapsules.Pvf.cs`、`GameServer.GrowthCapsules.cs` | 成长胶囊整组：依赖上述多套缺失模块（冒险团/活动/通行证） |
+| `CharStore.Epic.cs`、`GameServer.Epic.cs` | S9A4 史诗碎片存 `AdventureAccount.EpicPieces`（poemtry 走 `FileDb.EpicPieces`）；`FinishCargoMove` 缺失 |
+| `CharStore.CashCoupon.cs` | `SaveMileagePurchase`、`CommitPremiumGift`（5 参）；`BladeSongGrant(5)` 已就绪但其余仍缺 |
+| `CharStore.RaidEntry.cs` | `PlanOzmaEntry`/`PlanPreyEntry`/`PlanSiroccoRaidEntry`/`PlanCosmoFiendEntry`/`PlanSpendItem`/`OzmaRun.EntryCostItemGuide` |
+| `GameServer.StoryQuestObjects.cs` | `PremiumActive`、`PremiumContracts.GrowthType`、`QuestHelperSlot`、`LayerSceneConfirmed`/`LayerBossConfirmed`、`RecordEpicHuntKill(4)` |
+| `GameServer.Trials.cs` | 试炼框架整体缺失 |
+| `GameServer.RaidLink.cs`、`GameServer.RaidSettlement.cs`、`GameServer.SiroccoDraw.cs` | `ModernRun`、`AntonPackets.Seat` 等现代团本框架 |
+| `MiningV34.cs` | 与 S9A4 既有 `FestivalWorkshop.cs` 重叠，需人工裁决 |
+| `CharStore.TalismanBoxes.Pvf.cs` | 与 S9A4 `RuneBook` 重叠，需人工裁决 |
+
+**B. 与 S9A4 已有等价实现重复（6 个）**
+
+| 文件 | S9A4 既有等价实现 |
+| --- | --- |
+| `GameServer.WatcherBox.cs`、`WatcherBoxCatalog.cs` | `GameServer.WatcherGauge.cs`、`GuidanceItems`、`OpenWatcherBox`（已接线） |
+| `AvatarConversionCN.cs`、`GameServer.AvatarConversion.cs` | `GameServer.NativeAvatarForms.cs` 的 `HandleCloneAvatarFormAsync` |
+| `CharStore.RosterLayout.cs`、`GameServer.RosterLayout.cs` | 1.2 原生 `RosterOrder.cs` + `case 295 → MoveRosterAsync`（已接线） |
+
+**C. 重复但保留在树内（仅作 helper 承载，入口未分发）**
+
+- `Game/Systems/SkillSwitch.cs` + `Network/SkillSwitchPackets.cs`：两文件与 S9A4 既有 `GameServer.SkillSwitch.cs`（`SetSwitchAsync`/`SendSwitchInventoryAsync`，`skill_switch_cn` 键）属两套模型（本文件为 `skill_switch` 键 + `ApplySkillSwitch`/`ProjectSkillSwitch`/`WithSkillSwitch`）。因 `ArtifactCloneCN.cs`、`EquipmentEnchant.cs`、`CharStore.PoemtryCompat.cs`、`GameServer.GrowthBooster.cs` 直接依赖其 helper（`ProjectSkillSwitch`/`WithSkillSwitch`/`SendSelfActorAsync`），本轮保留在树内；其中 `HandleSkillSwitchAsync` **不接线**，`case 1421` 仍由 S9A4 现行 `SetSwitchAsync` 处理。后续裁决时需二选一并回归上述 4 个调用方。
+
+#### 四、验证记录
+
+- 编译：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` → **0 警告 0 错误**（日志 `D:/tmp/pm72/build_p83.log`）。
+- 对账：`python Tools/OpcodeAudit/audit_opcodes.py` → `A only: 41 (B guard covered: 41 -> MISSING: 0)`；`A only .cs: 108`、`B only .cs: 635`。
+- 部署：`Server/DNFServer/bin/Release/net10.0/FreshRoot.dll` 已覆盖 `dist/服务端/核心/FreshRoot.dll`。
+- 文件统计：本批新增未跟踪文件 49 个 = 在树迁移 37 + 额外依赖 8 + 兼容层 4；`git status` 另有 27 个已修改文件（含 `opcode-audit.json/.txt` 与上节 poemtry 同步批次的改动）。
+
+#### 五、后续增量迁移指引
+
+- 恢复三类文件时先补被依赖方而非本体，建议的解除顺序：① S9A4 已有但缺字段的 `SeasonState`/`GameSession` 字段（`Season`/`JewelExpUntil` 等）→ 解 `GameServer.Season.cs`/`FestivalNative.cs`；② Hope 系列（`GameServer.Third.cs`、`FifthItems.cs`）与 `AdventureLedger` 框架（冒险团 4 文件）→ 解 `GrowthCapsules` 组；③ Stella（`SummerNative.cs`）；④ 现代团本框架（`ModernRun`/`AntonPackets.Seat`）→ 解 `RaidLink/RaidSettlement/SiroccoDraw/Trials`；⑤ 最后处理重叠项（`WatcherBox`/`AvatarConversion`/`RosterLayout` 重复实现、`MiningV34`、`TalismanBoxes.Pvf`、`SkillSwitch`）并做人工裁决。
+- 兼容层符号均集中在 4 个 `*.PoemtryCompat.cs`，增量迁移时若 S9A4 自身补齐同名实现，应删除对应 compat 成员并重编，避免双实现歧义。
+- 本次未做（维持既有决定）：P6 其余 11 个前置路由入口与团本/剧情 opcode；P7 同名 opcode 对齐；启动器/客户端侧无改动。
+
+### 三类模块在树内收敛批次（2026-12-28 第二轮：编译 0 警告 0 错误，交接项收尾）
+
+> 范围：上节「三类 A：依赖 S9A4 缺失模型/API 的 29 个文件」+「B：与 S9A4 已有实现重复的 6 个文件（放弃迁移）」。
+> 方法：按用户要求**弃用 autoloop**（`D:/tmp/pm72/autoloop*.py` 停用，`Server/DNFServer/Game/PoemtryDeps/` 的试挂目录已删除，备份在 `D:/tmp/pm72/poemtrydeps_autoloop_bak`），回到「逐条读 poemtry 源码 → 写兼容 partial → 定点脚本落盘 → 构建看错」的人工闭环，每轮脚本 `D:/tmp/pm72/fix_0NN.py`（`replace/replace_re/sub_once`，见 `pedit.py`）。
+> 编译日志序列（均 `dotnet build Server/DNFServer/DNFServer.csproj -c Release ...`）：`build_manual_011` 59 错 → `012` 42 错 → `013` 1 错（CS0102 重复常量）→ `014` 23 错 → `015` 8 错 → `016` **0 错 14 警告**（本轮止点）。
+
+#### 一、本轮新增文件（11 个；全部为新增类型/兼容 partial，不改既有语义）
+
+| 文件 | 职责 |
+| --- | --- |
+| `Resources/DanjinJarCatalog.cs` | 土罐袖珍罐权重表与 `Roll/WeightedIndex`（poemtry 同名类原样，Notebook/Key/Jar=490711013/014/015） |
+| `Persistence/CharStore.PoemtryCompat2.cs` | `SetCera(4参)`、`SaveBattlePassCapsule`、`GetStoredSkills`、`SkillLearningLevel`、`RestoreAutomaticAwakening`、`FinishCargoMove`、`ChargeGuide`、`BlockMemo`、`SpendExpeditionHorn`、`PaySupply`、`OpenJarWindow`、`IsPvfAccountMaterial`、`RecordEpicHuntKill` 两个 4 参重载 |
+| `Game/Systems/PremiumContracts.PoemtryCompat.cs` | 权益常量（`ConquerorType/SkillMasterType/GrowthType`、`ServiceRules`、`QuestHelperSlot=2/AutoRepairSlot=6/SevenBuffSlot=3/HpMpSlot=4`、`ServiceKey`、`TryResolveContractItem`、`IsPremiumType/IsServiceKey`）+ `GameServer.PremiumActive(s,type,now)` |
+| `Game/Systems/PoemtryQuestCompat.cs` | `EpicQuests.HuntProgressBits`、`ExpertJobs.Info`、`BloodAltar.Route()` |
+| `Game/Systems/ActivityControl.PoemtryCompat.cs` | `VisibilityPacket(row, bladeTownGuide, showLevelup)`（复用 `ReadVisibility/OfficialFullRecords/WriteActivity03Parameters`，按 poemtry 规则加减 851/485/2603） |
+| `Resources/QuestCatalog.PoemtryCompat.cs` | `NamelessWarpFlag=29998` + `Completed(row,town,area,showNameless)`（复制 `EffectiveCompleted`，置/清无名传送位） |
+| `Game/Systems/GameServer.SkillCompat.cs` | `SkillMasterForDisplay(s)`、`SkillInfoFor(s,town,sp?,tp?)`（技能树双页快照 / 普通 op19） |
+| `Persistence/CharStore.SkillCompat.cs` | `SkillsForDisplay(row,skillMaster,inactive)`、`GetSkillTreeSnapshots(row,bool)`、`GetInactiveSkillTreeClient(row,bool)` |
+| `Game/Systems/NpcShopPackets.Compat.cs` | `Packets.AccountMaterialInventory44(row)`（op13 list44 账号材料，虚拟槽 0..23） |
+| `Game/Systems/GameServer.AeternaCompat.cs` | `ExpeditionSpeechAsync`、`ExpeditionSupplyAsync`、`SendCareerStateAsync`、`SendBasketResultsAsync`、`RefreshTownSkillsAsync`、`RefreshRuneSkillsAsync`、`TalismanEmptyRow`、`TalismanWorn14All`、`SendDungeonGearAsync`、`RestoreAppearanceAsync`、`SyncAccountMaterialsAsync`、`JarWindowAsync`、`SyncOzmaMeterAsync`、`BladeLoginEligible` |
+| `Game/Systems/GameServer.WeeklyCompat.cs` | `WeeklyMissionView(s,row,FreshRoot.WeeklyFacts)`（225B op2110，0914 规则表 `WeeklyRules`） |
+
+#### 二、本轮对既有文件的改动（逐项，均为签名放宽 / 加可选参数 / 补分支，原路径默认不变）
+
+- `Application/GameSession.cs`：新增 `NextHorn`（喇叭 3s 节流）。
+- `Application/GameSession.PoemtryFields.cs`：追加 `PrivilegePassView`、`SkillMasterRefreshAt`、`HpMpRecoveryUsedRun`、`LastAccountMaterial44`（后两者当前仅声明未接线，故有 CS0649 警告）。
+- `Persistence/CharStore.BattlePass.cs`：`SaveBattlePass(..., bool capsule=false)`。
+- `Game/Systems/AeternaCN.Run.cs`：`AeternaCN.View` 增 `PendingSlot`/`PendingOwner`/`PendingAdmission`（poemtry 变身预览收据字段；`View` 为带主构造函数的 partial，只能在原声明处加）。
+- `Game/Systems/GameServer.CompletionTickets.cs`：`ProjectCompletionTicketsAsync` 第 4 参由 `bool login` 改为 `awakeningCompleted=false, finishedQuest=0, earnedExp=0`（S9A4 侧无任何 `login:` 调用方）；新增「觉醒/转职结算」ACK34 kind2 分支（带 `finishedQuest`/`earnedExp` 与两套技能页），与原 `terminal` 分支互斥（`else if`）。
+- `Game/Systems/GameServer.BladeSong.cs`：
+  - 新增 `BladeInfo1589(participating, claimed, hideGuide, value, records, chapters, started)`（43+6×count 变长版）；
+  - `SendBladeSongInfoAsync(..., bool refreshRoad=false)`：1589 改用 `BladeInfo1589`（`Blade2021.Enabled && (refreshRoad || 城镇) && Lv≥100` 时带积分/道路节点/章节），2085 在 `Blade2021.Enabled` 时改走 `Blade2021.Packet`，城镇且活动 62006 开启时追加 `SyncTigerBlade` + op2152 `Packets.TigerPanel`；
+  - `RefreshBladeSongProgress(..., int actionMission=0, int cast=0)`：`use awakening skill` 允许按 `cast==(条件==2?297:300)` 计（与 `mission.Id==actionMission` 并存）。
+- `Game/Systems/Festival.cs`：新增 `SyncTigerBlade(st, journal)`（`fest/tiger-blade-disjoint`=Counts[20]、`-clears`=Counts[2]、`-level`=Level）；`TigerProgress` 的 i=2/5/8 三项在 `Blade2021.Enabled` 时改用 `tiger-blade-*` 键。
+- `Game/Systems/GameServer.FestivalPanels.cs`：`PublishFestivalPanelsAsync` 发 2152 前 `SyncTigerBlade`；2093 增 `BladeLoginEligible(s.Selected)` 门控；`FestivalPanelActionAsync` 的 `op==1949` 前 `SyncTigerBlade`。
+- `Game/Systems/GameServer.MedalDaphne.cs`：`HandleDaphneBuyAsync(..., ushort responseOp=21)`，3 处 `SendAsync(1,21,…)` 改为 `1,responseOp`（`SummerNative.cs:99` 传 296）。
+- `Game/Systems/QuestCollectionDrops.cs`：`GrantQuestCollections(..., bool? growthActive=null, bool? helperActive=null)`；`PlanQuestCollections` 同步加两个 `bool?`，`contract ??= growthActive ?? GrowthContractActive(expected)`、`helper ??= helperActive ?? QuestHelperActive(...)`（默认 `null` 保持 S9A4 原判据；注意**不能**用非空 `bool` 默认参数，否则会把成长契约/任务助手全关）。
+- 其余更早几轮（`fix_010`–`fix_013`）改的既有文件：`CharStore.BattlePass.cs`、`CharStore.PoemtryCompat.cs`（`RecordEpicHuntKill` 7 参、`UpdateRegisteredGear`、`UnlimitedFatigue/Entries`、`ApplyFatigueCost`、`WisdomStoneIds(+10319281)`）、`Resources/CashShopCatalog.cs`（`Offer(..., int Gold=0)`）、`Network/Packets.cs`（`CeraWallet53(long,int happyTokens=0)`）、`Game/Systems/TrialRooms.cs`（`ExtendedRoom`）、`FifthItems.cs:120`（`ActivitySwitches`）、`GameServer.NeoDimension.PoemtryCompat.cs`、`GameServer.RaidClock.cs:47`、`GameServer.Weekly.cs:155`、`GameServer.CashShopCart.cs:82/478`、`GameServer.SummerNative.cs:52`、`GameServer.Privilege.cs:104/148-155`、`GameServer.Third.cs:185/207`、`Game/Systems/PremiumContracts.cs`（`Extend` 用 `TryResolveContractItem`、`CommitPremiumGift(..., int cost=0, bool kingPack=false)`+`ApplyOrder`）、`GameServer.Epic.cs:33`。
+
+#### 三、本轮关键裁决（后续增量迁移前必读）
+
+1. **不迁 poemtry `OzmaSanity.cs` 的并列 `Meter` 体系**：S9A4 已有更完整的 `GameWorld/OzmaRun.Sanity.cs`（`Gauge`/`_gauges`/`SanityDelivery`/`LoadSanity`/`ReportSanity`/`SanityCoin`/`SanitySupport`/`ArriveCamp`/`RecoverInCamp`/`SanityPacket` 与 `GameServer.OzmaSanity.cs` 的 `PublishSanityAsync`/`CampSanityAsync`）。`SyncOzmaMeterAsync` 写成**适配器**：`enter→LoadSanity`、`report→ReportSanity`、`camp→ArriveCamp`、`coin→SanityCoin`、`expand/heal→SanitySupport`、`tick→no-op`（S9A4 营地回血由 `CampSanityAsync` 周期处理）。
+2. **`FifthItems.RouteFifthAsync` 在 S9A4 是死代码**：全仓库无调用点，S9A4 现行入口在 `GameServer.cs:3239`（211/212 直接调 `SelectExpeditionDisguiseAsync`/`ClearExpeditionDisguiseAsync`）、`GameServer.cs:1862`（op44 补给走 `UseExpeditionSupplyAsync`）。**最终裁决为维持不接线**（逐 op 依据见下节「RouteFifthAsync 接线裁决」）；本轮补的 `ExpeditionSpeechAsync`/`ExpeditionSupplyAsync`/`JarWindowAsync`/`SendCareerStateAsync` 仅作兼容依赖保留。
+3. **变身药水存两套流程**：S9A4 现行 `UseExpeditionSupplyAsync` 在使用时立即扣道具并写 `view.PendingDisguise`（无 `PendingOwner`），`SelectExpeditionDisguiseAsync` 只做 `Pick` 置 `CurrentDisguise`；poemtry 新流程是先 `SendAsync(1,44,[1,..body[..11]])` 预览留道具、`Select` 里才 `PaySupply`。本轮**保留 S9A4 现行语义未改**，两套不可同时挂到同一 op44/211 链路，接线前需二选一。
+4. **`WeeklyFacts` 有两个同名类型**：`FreshRoot.WeeklyFacts`（顶层，`RecordWeek` 用，`WeeklyRules` 计分）与 `GameServer.WeeklyFacts`（内嵌，1.2 版 `WeeklyWindow` 用，`FestivalRules` 计分）。本轮只加 `WeeklyMissionView` 的 `FreshRoot.WeeklyFacts` 重载，两个实现并存。
+5. **技能契约 +5 的两处来源**：S9A4 展示层是 `_store.DisplaySkills(row, duel)`（内部读 `PremiumExpirations`）；新增 `SkillMasterForDisplay` 读 `GameSession.PremiumDeadlines`，两处口径不同源属既有状态，后续需统一前勿删任一。
+6. **`CrystalType` 已存在于 `PremiumContracts.cs:4`**：兼容层只补 `ConquerorType=22/SkillMasterType=27/GrowthType=84`，不要把 97 再写一遍（否则 CS0102）。兼容层残留 `GrowthUnused = 0;` 占位常量（可删）。
+
+#### 四、RouteFifthAsync 接线裁决（逐 op）
+
+**结论：`FifthItems.RouteFifthAsync` 不接入 S9A4 分发。** 下表中的每个 op 在 S9A4 都已有现行入口（前置路由或主 switch）；接入会造成同一 op 双入口并与 S9A4 后续修正冲突。`BlockMemo`、`RosterImages`、`ChallengeProgress/ReceiveChallenges/ChallengePacket`、`NeoActionAsync`、`RouteTrialAsync` 等 poemtry 平行实现仅作为树内模块的兼容依赖保留，不改变现网行为。
+
+| op | poemtry `RouteFifthAsync` | S9A4 现行入口 | 裁决 |
+| --- | --- | --- | --- |
+| 17 / 416（`body[0]==77`） | `ExpeditionSpeechAsync`（仅 op17，无失败反馈） | `GameServer.cs` 前置路由 → `SendHornSpeechAsync`（`GameServer.AeternaHorn.cs`：17/416、永恒大陆判定、内容校验、5s 去重、喊话屏蔽、喇叭堆叠刷新） | 保留 S9A4 |
+| 1530 | `BlockMemo`（黑名单分组/备注） | `case 1530 → EditSocialBlocksAsync`（`GameServer.Social.cs`，Group/Note 写入与 `BlockListPacket` 回包） | 保留 S9A4 |
+| 1937 | `ChooseDanjinEpicAsync`（带 replay 门） | `case 1937 → ChooseDanjinEpicAsync`（已接线） | 保留 S9A4 |
+| 1938–1942 | `NeoActionAsync`（`AdventureLedger.Dimension` 平行账本） | `case → HandleNeoAsync`（`GameServer.NeoDimension.cs`，`FestivalOperationAsync`/`_file.Festivals.Neo` + 频道/城镇校验） | 保留 S9A4（两套次元账本互斥） |
+| 16 / 37 / 39 / 45 / 46 / 255 / 258 / 317 / 449 / 450 等 | `RouteTrialAsync`（`StartTrial`/`TrialActive`） | `case 16`、`case 39/45/46/255/258/317/449/450` → S9A4 原生 Abaddon / Grief / Gathering / Altar / Tournament 入口 | 保留 S9A4 |
+| 211 / 212 | `SelectExpeditionDisguiseAsync` / `ClearExpeditionDisguiseAsync`（`ExpeditionChannel` 门） | `case 211 → SelectExpeditionDisguiseAsync`、`case 212 → ClearExpeditionDisguiseAsync`（方法内部已校验 `ExpeditionChannel`/`ExpeditionView`） | 保留 S9A4（op44 变身药水同样保留 S9A4「使用时扣除」语义，不切到 poemtry 预览流程） |
+| 1956 | `JarWindowAsync` | `case 1956 → HandleDanjinJarAsync`（`GameServer.DanjinExchange.cs`） | 保留 S9A4 |
+| 1723 | `ChallengeProgress(category)` + `PublishChallengesAsync`（`AdventureLedger.Challenges`） | `case 1723 → HandleFeaturedChallengeAsync`（`GameServer.AdventureChallenges.cs`，`SetFeaturedChallenge` + `ShareChallengesAsync`） | 保留 S9A4 |
+| 1632 / 1633 / 1769 | `PrivilegeAsync`（活动 2484 新面板） | `case 1632/1633/1769 → ReceivePrivilegeAsync/TravelPrivilegeAsync/RentPrivilegeAsync`（`GameServer.FestivalPrivilege.cs`/`PrivilegeRentals.cs`，节日特权面板模型） | 保留 S9A4 |
+| 1724 | `RosterImages`（`AdventureLedger.Backgrounds`） | `case 1724 → SelectRosterImageAsync`（`GameServer.DestinyBackground.cs`，`Festivals[account].RosterImage` 背景模型） | 保留 S9A4 |
+| 494 | `UseCareerBook` + `SendCareerStateAsync` | `case 494 → UseCareerBookAsync`（`GameServer.NeoCareer.cs`，含 `SendQuestInventoryChangesAsync`/`SendQuestCharacterStateAsync`/`SendSwitchInventoryAsync`） | 保留 S9A4 |
+| 44 / 507 | `ConsumeFifth`/`HatchEgg`/`Managed` 物品 | `case 44 → HandleUseStackableAsync`（`UseStoryBookAsync`、`UseExpeditionSupplyAsync`、`OpenNeoRelicAsync`、`ShowCareerBookAsync`、`UseDestinyImageAsync` 等分支）；`case 507 → UseExpeditionEssenceAsync`/`UseEmoteAsync`/`HandleUseTicketAsync`（含 `HandleStoryBookActionAsync`、`UseDestinyImageAsync`） | 保留 S9A4 |
+
+#### 五、验证与收尾结果
+
+- 构建：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false --no-incremental` → **0 警告 0 错误**。交接点遗留的 14 条警告已清零：`GameServer.Adventure.PoemtryCompat.cs`（`Profile` 返回可空、`groupName` 可空、`session.Selected` 与 `p.Stream` 判空）与 `GameServer.AdventureChallenges.PoemtryCompat.cs`（`clear`/`account` 可空、`ReceiveChallenges` 返回可空、目标账号为空时提前返回）按可空标注修正；`GameSession.PoemtryFields.cs` 删除当前无引用且未赋值的 `SkillMasterRefreshAt`、`HpMpRecoveryUsedRun`（随未迁移的权益 API 一起后补），`PrivilegePassView`（`GameServer.Privilege.cs`）与 `LastAccountMaterial44`（`GameServer.AeternaCompat.cs`）已有赋值方。
+- 对账：`python Tools/OpcodeAudit/audit_opcodes.py` → **A 313 / B 406 / common 272 / A-only 41 全由 `TryGuildAsync` 守卫覆盖 → MISSING 0**；A-only `.cs` 58、B-only `.cs` 662；**A-only 资源 0**（`opcode-audit.json/.txt` 已更新）。
+- 资源补齐：`Resources/blade2021.json`（`Blade2021.cs` 从 `AppContext.BaseDirectory` 读取；csproj 排除嵌入并按 `Content` 复制到输出根）、`Resources/consumable-rewards.json.gz`、`Resources/quest-dungeons.json.gz`、`Resources/rune-upgrades.json.gz`（`Resources\*.json.gz` 嵌入，程序集内已确认 3 个逻辑名存在）。
+- 部署：`dist/服务端/核心/FreshRoot.dll`（40,891,904 B）与 `dist/服务端/核心/blade2021.json` 已覆盖为新构建；`FreshRoot.exe`/`deps.json`/`runtimeconfig.json`/`Npgsql.dll` 与构建输出哈希一致，未改动。部署时无服务端进程运行。
+- 离线自检（临时 root）：24/27 通过（gift、growth、convenience、party、quest、consumable、auction、stack-merge、account-cargo、epic-book、power-object、channel、pet、duel-data、login、friend、chat、duel、awakening、announcement、classic-hell、pickup-broadcast、auto-pickup、perks）；`save-selftest`、`dungeon-log-selftest`（`File.ReadAllText` 读取仍被日志写入器占用的 `server.log`）与 `soul-crystal-selftest`（`migrate-cube`）用部署前的旧 `dist` DLL 重跑结果相同，为既有问题、非本轮回归。
+- 未做：实机登录 + 进城 + 副本验收（由用户执行）。
+
+#### 六、后续待办
+
+1. 补齐尚未迁移的 poemtry 权益/服务端 API（当前无调用方，未写）：`CharStore.GetServiceUsage/WithServiceUsage/CommitState/IncrementServiceUsage/UseContractItem`、`GameServer.ServiceUsageFor/PublishPremiumContractsAsync/HandleCharacterServiceRequestAsync/GetPcRoomState/_pcRoomClaimed`、`Packets.PremiumServicesSnapshot`、`ExpireSkillMaster`、`CommitPremiumGift` 的 Postgres `DebitInTransaction` 分支；补齐时恢复 `GameSession` 的 `SkillMasterRefreshAt`/`HpMpRecoveryUsedRun`。
+2. 之前「B：6 个重复实现」仍未迁（`GameServer.WatcherBox`/`WatcherBoxCatalog`、`AvatarConversionCN`/`GameServer.AvatarConversion`、`CharStore.RosterLayout`/`GameServer.RosterLayout`），沿用既有结论放弃。
+3. 保持不变：P6 其余部分、P7 同名 opcode 对齐、启动器迁移、P5 旧公会模型均不做。

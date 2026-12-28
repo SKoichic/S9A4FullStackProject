@@ -45,7 +45,7 @@ internal static class GriefTowerCN
         }
     }
 
-    internal sealed class Run(CharRow row,State entry)
+    internal sealed partial class Run(CharRow row,State entry)
     {
         internal readonly State Start=entry;
         internal readonly int Character=row.Id;

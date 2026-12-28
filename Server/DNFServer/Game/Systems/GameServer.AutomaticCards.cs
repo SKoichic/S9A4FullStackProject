@@ -4,7 +4,7 @@ namespace FreshRoot;
 // 一个队伍共用一个 SettlementCardRound（成员、每人奖励、谁翻了哪张、截止时间）。
 // 某人翻了一张牌（手动 op71 / 超时自动翻 / 离开结算时补翻），都要立刻把“谁翻了哪张”
 // 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
-public sealed class SettlementCardRound {
+public sealed partial class SettlementCardRound {
  internal Dictionary<int,(uint Item,uint Count)[]>? DisplayItems(
      Func<GameSession,(uint Item,uint Count)[]> select,bool skipEmpty=false)
  {

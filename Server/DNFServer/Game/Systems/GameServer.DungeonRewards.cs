@@ -29,7 +29,7 @@ public sealed partial class GameServer {
   }
   foreach (var drop in drops) s.GroundDrops.Add(drop.Key,drop);
   s.WisdomLootGranted=true;
-  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,drops),"wisdom-ground38");
+  await SendAsync(stream,s,0,38,GroundDeathWithPot(s,(ushort)actor,0,drops),"wisdom-ground38");
   return true;
  }
  private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){

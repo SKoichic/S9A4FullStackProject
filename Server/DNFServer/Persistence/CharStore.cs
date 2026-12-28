@@ -31,7 +31,7 @@ public sealed partial class CharStore
 	private static StateView ReadState(string state) =>
 		StateViews.GetValue(state, static text => new StateView(text));
 
-	private sealed class FileDb
+	private sealed partial class FileDb
 	{
         // The caller holds _gate and copies every collection it will edit.
         // CharRow is immutable. Unchanged account data is shared read-only.
@@ -149,6 +149,8 @@ public sealed partial class CharStore
 
 	// The single-player build always keeps the active save in the selected local root.
 	public bool PostgresUp { get; private set; } = false;
+	// 兼容 poemtry 新模块的启动期存储模式判定；本仓库始终为本地文件存储。
+	private bool _startedOnPostgres => PostgresUp;
 	public string StateDir => Path.GetDirectoryName(_filePath) ?? ".";
 	public string Backend => "local-file";
 

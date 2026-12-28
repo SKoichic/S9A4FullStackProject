@@ -40,11 +40,17 @@ public sealed partial class GameServer
             return;
         }
         uint id=BitConverter.ToUInt32(body,0);
+        if (id==802)
+        {
+            await Pass21Request(stream,s,681,body);
+            return;
+        }
         // Selection occurs before CurrentPlayer can succeed. Do not apply
         // in-town guards to the existing growth-character selection.
         if (id is 368 or 851 or 2107)
         {
-            await HandleBladeSongRequestAsync(stream,s,body);
+            if (!await TryHandleGrowthBoosterRequestAsync(stream,s,body))
+                await HandleBladeSongRequestAsync(stream,s,body);
             return;
         }
         if (!CurrentPlayer(s))

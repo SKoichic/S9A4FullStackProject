@@ -4,6 +4,12 @@ using System.Linq;
 
 namespace FreshRoot;
 
+internal sealed partial class AdventureLedger
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AradGabrielState? Gabriel {get;set;}
+}
+
 internal sealed class AradGabrielState
 {
     public int Day { get; set; } = -1;

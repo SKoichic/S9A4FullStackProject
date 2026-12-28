@@ -54,7 +54,7 @@ internal static partial class LostLandCN
         internal bool TowerOpen { get;private set; }
         internal uint TowerFrom { get;private set; }
         internal WarpRequest? Pending { get;private set; }
-        internal sealed record Spawn(byte[] Request,ushort First,byte Count,uint Code,ushort Level);
+        internal sealed partial record Spawn(byte[] Request,ushort First,byte Count,uint Code,ushort Level);
         private readonly Dictionary<uint,Spawn> waves=new();
         private readonly HashSet<uint> retired=new();
         private readonly Dictionary<uint,long[]> timers=new();

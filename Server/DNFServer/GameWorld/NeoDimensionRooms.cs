@@ -14,7 +14,7 @@ internal static partial class NeoDimensionCN
     internal static Cell Room(uint map) => Rooms.Single(x=>x.Map==map);
     internal static int FirstActor(uint map) => 402+Array.FindIndex(Rooms,x=>x.Map==map)*32;
 
-    internal sealed class Run(Maze source,int stage,CharRow owner,int rating,int day)
+    internal sealed partial class Run(Maze source,int stage,CharRow owner,int rating,int day)
     {
         internal Maze Source {get;}=source;
         internal int Stage {get;}=stage;

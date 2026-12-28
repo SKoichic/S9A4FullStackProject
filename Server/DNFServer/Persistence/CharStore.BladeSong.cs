@@ -56,6 +56,7 @@ public sealed partial class CharStore
         public bool AccelerationConfirmed { get; set; }
         public byte AccelerationPrompt { get; set; }
         public bool AccelerationGuideManual { get; set; }
+        public BladeJournal Journal { get; set; } = new();
         public bool HasAcceleration(int id) => id > 0 && id == CharId &&
             (!RequiresAccelerationChoice || AccelerationConfirmed);
 

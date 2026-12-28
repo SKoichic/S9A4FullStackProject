@@ -315,6 +315,13 @@ public static partial class QuestCatalog
         if (row != null && roadStage > 0) AddTravelFlags(bytes, roadStage);
         return Wire.ZlibCompress(bytes);
     }
+    // poemtry 新模块使用的一元入口：沿用玩家当前活动开关。
+    public static IReadOnlyList<uint> GuidanceOffers(CharRow row, ActivityControl activities)
+    {
+        var accepted = CharStore.GetAcceptedQuests(row);
+        return accepted.Count == 0 ? Available(row, activities) : Available(row, activities).Except(accepted).ToArray();
+    }
+
     public static IReadOnlyList<uint> Available(CharRow row, ActivityControl activities)
     {
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();

@@ -79,6 +79,7 @@ public sealed partial class GameServer
             s.SettlementStarted || s.Selected is not {} row || !CurrentPlayer(s)) return;
         int skill=BitConverter.ToUInt16(body,1);
         if (skill==0) return;
+        await GrowthBoosterFactAsync(stream,s,cast:skill);
         if (s.SoulTournament is {Practice:true} drill)
         {
             drill.RecordDrillSkill(s,skill,Environment.TickCount64);

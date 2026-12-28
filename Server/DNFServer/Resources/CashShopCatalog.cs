@@ -4,7 +4,7 @@ namespace FreshRoot;
 
 public static class CashShopCatalog
 {
-	public sealed record Offer(long Item, long Count, long Cera);
+	public sealed record Offer(long Item, long Count, long Cera, int Gold = 0);
 
 	public sealed record AvatarOffer(long Item, byte Period, long Cera);
 

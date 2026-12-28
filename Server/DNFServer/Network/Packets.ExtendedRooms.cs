@@ -42,6 +42,16 @@ public static partial class Packets {
   if(map.TryGetValue(76384,out var elevator))
    map[76384]=elevator with { Monsters=[..elevator.Monsters,new long[]{424,56716,49,0,1,0}],
     Enemies=[424],Teams=new Dictionary<int,uint>{{424,100}} };
+  // 冥域时空「黑色魔物的痕迹」剧情副本(100000286)房间 976-987 的地图沿用世界领主旧图，
+  // 109011571/72/76 是同行剧情NPC、63821 是展示假人、109009924 是事件毒鼠，混进 StartMap 会被计入清房数。
+  var yuhunAllied=new HashSet<long>{109011571,109011572,109011576,63821,109009924};
+  for(uint id=100000976;id<=100000987;id++)
+   if(map.TryGetValue(id,out var yuhun)&&yuhun.Monsters!=null)
+   {
+    var kept=yuhun.Monsters.Where(m=>!yuhunAllied.Contains(m[1])).ToArray();
+    var actors=kept.Select(m=>m[0]).ToHashSet();
+    map[id]=yuhun with { Monsters=kept, Enemies=(yuhun.Enemies??[]).Where(a=>actors.Contains(a)).ToArray() };
+   }
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
@@ -58,12 +68,12 @@ public static partial class Packets {
   return ExtendedQuestRooms.Value.TryGetValue(map, out var room) && room.Indexes != null
       && room.Indexes.TryGetValue(actor, out uint index) ? index : null;
  }
- public static int ClearedEnemyCount(uint map,HashSet<uint> killed)=>TutorialCatalog.Map(map) is {} tr && !(map>=53127&&map<=53130)?tr.Enemies.Count(a=>killed.Contains((uint)a)):ExtendedQuestRooms.Value.TryGetValue(map,out var room)?room.Enemies.Count(a=>killed.Contains((uint)a)):killed.Count;
+ public static int ClearedEnemyCount(uint map,HashSet<uint> killed)=>TutorialCatalog.Map(map) is {} tr?tr.Enemies.Count(a=>killed.Contains((uint)a)):ExtendedQuestRooms.Value.TryGetValue(map,out var room)?room.Enemies.Count(a=>killed.Contains((uint)a)):killed.Count;
  public static bool IsExtendedFriend(uint map,uint actor)
  {
   if (GoldenDreamCN.Friend(map,actor)) return true;
   if (LostLandCN.Team(map,actor) is {} team) return team==0;
-  if (TutorialCatalog.Map(map) is {} tr && !(map>=53127 && map<=53130))
+  if (TutorialCatalog.Map(map) is {} tr)
    return !tr.Enemies.Contains((int)actor);
   // N29 对房间每个角色调用。多数是敌人，先在连续的编号数组中排除，避免重复遍历摆放表。
   // 不推断未知编号是友军，也不跨房间留存动态阵营或摆放信息。

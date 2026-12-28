@@ -16,9 +16,9 @@ public sealed partial class GameServer
         public GraveBook Grave {get;init;}=new();
     }
 
-    private sealed record GraveRole(string Name,Guid Entry,int Best=0,int BonusVisits=0);
-    private sealed record GraveDue(int Amount,uint Jar);
-    private sealed record GraveBook
+    internal sealed record GraveRole(string Name,Guid Entry,int Best=0,int BonusVisits=0);
+    internal sealed record GraveDue(int Amount,uint Jar);
+    internal sealed record GraveBook
     {
         public int Week {get;init;}=-1;
         public int Total {get;init;}

@@ -33,14 +33,22 @@ public sealed partial class GameServer {
    }
   }
  }
- private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents,bool login=false) {
+ private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents,bool awakeningCompleted=false,ushort finishedQuest=0,uint earnedExp=0) {
   await SendQuestCharacterStateAsync(stream,s);
   // Native ACK34 kind2 activates awakening state in the player's skill UI.
   // Mode0 only refreshing the actor and a generic completion ACK are insufficient.
   int stage=CharStore.GetGrowType(s.Selected)>>4;
   var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
   uint terminal=AwakeningProfiles.CompletedTerminal(s.Selected,awakening);
-  if(terminal!=0&&(stage is 1 or 2 || stage==3 && completedEvents.Contains(terminal))) {
+  if(awakeningCompleted&&awakening!=null&&stage is >=1 and <=3&&awakening.Quests.Length>0) {
+   // 觉醒/转职剧情结算：ACK34 kind2 带本次任务号与经验，客户端即时点亮觉醒技能页。
+   var skills=SkillList(s);var ack=new List<byte>{1};
+   Wire.PutU16(ack,finishedQuest==0?(ushort)awakening.Quests.Last():finishedQuest);ack.Add(0);Wire.PutU32(ack,earnedExp);
+   ack.Add(0);ack.Add(2);ack.Add((byte)stage);
+   for(int preset=0;preset<2;preset++){ack.Add((byte)skills.Count);foreach(var skill in skills.OrderBy(x=>x.Skill)){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
+   await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
+  }
+  else if(terminal!=0&&(stage is 1 or 2 || stage==3 && completedEvents.Contains(terminal))) {
 
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)terminal);ack.Add(0);Wire.PutU32(ack,0);
    AppendAwakeningState(ack, s, stage);

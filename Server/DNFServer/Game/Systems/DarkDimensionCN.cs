@@ -24,7 +24,7 @@ internal static partial class DarkDimensionCN
         return routes[Random.Shared.Next(routes.Length)];
     }
 
-    internal sealed record Run(int Character,Guid Entry,int Week,int Window,int Floor,
+    internal sealed partial record Run(int Character,Guid Entry,int Week,int Window,int Floor,
         Layout Source,SirocoQuestChain.Layout Route)
     {
         // 仅供本次通关提示。实际发放记录在账号账本，不能根据本字段发奖。

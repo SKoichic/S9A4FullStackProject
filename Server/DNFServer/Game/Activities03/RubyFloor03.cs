@@ -86,7 +86,7 @@ internal static partial class RubyFloor03
         return 0;
     }
 
-    internal sealed class Run(int character,string account,string week,int floor,Layout layout,int box)
+    internal sealed partial class Run(int character,string account,string week,int floor,Layout layout,int box)
     {
         internal int Character { get; }=character;
         internal string Account { get; }=account;

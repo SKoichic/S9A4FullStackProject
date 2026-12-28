@@ -10,7 +10,7 @@ namespace FreshRoot;
 // in FreshRoot style on top of Wire. Strings are U32 length + GBK bytes
 // (the game's raid-packet reader), NOT Wire.PutStr (U16 + UTF-8).
 // Op numbers: S2C noti 569-588, C2S cmd 650-662.
-public static class AntonPackets
+public static partial class AntonPackets
 {
     static AntonPackets()
     {
@@ -33,6 +33,8 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
+    // poemtry 现代团本（4 人 Sirocco/6 人 Ozma 联动）按席位携带小隊与隊内槽位，见 GameServer.RaidLink.cs。
+    public readonly record struct Seat(CharRow Row, byte Squad, byte Position);
     private static void Member(List<byte> w, CharRow row, uint raidId, byte squad = 0, byte slot = 0)
     {
         Wire.PutU16(w, (ushort)row.Id);

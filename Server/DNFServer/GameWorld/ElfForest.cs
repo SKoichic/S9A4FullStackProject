@@ -45,7 +45,7 @@ internal static partial class ElfForest
         }
     }
 
-    internal sealed record Run(string Account, int Character, Stage Stage, long Revision)
+    internal sealed partial record Run(string Account, int Character, Stage Stage, long Revision)
     {
         internal readonly Guid Id = Guid.NewGuid();
         // 只在首次读图完成启动。重发加载、来回走门和传送都不重置。

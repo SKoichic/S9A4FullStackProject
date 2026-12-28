@@ -78,7 +78,7 @@ public sealed partial class CharStore
             Since=now;
         }
     }
-    public sealed class MineState
+    public sealed partial class MineState
     {
         public int Coal {get;set;}
         public List<MineZone> Zones {get;set;}=new();

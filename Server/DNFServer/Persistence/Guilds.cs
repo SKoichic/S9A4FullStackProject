@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using Npgsql;
 namespace FreshRoot;
 
-public sealed class Guild
+public sealed partial class Guild
 {
     public int Id {get;set;}
     public string Name {get;set;}="";
@@ -35,6 +35,12 @@ public sealed class Guild
     public Dictionary<uint,uint> DungeonGauges {get;set;}=new();
     public byte GuardianLevel {get;set;}=1;
     public long GuardianUpgradeEndsAt {get;set;}
+    // poemtry GuildRewards 所需的公会新字段（P5 简化模型上补字段，不替换既有公会模型）。
+    public uint WeeklyContribution {get;set;}
+    public string WeeklyResetKey {get;set;}="";
+    public uint CrystalCraftBenefitId {get;set;}
+    public long CrystalCraftEndsAt {get;set;}
+    public Dictionary<int,long> LastClearReward {get;set;}=new();
     public Dictionary<int,int> Cargo {get;set;}=new();
     public List<Post> History {get;set;}=new();
     public Dictionary<int,long> LastDungeonClear {get;set;}=new();
@@ -63,7 +69,7 @@ public sealed class Guild
     // Grade 等字段必须作为主构造参数，System.Text.Json 才能稳定往返；
     // 放 record 正文时旧数据可能只剩默认值 0。
     public record Member(string Name,bool Officer=false,long Contribution=0,string Attendance="",string Memo="",
-        byte Grade=0,long MonthlyContribution=0,int ContributionMonth=0);
+        byte Grade=0,long MonthlyContribution=0,int ContributionMonth=0,uint GuildCoin=0,uint WeeklyContribution=0);
     public record Post(int Author,string Text,DateTime Utc);
 }
 

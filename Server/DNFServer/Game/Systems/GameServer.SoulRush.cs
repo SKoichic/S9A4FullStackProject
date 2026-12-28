@@ -73,7 +73,7 @@ internal static class SoulRushCN
         return rooms;
     }
 
-    internal sealed class Run(CharRow row,byte difficulty,State entry)
+    internal sealed partial class Run(CharRow row,byte difficulty,State entry)
     {
         private readonly Stopwatch clock=new();
         private readonly HashSet<int> cleared=new();

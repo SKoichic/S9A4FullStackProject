@@ -39,7 +39,7 @@ internal static partial class Sanctuary
         boss && dungeon>=First && dungeon<Normal && monster==BossId(dungeon,0)
             ? (int)(dungeon-First) : -1;
 
-    internal sealed class Run
+    internal sealed partial class Run
     {
         internal readonly int Character;
         internal readonly SirocoQuestChain.Layout Layout;

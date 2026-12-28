@@ -8,7 +8,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    public sealed class SeasonState
+    public sealed partial class SeasonState
     {
         public string AccountId { get; set; } = "";
         public long Revision { get; set; }
@@ -19,6 +19,7 @@ public sealed partial class CharStore
         public int TreePoints { get; set; }
         public int Mileage {get;set;}
         public MineState Mines {get;set;} = new();
+        public BladePass2021 BladePass {get;set;} = new();
         public int MileageCash {get;set;}
         public int Research { get; set; } = SeasonCatalog.Data.DefenseResearch;
         public int AngelPoints { get; set; }
@@ -200,9 +201,10 @@ public sealed partial class CharStore
         var next = expected with { StateJson = json };
         return CommitSeasonState(expected,state,next);
     }
-    private CharRow CommitSeasonState(CharRow expected,SeasonState state,CharRow next)
+    private CharRow CommitSeasonState(CharRow expected,SeasonState state,CharRow next,int cost=0)
     {
         if(expected.AccountId!=state.AccountId)return null;
+        if(cost!=0){_log.Write($"DIAG season cost unsupported in S9A4 compatible layer cost={cost}");return null;}
         var saved = CopySeason(state);
         saved.Revision = checked(saved.Revision + 1);
         if (PostgresUp)

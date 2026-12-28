@@ -284,7 +284,7 @@ public sealed partial class CharStore
 
     // 背包加物品（仿 SaveBattlePass 的发放段）：非装备堆叠，装备进 9-64，其余按 CategoryRange。
     private static bool BladeSongGrant(List<(int Slot, long ItemId, long Count)> inventory,
-        long itemId, long count, List<(int Slot, long Item, long Count)> updates)
+        long itemId, long count, List<(int Slot, long Item, long Count)> updates, int expansion = 0)
     {
         if (itemId <= 0 || count <= 0) return false;
         bool gear = IsKnownEquipment(itemId);
@@ -299,7 +299,8 @@ public sealed partial class CharStore
             return true;
         }
         var range = gear ? (Start: 9, End: 64) : CategoryRange(itemId);
-        int slot = FirstFreeSlot(inventory.Select(i => i.Slot).ToHashSet(), range.Start, range.End);
+        int rangeEnd = expansion > 0 ? Math.Min(range.End, range.Start + 31 + expansion) : range.End;
+        int slot = FirstFreeSlot(inventory.Select(i => i.Slot).ToHashSet(), range.Start, rangeEnd);
         if (slot < 0) return false;
         inventory.Add((slot, itemId, count));
         updates.Add((slot, itemId, count));

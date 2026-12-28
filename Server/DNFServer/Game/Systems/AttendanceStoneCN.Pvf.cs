@@ -3,7 +3,7 @@ namespace FreshRoot;
 
 internal static class AttendanceStoneCN
 {
-    internal const uint Item=490022661;
+    internal const uint Item=490022661, Refined=10325868;
     // etc/cargotransportstone.etc 的規則編號；道具對應的編號取自 dof100service。
     // 4045 的原規則是 1～100 級史詩，低等級缺少成長型與限時裝備資料，這裡只開放 Lv100。
     internal static int RuleOf(long item) => item switch

@@ -11666,12 +11666,12 @@ public static partial class Packets
 		return array;
 	}
 
-	public static byte[] CeraWallet53(long cera)
+	public static byte[] CeraWallet53(long cera, int happyTokens = 0)
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU32(list, (uint)Math.Clamp(cera, 0L, 2147483647L));
 		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, (uint)Math.Max(0, happyTokens));
 		return list.ToArray();
 	}
 
@@ -11875,30 +11875,38 @@ public static partial class Packets
 		return (AvatarValue: (uint)((num3 <= nowUnix) ? uint.MaxValue : Math.Min(num3 - nowUnix, 2147483647L)), ExpiresAt: (uint)num3);
 	}
 
-	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
 		(uint AvatarValue, uint ExpiresAt) tuple = AvatarExpiry(period, purchasedAt, nowUnix);
 		uint item = tuple.AvatarValue;
 		uint item2 = tuple.ExpiresAt;
-		byte[] array = new byte[168];
+		byte[] array = new byte[156];
 		array[0] = 1;
 		array[1] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(slot, 0, 65535)).CopyTo(array, 3);
 		BitConverter.GetBytes((uint)Math.Clamp(itemId, 0L, 4294967295L)).CopyTo(array, 5);
 		BitConverter.GetBytes(item).CopyTo(array, 9);
+		if (locked) array[99] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 14);
 		BitConverter.GetBytes(item2).CopyTo(array, 59);
-		return array;
+		// 时装后缀：Block(sockets) + Block(colors 空) + U32 option。空 sockets 时仍为原 168 字节。
+		var list = new List<byte>(array);
+		byte[] sock = sockets ?? Array.Empty<byte>();
+		Wire.PutU32(list, (uint)sock.Length);
+		list.AddRange(sock);
+		Wire.PutU32(list, 0);
+		Wire.PutU32(list, 0);
+		return list.ToArray();
 	}
 
-	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
 	}
 
-	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets, locked);
 	}
 
 	public static byte[] CeraPackageOpened510(ushort slot)
@@ -12679,7 +12687,7 @@ public static partial class Packets
 	// DIAG fix-boss-clear: number of monsters StartMap sends for this room.
 	public static int RoomMonsterCount(uint mapId)
 	{
-        if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
+        if(TutorialCatalog.Map(mapId) is {} tutorial)return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
 		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{

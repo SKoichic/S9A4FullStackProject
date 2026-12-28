@@ -122,7 +122,8 @@ public sealed partial class CharStore {
   var dates=SharedStone(item.ItemId) ? original : null;
   bool CanStackAt(int slot)=>dates==null ||
    StoneEnd(dates,deposit?sourceSlot:131072+sourceSlot)==StoneEnd(dates,deposit?131072+slot:slot);
-  if(targetSlot==ushort.MaxValue)
+  // 从金库取出时客户端可能按自身材料/消耗品判断给出目标槽，超出 CategoryRange 时自动落到可叠加槽或该栏第一个空槽。
+  if(targetSlot==ushort.MaxValue || (!deposit && (targetSlot<range.Start || targetSlot>range.End)))
   {
    var stack=single?default:target.FirstOrDefault(i=>i.ItemId==item.ItemId&&i.Count<=StackCapacity(item.ItemId)-count&&Allowed(i.Slot)&&CanStackAt(i.Slot));
    if(stack.ItemId>0)targetSlot=stack.Slot;

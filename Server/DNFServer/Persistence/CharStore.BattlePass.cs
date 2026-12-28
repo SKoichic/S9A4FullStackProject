@@ -62,7 +62,7 @@ public sealed partial class CharStore
         => SaveBattlePass(expected,state,grants,out _,consumeSlot,ceraCost);
 
     internal CharRow SaveBattlePass(CharRow expected,BattlePassState state,IReadOnlyList<(int Item,int Count)> grants,
-        out int blockedItem,int consumeSlot=-1,int ceraCost=0){
+        out int blockedItem,int consumeSlot=-1,int ceraCost=0,bool capsule=false){
         blockedItem=0;
         if (expected==null || state.AccountId!=expected.AccountId || state.Level is <1 or >100 ||
             state.Experience<0 || state.Claimed is not {Length:28} || ceraCost<0 ||
@@ -75,7 +75,7 @@ public sealed partial class CharStore
             if (consumeSlot>=0)
             {
                 var item=inventory.FirstOrDefault(i=>i.Slot==consumeSlot).ItemId;
-                if ((item!=BattlePassCatalog.Value.Certificate && item!=BattlePassCatalog.Value.Package) ||
+                if ((capsule ? item!=GrowthCapsules.PassItem : (item!=BattlePassCatalog.Value.Certificate && item!=BattlePassCatalog.Value.Package)) ||
                     !AllowedBagPosition(expected,item,consumeSlot)) return null;
                 var root=PrepareBagRemoval(expected,[(0u,consumeSlot,item,1L)],out inventory);
                 if(root==null)return null;
