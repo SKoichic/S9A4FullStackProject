@@ -37,4 +37,55 @@ public sealed partial class CharStore
         if (row == null || !IsSkillTreeExpanded(row)) return null;
         return SkillsForDisplay(row, skillMaster, inactive: true).OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value.Level)).ToList();
     }
+
+    // 达人契约（27）到期后回收超出原上限的技能并返还 SP（poemtry PremiumContracts.cs）。
+    public CharRow? ExpireSkillMaster(CharRow expected, long nowUnix)
+    {
+        if (expected == null) return null;
+        if (!PremiumExpirations(expected.AccountId).TryGetValue(PremiumContracts.SkillMasterType, out long deadline)
+            || deadline <= 0 || deadline > nowUnix) return expected;
+        byte grow = GetGrowType(expected);
+        var skills = GetSkills(expected);
+        var floors = new Dictionary<int, int>();
+        foreach (var row in SkillBranches.Initial(grow, expected.Level, expected.Job))
+            if (row.Length >= 2) floors[row[0]] = row[1];
+        foreach (var floor in AwakeningFreeSkills.Floors(expected))
+            floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
+        bool questDiscount = GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);
+        long spRefund = 0;
+        bool changed = false;
+        var touched = new HashSet<int>();
+        bool repeat;
+        do
+        {
+            repeat = false;
+            foreach (int id in skills.Keys.ToArray())
+            {
+                if (!skills.TryGetValue(id, out var old)) continue;
+                var def = SkillBranches.Get(expected.Job, id, grow);
+                if (def == null) continue;
+                int free = floors.GetValueOrDefault(id);
+                int cap = SkillCatalog.Cap(def, expected.Level);
+                int keep = Math.Min(old.Level, Math.Max(free, cap));
+                for (int i = 0; i + 1 < def.Prereq.Length; i += 2)
+                {
+                    int pid = def.Prereq[i], need = def.Prereq[i + 1];
+                    if (touched.Contains(pid) && (!skills.TryGetValue(pid, out var pre) || pre.Level < need))
+                    { keep = Math.Min(keep, free); break; }
+                }
+                if (keep >= old.Level) continue;
+                if (!def.UsesTp)
+                    for (int rank = keep + 1; rank <= old.Level; rank++)
+                        spRefund += SkillQuestDiscounts.Cost(expected.Job, id, def, rank, questDiscount);
+                if (keep <= 0) skills.Remove(id);
+                else skills[id] = (keep, old.Slot);
+                touched.Add(id);
+                changed = true;
+                repeat = true;
+            }
+        } while (repeat);
+        if (!changed) return expected;
+        long spSpent = Math.Max(0L, GetSpSpent(expected) - spRefund);
+        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, spSpent));
+    }
 }

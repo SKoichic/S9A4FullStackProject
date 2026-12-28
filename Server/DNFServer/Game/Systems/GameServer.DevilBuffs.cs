@@ -105,24 +105,34 @@ public sealed partial class GameServer
 
     private async System.Threading.Tasks.Task NativeDevilUseAsync(System.IO.Stream stream,GameSession s,byte[] body)
     {
-        if (s.Selected is not {} row || !CurrentPlayer(s) || body.Length!=76 ||
-            BinaryPrimitives.ReadUInt16LittleEndian(body)!=1 ||
-            BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2)) is not (3 or 4) ||
-            body.AsSpan(4).IndexOfAnyExcept((byte)0)>=0)
+        if (s.Selected is not {} row || !CurrentPlayer(s))
         {
             // 02FF00F2 在错误码之后仍会读取一字节服务标识。
+            await SendAsync(stream,s,1,897,[..Packets.Fail(20),body.Length>=4?body[2]:(byte)0],"service-invalid897");
+            return;
+        }
+        int len=body.Length;
+        if(len==80 && body.AsSpan(76).IndexOfAnyExcept((byte)0)<0) len=76;
+        bool report=len==76 && body[1]==0 && body[3]==0 &&
+            body.AsSpan(4,72).IndexOfAnyExcept((byte)0)<0;
+        byte action=body.Length>=1?body[0]:(byte)0;
+        byte slot=body.Length>=3?body[2]:(byte)0;
+        _log.Write($"DIAG character-service-897 id={row.Id} len={body.Length} slot={slot} action={action}");
+        if(!report)
+        {
             await SendAsync(stream,s,1,897,[..Packets.Fail(20),body.Length>=4?body[2]:(byte)0],"service-invalid897");
             return;
         }
         var run=NativeRun(s,row);
         if (run.Start!=0 && s.DungeonId!=0 && !s.SettlementPublished && !s.SettlementStarted)
         {
-            if (body[2]==3 && !run.Buffs)
+            if (slot==3 && action==1 && !run.Buffs)
                 run.Buffs=_store.UseDevilBuffs(row,DateTimeOffset.UtcNow);
-            if (body[2]==4 && !run.Recovered && RestLeft(s)==0 && !s.PlayerDead &&
+            if (slot==4 && action is 1 or 4 && !run.Recovered && RestLeft(s)==0 && !s.PlayerDead &&
                 _store.RecoveryExpires(row)>DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                 run.Recovered=true;
         }
+        if (slot==4 && action is 1 or 4) s.HpMpRecoveryUsedRun=s.DungeonEnteredAt;
         await SendDevilStatusAsync(stream,s);
     }
 }

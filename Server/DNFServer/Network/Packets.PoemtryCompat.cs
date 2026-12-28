@@ -39,4 +39,21 @@ public static partial class Packets
         Wire.PutU32(list, buffId);
         return list.ToArray();
     }
+
+    // 角色服务快照 N897 (77B)：U8(1)+U16(1)+U16(0) 头 + 8 行 [U32(0), U32(到期unix), U8(已用)]。
+    public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now, byte[]? used = null)
+    {
+        byte[] body = new byte[77];
+        body[0] = 1;
+        body[1] = 1;
+        for (byte slot = 0; slot < 8; slot++)
+        {
+            long expiry = 0L;
+            if (deadlines != null && deadlines.TryGetValue(PremiumContracts.ServiceKey(slot), out long value) && value > now)
+                expiry = Math.Min(value, uint.MaxValue);
+            BitConverter.GetBytes((uint)expiry).CopyTo(body, 5 + slot * 9 + 4);
+            if (used != null && slot < used.Length) body[5 + slot * 9 + 8] = used[slot];
+        }
+        return body;
+    }
 }

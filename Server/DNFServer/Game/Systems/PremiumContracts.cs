@@ -60,7 +60,7 @@ public sealed partial class CharStore {
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
    Dictionary<byte,long> old;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);old=read.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();}
    using(var write=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){write.Parameters.AddWithValue("n",state);write.Parameters.AddWithValue("id",expected.Id);write.Parameters.AddWithValue("a",expected.AccountId);write.Parameters.AddWithValue("old",expected.StateJson);if(write.ExecuteNonQuery()!=1)return null;}
-   var next=ApplyOrder(old);if(next==null)return null;using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}tx.Commit();return expected with{StateJson=state};
+   var next=ApplyOrder(old);if(next==null)return null;using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);tx.Commit();return expected with{StateJson=state};
   }catch(Exception e){_log.Write("DIAG premium gift rejected "+e.Message);return null;}
  }
 }
@@ -110,25 +110,8 @@ public sealed partial class GameServer {
      return [..packet.AsSpan(0,17), ..PremiumList(entries), ..packet.AsSpan(27)];
  }
 
- private async Task SendPremiumContractsAsync(Stream stream,GameSession s)
- {
-     if(s.Selected==null || s.Account==null) return;
-     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-     var active=_store.PremiumExpirations(s.Account)
-         .Where(p=>p.Value>now && p.Key is not (56 or 128 or 129 or 130)).OrderBy(p=>p.Key).ToList();
-     var list=new List<(byte Type,ulong Remaining)>();
-     foreach(var p in active) list.Add((p.Key,(ulong)(p.Value-now)));
-     AddSoloPerks(list,s.Perks);
-     await SendAsync(stream,s,0,1755,PremiumList(list),"premium-active1755");
-     foreach(var p in active)
-     {
-         var change=new List<byte>{2,0,p.Key};
-         change.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));
-         await SendAsync(stream,s,0,66,change.ToArray(),"premium-change66");
-     }
-     await SendPcClaimStateAsync(stream,s,_store.PcDay(s.Account,DateTimeOffset.UtcNow));
-     await SendAsync(stream,s,0,1740,new byte[]{s.Perks.Epic?(byte)1:(byte)0},"pcroom-rental1740");
- }
+ private Task SendPremiumContractsAsync(Stream stream,GameSession s)=>
+     PublishPremiumContractsAsync(stream,s,refreshSkills:true);
  private async Task SendPcClaimStateAsync(Stream stream,GameSession s,CharStore.PcClaimDay receipt)
  {
      bool noLogin=!s.Perks.HasRewardGrade || receipt.Login;

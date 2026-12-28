@@ -400,12 +400,28 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - 构建：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false --no-incremental` → **0 警告 0 错误**。交接点遗留的 14 条警告已清零：`GameServer.Adventure.PoemtryCompat.cs`（`Profile` 返回可空、`groupName` 可空、`session.Selected` 与 `p.Stream` 判空）与 `GameServer.AdventureChallenges.PoemtryCompat.cs`（`clear`/`account` 可空、`ReceiveChallenges` 返回可空、目标账号为空时提前返回）按可空标注修正；`GameSession.PoemtryFields.cs` 删除当前无引用且未赋值的 `SkillMasterRefreshAt`、`HpMpRecoveryUsedRun`（随未迁移的权益 API 一起后补），`PrivilegePassView`（`GameServer.Privilege.cs`）与 `LastAccountMaterial44`（`GameServer.AeternaCompat.cs`）已有赋值方。
 - 对账：`python Tools/OpcodeAudit/audit_opcodes.py` → **A 313 / B 406 / common 272 / A-only 41 全由 `TryGuildAsync` 守卫覆盖 → MISSING 0**；A-only `.cs` 58、B-only `.cs` 662；**A-only 资源 0**（`opcode-audit.json/.txt` 已更新）。
 - 资源补齐：`Resources/blade2021.json`（`Blade2021.cs` 从 `AppContext.BaseDirectory` 读取；csproj 排除嵌入并按 `Content` 复制到输出根）、`Resources/consumable-rewards.json.gz`、`Resources/quest-dungeons.json.gz`、`Resources/rune-upgrades.json.gz`（`Resources\*.json.gz` 嵌入，程序集内已确认 3 个逻辑名存在）。
-- 部署：`dist/服务端/核心/FreshRoot.dll`（40,891,904 B）与 `dist/服务端/核心/blade2021.json` 已覆盖为新构建；`FreshRoot.exe`/`deps.json`/`runtimeconfig.json`/`Npgsql.dll` 与构建输出哈希一致，未改动。部署时无服务端进程运行。
-- 离线自检（临时 root）：24/27 通过（gift、growth、convenience、party、quest、consumable、auction、stack-merge、account-cargo、epic-book、power-object、channel、pet、duel-data、login、friend、chat、duel、awakening、announcement、classic-hell、pickup-broadcast、auto-pickup、perks）；`save-selftest`、`dungeon-log-selftest`（`File.ReadAllText` 读取仍被日志写入器占用的 `server.log`）与 `soul-crystal-selftest`（`migrate-cube`）用部署前的旧 `dist` DLL 重跑结果相同，为既有问题、非本轮回归。
+- 部署：`dist/服务端/核心/FreshRoot.dll`（最新构建）与 `dist/服务端/核心/blade2021.json` 已覆盖；`FreshRoot.exe`/`deps.json`/`runtimeconfig.json`/`Npgsql.dll` 与构建输出哈希一致，未改动。部署时无服务端进程运行。
+- 离线自检（临时 root）：全部通过。`save-selftest`/`dungeon-log-selftest` 改为通过 `FileLog.ReadShared`（`FileShare.ReadWrite`）读取运行中的日志；`soul-crystal-selftest` 的重复计数根因是旧 `AccountFixed` 迁移与 v1.2 `AccountCubes` 两套账本同时镜像同一批晶块/灵魂，已移除旧迁移/镜像调用并让 `AccountCubes` 在首次迁移时优先继承旧 `AccountFixedItems` 存量，按当前设计校验历史材料格金晶块留在原格。
 - 未做：实机登录 + 进城 + 副本验收（由用户执行）。
 
 #### 六、后续待办
 
-1. 补齐尚未迁移的 poemtry 权益/服务端 API（当前无调用方，未写）：`CharStore.GetServiceUsage/WithServiceUsage/CommitState/IncrementServiceUsage/UseContractItem`、`GameServer.ServiceUsageFor/PublishPremiumContractsAsync/HandleCharacterServiceRequestAsync/GetPcRoomState/_pcRoomClaimed`、`Packets.PremiumServicesSnapshot`、`ExpireSkillMaster`、`CommitPremiumGift` 的 Postgres `DebitInTransaction` 分支；补齐时恢复 `GameSession` 的 `SkillMasterRefreshAt`/`HpMpRecoveryUsedRun`。
+1. 权益/角色服务 API 已迁移并接入（见下节「权益契约与角色服务 API 迁移批次」）。
 2. 之前「B：6 个重复实现」仍未迁（`GameServer.WatcherBox`/`WatcherBoxCatalog`、`AvatarConversionCN`/`GameServer.AvatarConversion`、`CharStore.RosterLayout`/`GameServer.RosterLayout`），沿用既有结论放弃。
 3. 保持不变：P6 其余部分、P7 同名 opcode 对齐、启动器迁移、P5 旧公会模型均不做。
+
+### 权益契约与角色服务 API 迁移批次（2026-12-28 续）
+
+- 新增/补齐的 poemtry 权益 API：
+  - `CharStore`：`GetServiceUsage`、`WithServiceUsage`、`CommitState`、`IncrementServiceUsage`、`UseContractItem`（`Persistence` 侧兼容层）；`ExpireSkillMaster`（`Persistence/CharStore.SkillCompat.cs`，达人契约到期回收超上限技能并返还 SP）。
+  - `GameServer`：`ServiceUsageFor`、`PublishPremiumContractsAsync`、`HandleCharacterServiceRequestAsync`、`GetPcRoomState`（`Game/Systems/PremiumContracts.PoemtryCompat.cs`）。
+  - `Packets.PremiumServicesSnapshot`（`Network/Packets.PoemtryCompat.cs`，N897 77B 快照）。
+  - `CharStore.CommitPremiumGift` 的 Postgres 分支补 `DebitInTransaction` 扣减账号点券（`PremiumContracts.cs`）。
+  - `GameSession.PoemtryFields.cs` 恢复 `SkillMasterRefreshAt`、`HpMpRecoveryUsedRun`。
+- 与 S9A4 既有实现的合流边界（保持唯一 owner，不新建平行状态）：
+  - **角色服务期限/次数**：S9A4 既有 `FileDb.DevilServices`（`CharStore.DevilService.cs`、`GameServer.DevilBuffs.cs` 的 `NativeDevilStatus`/`UseDevilBuffs`/`RecoveryExpires`）仍是 897 与魔王契约商店的 owner；`HandleCharacterServiceRequestAsync` 作为 poemtry 入口名转发到既有 `NativeDevilUseAsync`，并补齐 poemtry 的 80B 零填充尾与 action=1/4 报告格式。poemtry 的 `character_services` JSON 工具函数按原文迁入，供使用该存储的迁移模块调用，**不要与 DevilService 同时接入同一 897 流程**。
+  - **PC 房每日奖励**：S9A4 以持久化 `FileDb.PcRoomClaims`（`CharStore.PcDay`/`ClaimPcReward`、`SendPcClaimStateAsync`）为准；`GetPcRoomState` 为同名只读适配，不新增 poemtry 的 `_pcRoomClaimed` 内存字典。
+  - **发布/推送**：`PublishPremiumContractsAsync` 合并进原 `SendPremiumContractsAsync`（保留 `SoloPerks`/`PcClaimDay`/`DevilService`）：1755 只列 `IsPremiumType`（22/27/84/97）并补 128，随后 66、889；存在角色服务 key 时重发 `SendDevilStatusAsync`；订阅到期/变更时按 `refreshSkills` 发 N19。城镇突传改为 `PublishPremiumContractsAsync(stream,s,refreshSkills:false)`（与 poemtry 的 town-skill19 follows 一致）。
+  - **达人契约到期**：选角 `SelectBurstAsync` 与 `DispatchCoreAsync` 入口均执行 `ExpireSkillMaster`，`SkillMasterRefreshAt` 到期后再触发 `SendPremiumContractsAsync` 重算技能展示。
+- 验证：新增 `premium-selftest`（契约/服务道具解析、期限延长、服务用量读写与日切、N897 快照、`UseContractItem` 扣道具并延期、`IncrementServiceUsage`）；`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` → **0 警告 0 错误**；全部 28 项离线自检通过；`audit_opcodes.py` 复核 MISSING 0；`dist/服务端/核心/FreshRoot.dll`（40,896,000 B）已更新。
+- 未做：`PremiumContracts` 中 `HandleCharacterServiceRequestAsync` 的 `character_services` 写入路径未作为 897 主路径启用（原因见上）；实机登录+进城+副本验收由用户执行。

@@ -42,5 +42,8 @@ public sealed partial class GameSession
     internal StoryPartyRun? StoryParty;
     // poemtry 新版活动特权（2484）面板状态；S9A4 既有 PrivilegeView 是节日特权元组，不能混用。
     internal PrivilegePass? PrivilegePassView;
+    // poemtry 权益契约相关会话态：达人契约到期后的技能刷新时点、本次副本局是否已用 HP/MP 恢复服务。
+    internal long SkillMasterRefreshAt;
+    public DateTimeOffset? HpMpRecoveryUsedRun;
     internal byte[]? LastAccountMaterial44;
 }

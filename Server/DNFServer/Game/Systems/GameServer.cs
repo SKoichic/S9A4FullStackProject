@@ -907,6 +907,8 @@ public sealed partial class GameServer
 	private async Task SelectBurstAsync(Stream stream, GameSession s)
 	{
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
+        // 达人契约到期回收超上限技能并退 SP（poemtry PremiumContracts.cs）。
+        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){var exRow=_store.ExpireSkillMaster(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}}
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
@@ -2596,7 +2598,7 @@ public sealed partial class GameServer
 		if(s.SpecialRunKind==7&&s.Exile!=null)await SendExileProgressAsync(stream,s);
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "town-item14a");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "town-item14b");
-        await SendPremiumContractsAsync(stream,s);
+        await PublishPremiumContractsAsync(stream,s,refreshSkills:false); // town-skill19 follows
 		await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "town-1617");
 		byte[] array2 = S100LogBytes.Town86.ToArray();
 		array2[1] = (byte)s.Selected.Id;
@@ -2907,6 +2909,9 @@ public sealed partial class GameServer
 		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
         if(op==814){await HandleRaidApplyAsync(s,body);return;}
 		if(op==825){await HandleRaidSearchAsync(s,body);return;}
+        if (s.SkillMasterRefreshAt > 0 && s.Phase == "Town" && CurrentPlayer(s) &&
+            s.SkillMasterRefreshAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            await SendPremiumContractsAsync(stream, s);
         // 首轮对齐兼容：1.2 主分发未覆盖的既有 opcode，统一路由到 B 已实现处理函数。
         // 1.2 协议优先级保持不变（上方 guard 与 Anton 区间先处理）。
         switch (op)
@@ -7512,7 +7517,7 @@ public sealed partial class GameServer
             await NativeStaminaAsync(stream,s,body);
             break;
         case 897:
-            await NativeDevilUseAsync(stream,s,body);
+            await HandleCharacterServiceRequestAsync(stream,s,body);
             break;
         case 451:
             await ChangeAvatarOptionAsync(stream,s,body);
@@ -7846,8 +7851,6 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-
 
 
 

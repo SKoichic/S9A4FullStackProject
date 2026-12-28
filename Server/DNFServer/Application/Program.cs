@@ -176,7 +176,7 @@ public static class Program
 				Console.WriteLine(petTest);
 				return petTest.Contains(" PASS ") ? 0 : 1;
 			}
-						case "convenience-selftest":
+			case "convenience-selftest":
 			{
 				string repairTest = GameServer.TownRepairSelfTest();
 				string qualityTest = CharStore.GearQualitySelfTest();
@@ -185,6 +185,12 @@ public static class Program
 				Console.WriteLine(qualityTest);
 				Console.WriteLine(plus15Test);
 				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") && plus15Test.Contains(" PASS ") ? 0 : 1;
+			}
+			case "premium-selftest":
+			{
+				string premiumTest = CharStore.PremiumSelfTest();
+				Console.WriteLine(premiumTest);
+				return premiumTest.Contains(" PASS ") ? 0 : 1;
 			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
