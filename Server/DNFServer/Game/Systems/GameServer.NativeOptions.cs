@@ -12,21 +12,50 @@ namespace FreshRoot;
 // sent at character selection carry different data from the account table.
 internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bindings = null)
 {
+    // Opaque, per-character storage only. Preserve it even if shortcuts are
+    // compiled out. Native option messages use only Values and Bindings.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public System.Text.Json.JsonElement Companions { get; init; }
+
     // C439/032F17A0 -> N376/03035F90. The 256 shorts include unset values.
     internal const int Size = 512;
     // C198/032F1D99 sends a counted string. N440/032F0473 reads < 1400 bytes.
     internal static bool ValidBindings(ReadOnlySpan<byte> text) =>
         text.Length is > 0 and < 0x578 && !text.Contains((byte)0);
 
+    // C198 writes one name, TAB, decimal key, LF per assigned action.
+    // A truncated final line is skipped by 032F06F3. Do not let a partial
+    // save replace a working profile, or echo it as a reset.
+    internal static bool CompleteBindingInput(ReadOnlySpan<byte> body)
+    {
+        if (body.Length < sizeof(int) ||
+            BinaryPrimitives.ReadInt32LittleEndian(body) != body.Length - sizeof(int))
+            return false;
+        var text = body[sizeof(int)..];
+        if (!ValidBindings(text)) return false;
+        while (!text.IsEmpty)
+        {
+            int end = text.IndexOf((byte)'\n');
+            if (end < 0) return false;
+            var line = text[..end];
+            int tab = line.IndexOf((byte)'\t');
+            if (tab <= 0 || tab == line.Length - 1 || line[(tab+1)..].Contains((byte)'\t'))
+                return false;
+            text = text[(end+1)..];
+        }
+        return true;
+    }
+
     internal byte[] CharacterMessage() => Values is {Length:Size}
         ? NativeGameOptions.Counted(Values) : S100LogBytes.Select376.ToArray();
 
-    internal byte[] BindingMessage()
+    internal byte[] BindingMessage(int job)
     {
-        if (!ValidBindings(Bindings)) return S100LogBytes.Select440.ToArray();
-        // Keep the edition's leading mode byte. Length excludes the terminator.
-        byte[] message = NativeGameOptions.Counted(Bindings!,1);
-        message[0] = S100LogBytes.Select440[0];
+        // 0237294E -> 032EB9C0: Creator uses map 1. All other jobs use
+        // map 0. Even an empty profile must initialize the correct map.
+        byte[] message = ValidBindings(Bindings)
+            ? NativeGameOptions.Counted(Bindings!,1) : S100LogBytes.Select440.ToArray();
+        message[0] = job == 10 ? (byte)1 : (byte)0;
         return message;
     }
 }
@@ -57,28 +86,30 @@ internal sealed record NativeGameOptions
     // in the native order, including the 0x7fff marker for unspecified values.
     private static bool ValidMain(ReadOnlySpan<byte> data) =>
         data.Length == MainSize &&
+        BinaryPrimitives.ReadUInt16LittleEndian(data[2..]) is <= 4 or 0x7fff &&
         BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is <= 2 or 0x7fff &&
         BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is <= 3 or 0x7fff;
 
-    internal static bool IsMainUpload(byte[] body) =>
-        body.Length == 4 + MainSize &&
-        BinaryPrimitives.ReadUInt32LittleEndian(body) == MainSize &&
-        ValidMain(body.AsSpan(4));
-
-    private static ushort Word(ReadOnlySpan<byte> data, int offset) =>
-        BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
-
-    // N343：客户端依据 3 字节通知应用转职/觉醒动作偏好。
-    internal byte[]? Appearance343(CharRow row)
+    // Graphic combo 109 stores its item data in account short 1 (01FCE2D6).
+    // 0386FB20 / 03A83DA0 cap the display by the current actor, never by level.
+    // An unspecified slot retains its own bits from the stock template.
+    internal byte WithCareerEffect(byte flags,byte grow)
     {
-        if (Main is not { Length: MainSize } general) return null;
-        int grow = CharStore.GetGrowType(row);
-        int maxStage = ((grow >> 4) & 7) switch { 3 => 3, 2 => 2, _ => (grow & 15) != 0 ? 1 : 0 };
-        int stage = Math.Min(maxStage, (int)Word(general, 2));
-        int flags = 4 | (stage switch { 3 => 64, 2 => 32, 1 => 2, _ => 0 });
-        if (Word(general, 110) == 0) flags |= 8;
-        if (Word(general, 148) == 0) flags |= 16;
-        return new byte[] { (byte)row.Id, (byte)(row.Id >> 8), (byte)flags };
+        if (!ValidMain(Main)) return flags;
+        // N2 0336D9FF / 0336B899 write inverted bits 3 and 4 back to options
+        // 55 and 74 for the local actor. N343 0305771C uses the same bits.
+        // Each checkbox is independent of combo 109, including when unset.
+        ushort fullBody=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(55*sizeof(short)));
+        if (fullBody==0) flags|=0x08;
+        else if (fullBody==1) flags&=0xf7;
+        ushort awakened=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(74*sizeof(short)));
+        if (awakened==0) flags|=0x10;
+        else if (awakened==1) flags&=0xef;
+        int requested=BinaryPrimitives.ReadUInt16LittleEndian(Main.AsSpan(2));
+        if (requested==0x7fff) return flags;
+        int max=((grow>>4)&7) switch { 3=>3, 2=>2, _=>(grow&15)!=0 ? 1 : 0 };
+        int choice=Math.Min(requested,max);
+        return (byte)((flags&~0x62) | (choice switch {3=>0x40,2=>0x20,1=>2,_=>0}));
     }
 
     // Each of the five quick phrases is a terminated local-encoding string.
@@ -164,22 +195,23 @@ public sealed partial class CharStore
         lock(_gate) return _file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
     }
 
-    internal void SaveNativeOptions(string account, int? character, ushort op,byte[] body)
+    internal bool SaveNativeOptions(string account, int? character, ushort op,byte[] body)
     {
-        if (PostgresUp || string.IsNullOrEmpty(account)) return;
+        if (PostgresUp || string.IsNullOrEmpty(account)) return false;
         lock(_gate)
         {
             if (character.HasValue
                 ? !_file.Characters.Any(r=>r.Id==character.Value && r.AccountId==account)
-                : !_file.Accounts.Any(a=>a.Id==account)) return;
+                : !_file.Accounts.Any(a=>a.Id==account)) return false;
             var old=_file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
             var updated=old.WithInput(op,character,body);
-            if (ReferenceEquals(old,updated)) return;
+            if (ReferenceEquals(old,updated)) return false;
             var next=_file.Stage();
             next.NativeOptions=_file.NativeOptions==null ? new(StringComparer.Ordinal)
                 : new(_file.NativeOptions,StringComparer.Ordinal);
             next.NativeOptions[account]=updated;
             SaveFile(next);
+            return true;
         }
     }
 
@@ -216,7 +248,36 @@ public sealed partial class GameServer
         var saved=_store.PostgresUp ? new NativeCharacterOptions()
             : _store.ReadNativeOptions(row.AccountId).Character(row.Id);
         await SendAsync(stream,s,0,376,saved.CharacterMessage(),"select-376");
-        await SendAsync(stream,s,0,440,saved.BindingMessage(),"select-440");
+        await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),"select-440");
+    }
+
+    // 0336AD2E and 0336B62E consume one appearance byte after the disguise
+    // and the following 18 bytes. Do this BEFORE variable names, equipment and pets.
+    private const int CareerEffectIndex=582+5+18;
+    private void WriteCareerEffect(byte[] template,CharRow? row)
+    {
+        if (row==null || _store.PostgresUp || template.Length!=637) return;
+        template[CareerEffectIndex]=_store.ReadNativeOptions(row.AccountId)
+            .WithCareerEffect(template[CareerEffectIndex],template[156]);
+    }
+
+    // N343 (0307F726 -> 03057650) takes the scene actor's U16 and that same byte.
+    private async Task SendCareerEffectAsync(Stream stream,GameSession s,CharRow row,NativeGameOptions previous)
+    {
+        var saved=_store.ReadNativeOptions(row.AccountId);
+        byte flags=S100LogBytes.TownUserInfo637[CareerEffectIndex];
+        byte grow=CharStore.GetGrowType(row);
+        byte value=saved.WithCareerEffect(flags,grow);
+        if (value==previous.WithCareerEffect(flags,grow)) return;
+        byte[] message={(byte)row.Id,(byte)(row.Id>>8),value};
+        await SendAsync(stream,s,0,343,message,"career-effect343");
+        if (s.Phase!="Town") return;
+        foreach (var other in _online.Values.Where(p=>p!=s && p.KnownTownActors.ContainsKey(row.Id)).ToArray())
+        {
+            if (s.Selected?.Id!=row.Id || !CurrentPlayer(s)) return;
+            if (CurrentPlayer(other) && SharesTown(s,other))
+                await SendToSessionAsync(other,0,343,message,"peer-career-effect343");
+        }
     }
 
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -227,34 +288,30 @@ public sealed partial class GameServer
             if (!CurrentPlayer(s)) return;
         }
         else if (op is 198 or 439 || s.Phase!="CharacterList" || s.NativeOptionsAccount!=s.Account) return;
-        bool mainUpload = op == 197 && s.Selected != null && NativeGameOptions.IsMainUpload(body);
-        var before = mainUpload ? _store.ReadNativeOptions(s.Account) : null;
-        try { _store.SaveNativeOptions(s.Account,s.Selected?.Id,op,body); }
+        if (op == 198 && !NativeCharacterOptions.CompleteBindingInput(body))
+        {
+            await ActivityFeedbackAsync(stream,s,"快捷键设置未完整收到，已保留上次设置。请重新保存。");
+            return;
+        }
+        var selected = s.Selected;
+        var before=op==197 && selected!=null ? _store.ReadNativeOptions(selected.AccountId) : null;
+        bool changed;
+        try { changed = _store.SaveNativeOptions(s.Account,selected?.Id,op,body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.Write($"settings not committed op={op}, {ex.GetType().Name}");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
             return;
         }
-        if (!mainUpload || s.Selected == null) return;
-        var updated = _store.ReadNativeOptions(s.Account);
-        bool changed = !(before?.Main ?? Array.Empty<byte>()).AsSpan()
-            .SequenceEqual(updated.Main ?? Array.Empty<byte>());
-        long now = Environment.TickCount64;
-        if (changed && (s.LastMenuApplyTick == 0 || now - s.LastMenuApplyTick >= 500))
-        {
-            s.LastMenuApplyTick = now;
-            await SendAsync(stream, s, 0, 173, updated.AccountMessage(), "apply-options173");
-        }
-        if (updated.Appearance343(s.Selected) is { } appearance)
-            await SendAsync(stream, s, 0, 343, appearance, "menu-appearance343");
-    }
-
-    private async Task RestoreAppearanceAsync(Stream stream, GameSession s)
-    {
-        if (s.Selected == null || string.IsNullOrEmpty(s.Account) || s.Selected.AccountId != s.Account) return;
-        if (_store.PostgresUp) return;
-        if (_store.ReadNativeOptions(s.Account).Appearance343(s.Selected) is { } appearance)
-            await SendAsync(stream, s, 0, 343, appearance, "restore-appearance343");
+        if (changed && before!=null && selected!=null && s.Selected?.Id==selected.Id && CurrentPlayer(s))
+            await SendCareerEffectAsync(stream,s,s.Selected,before);
+        // 044202F1 applies the edit before 04420361 sends C198. N440 is a
+        // full mode reload (03062300), not a save confirmation. Replaying
+        // it here races subsequent edits. Only select-440 loads a profile.
+        if (op != 198 || !changed || selected == null || !CurrentPlayer(s) || s.Selected?.Id != selected.Id)
+            return;
+        var saved = _store.ReadNativeOptions(selected.AccountId).Character(selected.Id);
+        if (saved.Bindings==null || !body.AsSpan(4).SequenceEqual(saved.Bindings))
+            await ActivityFeedbackAsync(stream,s,"快捷键设置回读不一致，请重新保存。");
     }
 }

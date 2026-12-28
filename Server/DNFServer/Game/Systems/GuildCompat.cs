@@ -13,6 +13,23 @@ internal static partial class GuildCN
 {
     internal const int Cost = 300000, Coin = 490011648, Potion = 10153528, Shop = 241, Merchant = 400001061;
     internal const int MonthlyGoal = 1100;
+    // 1.2 公会道具与净化卷轴常量（保留 B 的 Guild.Solo 策略）。
+    internal const uint PurificationAction = 167;
+    internal static uint ScrollDungeon(long item) => item switch
+    {
+        10161078 => 8504, 10161079 => 8507, 10161080 => 8505,
+        10161081 => 8503, 10161082 => 8508, 10161083 => 8500, _ => 0
+    };
+    internal static bool CraftSecret(long item) => item is 490001533 or 490001534;
+    internal static bool Puppet(long item) => item is 490016162 or 490016163;
+    internal static bool Use44(long item) => item == Potion || CraftSecret(item) || Puppet(item);
+    internal static int StackLimit(long item) => item switch
+    {
+        Potion => 1,
+        >= 490011722 and <= 490011726 or 490011833 or 490001533 or 490001534 => 100,
+        _ when Puppet(item) || ScrollDungeon(item) != 0 => 1000,
+        _ => 0
+    };
     // Guild.Solo (MOD-0008) 策略值：10 级即可建会、无名望门槛、单人推荐图额外 5 点。
     internal static readonly int Minimum = 10;
     internal static readonly int Fame = 0;

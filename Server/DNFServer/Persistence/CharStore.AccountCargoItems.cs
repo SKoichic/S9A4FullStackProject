@@ -27,7 +27,22 @@ public sealed partial class CharStore {
   if(!PostgresUp){lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonNode.Parse(bytes)!.AsObject():new JsonObject{["Capacity"]=0,["Gold"]=0,["Items"]=new JsonArray()};
  }
- private static void ReplaceCargoAttributes(JsonObject target,JsonObject source){foreach(string key in CargoAttributes){var attrs=target[key] as JsonObject??new JsonObject();foreach(string old in attrs.Select(x=>x.Key).Where(k=>int.TryParse(k,out int n)&&n>=131072&&n<196608).ToArray())attrs.Remove(old);if(source[key] is JsonObject saved)foreach(var pair in saved)if(int.TryParse(pair.Key,out int n)&&n>=131072&&n<196608)attrs[pair.Key]=pair.Value?.DeepClone();target[key]=attrs;}}
+ private static void ReplaceCargoAttributes(JsonObject target,JsonObject source){
+  foreach(string key in CargoAttributes){
+   var attrs=target[key] as JsonObject??new JsonObject();
+   // Collect names before mutation. Allocate a list only for groups with cargo keys.
+   List<string>? remove=null;
+   foreach(var pair in attrs)
+    if(int.TryParse(pair.Key,out int oldSlot)&&oldSlot>=131072&&oldSlot<196608)
+     (remove??=new List<string>()).Add(pair.Key);
+   if(remove!=null)foreach(string old in remove)attrs.Remove(old);
+   if(source[key] is JsonObject saved)
+    foreach(var pair in saved)
+     if(int.TryParse(pair.Key,out int savedSlot)&&savedSlot>=131072&&savedSlot<196608)
+      attrs[pair.Key]=pair.Value?.DeepClone();
+   target[key]=attrs;
+  }
+ }
  public static CharRow AccountCargoVirtual(CharRow row,JsonObject snapshot){var state=JsonNode.Parse(row.StateJson)!.AsObject();state["personal_cargo_items"]=snapshot["Items"]?.DeepClone()??new JsonArray();CopySpiritCargoWeek(state,snapshot);CopyRaidCargoWeek(state,snapshot);CopyPcCargoDay(state,snapshot);CopySpecialWeek(state,snapshot);ReplaceCargoAttributes(state,snapshot["Attributes"] as JsonObject??new JsonObject());return row with{StateJson=state.ToJsonString()};}
  public (CharRow Row,int Slot) MoveAccountCargo(CharRow expected,bool deposit,int source,int target,uint count,long item){
   if(expected==null)return(null,0);var snapshot=AccountCargoSnapshot(expected.AccountId);int capacity=snapshot["Capacity"]?.GetValue<int>()??0;if(capacity<=0)return(null,0);
@@ -85,7 +100,9 @@ public static partial class Packets {
   uint item=BitConverter.ToUInt32(copy,at+2);
   if(states.TryGetValue(key,out var state)&&state.Item==item)
   {
-   if(ModCatalog.ShowCard(state.EnchantCard)){BitConverter.GetBytes(state.EnchantCard).CopyTo(copy,at+14);copy[at+18]=state.EnchantStage;}
+   if(TitleBeadsCN.Valid(item,state.TitleEnchant))
+       BitConverter.GetBytes(state.TitleEnchant).CopyTo(copy,at+97);
+   else if(ModCatalog.ShowCard(state.EnchantCard)){BitConverter.GetBytes(state.EnchantCard).CopyTo(copy,at+14);copy[at+18]=state.EnchantStage;}
    if(MedalDaphne.HasSockets(state.Gems))Convert.FromHexString(state.Gems).CopyTo(copy,at+101);
    if(state.Emblems!=null)
    {
@@ -105,20 +122,27 @@ public static partial class Packets {
   if(abilities.TryGetValue(key,out var ab)&&ab.Item==item)BitConverter.GetBytes(ab.Packed).CopyTo(copy,at+144);
  }
  public static byte[] AccountCargoItems13(CharRow owner,JsonObject snapshot){var row=CharStore.AccountCargoVirtual(owner,snapshot);var data=new List<byte>{12};Wire.PutU16(data,(ushort)(snapshot["Capacity"]?.GetValue<int>()??0));Wire.PutU32(data,(uint)(snapshot["Gold"]?.Deserialize<long>()??0));var items=CharStore.GetPersonalCargo(row);Wire.PutU16(data,(ushort)items.Count);
+  if(items.Count==0){
+   // Craft data can reject a malformed row even without any visible item.
+   _=CharStore.GetCraftState(row);
+   return data.ToArray();
+  }
   var seals=CharStore.GetUnsealed(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);var dur=CharStore.GetDurability(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);var craft=CharStore.GetCraftState(row);
   var abilities=CharStore.GetChangeAbility(row);
   foreach(var item in items.OrderBy(i=>i.Slot)){
-   var core=UpdateItem14(item.Slot,item.ItemId,item.Count,seals,dur).AsSpan(3).ToArray();
-   ApplyCraftAttributes(core,0,131072+item.Slot,craft,abilities);
+   var update=UpdateItem14(item.Slot,item.ItemId,item.Count,seals,dur);
+   ApplyCraftAttributes(update,3,131072+item.Slot,craft,abilities);
+   var core=update.AsSpan(3);
    data.AddRange(core);
   }
   return data.ToArray();
  }
 }
 public sealed partial class GameServer {
- private async Task HandleAccountCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort target,uint count,uint item){
-  var moved=CurrentPlayer(s)&&s.Phase=="Town"&&(source==0&&destination==12||source==12&&destination==0)?_store.MoveAccountCargo(s.Selected,source==0,sourceSlot,target,count,item):(Row:(CharRow)null,Slot:0);
+ private async Task HandleAccountCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort target,uint count,uint item,byte[] body){
+  var moved=CurrentPlayer(s)&&s.Phase=="Town"&&!GoodsReplay(s,s.Selected.Id,19,body)&&(source==0&&destination==12||source==12&&destination==0)?_store.MoveAccountCargo(s.Selected,source==0,sourceSlot,target,count,item):(Row:(CharRow)null,Slot:0);
   if(moved.Row==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,source,destination,item),"account-cargo-move-rejected19");return;}
+  GoodsReplay(s,moved.Row.Id,19,body,true);
   ApplyTicketRow(s,moved.Row);await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(source,sourceSlot,count,destination,(ushort)moved.Slot),"account-cargo-moved19");await SendItemMain13Async(stream,s);
   foreach(var viewer in _online.Values.Where(v=>CurrentPlayer(v)&&v.Account==s.Account&&v.Phase=="Town").ToArray())await SendToSessionAsync(viewer,0,13,AccountCargo13(viewer),"account-cargo-shared13");
  }

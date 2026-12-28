@@ -323,7 +323,7 @@ public sealed class AntonRaid
             Fail();
         if (State == AntonState.Intermission && now >= Deadline)
             Prepare(now);
-        foreach (AntonTimer timer in Timers.Where(t => t.Due <= now).OrderBy(t => t.Due).ToArray())
+        foreach (AntonTimer timer in DueTimers(Timers, now))
         {
             if (!Timers.Remove(timer) || State != AntonState.Fighting) continue;
             switch (timer.Action)
@@ -369,6 +369,23 @@ public sealed class AntonRaid
             Version++;
         }
         return Version != version;
+    }
+
+    // Timer actions can clear or replace entries. Snapshot only those already due,
+    // preserving insertion order for ties and skipping the sort for zero or one.
+    private static AntonTimer[] DueTimers(List<AntonTimer> source, long now)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        AntonTimer? first = null;
+        List<AntonTimer>? many = null;
+        foreach (AntonTimer timer in source)
+        {
+            if (timer.Due > now) continue;
+            if (first is null) first = timer;
+            else (many ??= new List<AntonTimer> { first }).Add(timer);
+        }
+        if (many is not null) return many.OrderBy(static t => t.Due).ToArray();
+        return first is null ? Array.Empty<AntonTimer>() : new[] { first };
     }
 
     private void Fail()

@@ -147,13 +147,13 @@ public sealed partial class GameServer
             return;
         }
         // 先同步已提交的背包、穿戴槽及附魔。相同物品号再次占用同一格也刷新。
-        await SendAsync(stream,s,0,13,Packets.WornSnapshot13(current),"privilege-rent-worn13");
+        await SendAsync(stream,s,0,14,Packets.WornSnapshot14(current),"privilege-rent-worn14");
         await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(current)),
             CharStore.GetInventory(current),CharStore.GetExpansionExtraSlots(current),CharStore.GetUnsealed(current),
             CharStore.GetDurability(current)),"privilege-rent-bag13");
         var ack=new byte[125];
         ack[0]=1;
-        // 旧位置已由两个 N13 替换，不再要求原窗按旧格删除，否则可能清掉刚补入的装备。
+        // 旧位置已由穿戴 N14 和背包 N13 替换，不再要求原窗按旧格删除。
         Array.Fill(ack,byte.MaxValue,1,120);
         for (int i=0;i<slots.Length;i++)
         {

@@ -30,13 +30,14 @@ public sealed partial class CharStore
     // Store the item and all of its per-slot data in the same revision.
     // Only the affected slots change. Preserve the original JSON values,
     // including any fields that a newer save may carry.
-    private static bool TransferEquipmentRecords(JsonObject root, CharRow before, int first, int second)
+    private static bool TransferEquipmentRecords(JsonObject root, CharRow before, int first, int second, bool? secondOccupied = null)
     {
         var bag = GetInventory(before);
         var worn = GetEquipment(before);
         bool HasBag(int slot) => bag.Any(e => e.Slot == slot);
         bool HasWorn(int slot) => worn.Any(e => e.EquipSlot == slot);
-        bool Occupied(int slot) => slot >= 65536 ? HasWorn(slot - 65536) : HasBag(slot);
+        bool Occupied(int slot) => slot == second && secondOccupied.HasValue
+            ? secondOccupied.Value : slot >= 65536 ? HasWorn(slot - 65536) : HasBag(slot);
 
         foreach (string name in new[] { "unsealed", "durability", "equipment_craft", "change_ability" })
         {
@@ -90,6 +91,7 @@ public sealed partial class CharStore
         // snapshots at the save boundary as well as in the client handler.
         if (bag < 3 || bag > 40 + GetExpansionExtraSlots(expected) ||
             (worn is < 11 or > 23 && worn != OffHandSlot)) return null;
+        var transferStarted = DateTimeOffset.UtcNow;
         var oldBag = GetInventory(expected);
         var oldWorn = GetEquipment(expected);
         if (oldBag.Count(i => i.Slot == bag) > 1 || oldWorn.Count(i => i.EquipSlot == worn) > 1 ||
@@ -114,10 +116,16 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(state)!.AsObject();
         if (LockedForCraft(root, bag) || LockedForCraft(root, 65536 + worn) ||
             !TransferEquipmentRecords(root, expected, bag, 65536 + worn)) return null;
-        // A sealed item becomes bound when the player actually wears it.
-        if (AmalgamationCN.NeedsBinding(toWorn.ItemId) &&
+        // The fusion predicate covers legendary/epic gear only. Sealed rare,
+        // unique and chronicle gear also loses the seal on wear. Keep that
+        // fact on the exact copy so bulk sale/disassembly can protect it.
+        static bool BindOnWear(uint item) => AmalgamationCN.NeedsBinding(item) ||
+            (item > 0 && EquipmentMetadata.WornSlot(item) is >= 11 and <= 23 and not 17 &&
+             EquipmentMetadata.Rarity(item) is 2 or 3 or 5 &&
+             AccountCargoPolicy.Allows(item, false) && !AccountCargoPolicy.Allows(item, true));
+        if (BindOnWear(toWorn.ItemId) &&
             !MarkWornBinding(root,65536 + worn,toWorn.ItemId)) return null;
-        if (AmalgamationCN.NeedsBinding(fromWorn.ItemId) &&
+        if (BindOnWear(fromWorn.ItemId) &&
             !MarkWornBinding(root,bag,fromWorn.ItemId)) return null;
         var planned = expected with { StateJson = root.ToJsonString() };
         // Refuse a partial write if either of the legacy JSON helpers kept
@@ -125,6 +133,7 @@ public sealed partial class CharStore
         if (!GetEquipment(planned).OrderBy(i => i.EquipSlot).SequenceEqual(equipment.OrderBy(i => i.EquipSlot)) ||
             !GetInventory(planned).OrderBy(i => i.Slot).SequenceEqual(inventory.OrderBy(i => i.Slot))) return null;
         string moved=SkillSwitchCN.Move(planned.StateJson,0,bag,3,ActorSlotForEquipSlot(worn));
+        if (CrossedBagExpiry(expected, transferStarted, inventory)) return null;
         return CommitCharacterState(expected, moved);
     }
 
@@ -162,6 +171,7 @@ public sealed partial class CharStore
     internal CharRow? CommitBagMove(CharRow expected,
         List<(int Slot,long ItemId,long Count)> inventory, int first, int second, bool moveEquipment, bool stacking)
     {
+        var transferStarted = DateTimeOffset.UtcNow;
         var previous = GetInventory(expected);
         if (first == second || LockedInBag(expected, first) || LockedInBag(expected, second) ||
             inventory.Select(i => i.Slot).Distinct().Count() != inventory.Count ||
@@ -194,6 +204,7 @@ public sealed partial class CharStore
             if (!TransferEquipmentRecords(root, expected, first, second)) return null;
             state = SkillSwitchCN.Move(root.ToJsonString(),0,first,0,second);
         }
+        if (CrossedBagExpiry(expected, transferStarted, inventory)) return null;
         return CommitCharacterState(expected, state);
     }
 }

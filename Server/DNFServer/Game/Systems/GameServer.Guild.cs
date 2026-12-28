@@ -22,6 +22,16 @@ public static class GuildClientPackets
         return Encoding.GetEncoding(54936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     }
     public static byte[] Accepted() => new byte[] { 1 };
+    public static byte[] UserChannelFound(byte serverGroup, string charName, byte channelGroup, byte channelNo)
+    {
+        var w = new List<byte> { 1, serverGroup };
+        PutText(w, charName, 50);
+        w.Add(channelGroup);
+        w.Add(channelNo);
+        return w.ToArray();
+    }
+    public static byte[] UserChannelNotFound(ushort error = 1)
+        => new byte[] { 0, (byte)(error & 0xFF), (byte)(error >> 8) };
     public static byte[] Rejected(ushort error = 0)
     {
         var w = new List<byte> { 0 };

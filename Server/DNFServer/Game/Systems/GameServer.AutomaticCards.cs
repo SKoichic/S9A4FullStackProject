@@ -6,22 +6,40 @@ namespace FreshRoot;
 // 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
 public sealed class SettlementCardRound {
  public readonly GameSession[] Members;
+ // C7 可在同一连接重选角色。结算的角色序号固定，旧牌位不能读取新角色的奖励。
+ internal readonly ushort[] CharacterIds;
+ internal Dictionary<int,(uint Item,uint Count)[]>? DisplayItems(
+     Func<GameSession,(uint Item,uint Count)[]> select,bool skipEmpty=false)
+ {
+  var rows=new Dictionary<int,(uint Item,uint Count)[]>(Members.Length);
+  bool any=false;
+  for(int i=0;i<Members.Length;i++)
+  {
+   var member=Members[i];
+   var items=member.CardRound==this ? select(member) : Array.Empty<(uint Item,uint Count)>();
+   rows.Add(i,items);
+   any|=items.Length!=0;
+  }
+  return skipEmpty && !any ? null : rows;
+ }
  public readonly Dictionary<int,uint> Rewards;
  internal readonly Dictionary<int,uint> DaybreakCounts = new();
  internal readonly Dictionary<int,uint> HopeCounts = new();
  // Capture eligibility before the next selection can replace the dungeon id.
  internal readonly HashSet<int> FieldCardMail = new();
+ internal readonly HashSet<int> PublishedRaidLoot = new();
  public readonly Dictionary<int,uint> Gold;
  public const int PaidCost=4000;
  public readonly Dictionary<int,uint> PaidRewards;
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
  public DateTimeOffset Deadline;
- public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
+ public SettlementCardRound(GameSession[] members){Members=members;CharacterIds=members.Select(p=>(ushort)p.Selected.Id).ToArray();PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
 }
 public sealed partial class GameServer {
  private static bool NoOrdinaryCard(GameSession s) => s.MiangRun!=null || s.SpecialRunKind==6 ||
-     StoryEntry.NoResultCard(s.DungeonId) ||
+     EmpireArenaCN.Dungeon(s.DungeonId) ||
+     StoryEntry.NoResultCard(s.DungeonId) || SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) ||
      s.SpecialRunKind==7 && !ExileRun.Final(s.DungeonId);
  // All fifteen normal, guide and solo Exile scripts say [gold card use] 0.
  private static bool NoPaidCard(GameSession s) => s.SpecialRunKind==7 || NoOrdinaryCard(s) || StoryEntry.AeternaNormalBoss(s.DungeonId) ||
@@ -50,7 +68,7 @@ public sealed partial class GameServer {
   if(!s.SettlementStarted)return;
   foreach(var member in CardMembers(s).Where(p=>p.PlayerDead&&p.CardRound==s.CardRound&&MiangRunState.SameCell(s,p)&&p.Phase=="Dungeon"&&p.MapId==s.MapId&&p.DungeonId==s.DungeonId)){
    member.PlayerDead=false;
-   foreach(var viewer in CardMembers(s).Where(p=>p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
+   foreach(var viewer in CardMembers(s).Where(p=>p.CardRound==s.CardRound&&p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
     await SendToSessionAsync(viewer,0,32,PlayerLife32(member),"settlement-free-revive32");
    _log.Write($"DIAG settlement-free-revive char={member.Selected.Id} dungeon={s.DungeonId} coins=unchanged");
   }
@@ -66,7 +84,16 @@ public sealed partial class GameServer {
   return new[]{s};
  }
  private int CardMemberSlot(GameSession s)=>Array.IndexOf(CardMembers(s),s);
- private byte[] BuildCardLayout(GameSession s){var party=CardMembers(s);var b=new List<byte>{1};for(int i=0;i<8;i++)Wire.PutU16(b,i<party.Length?(ushort)CharStore.GetFatigue(party[i].Selected):ushort.MaxValue);return b.ToArray();}
+ private byte[] BuildCardLayout(GameSession s){
+  var party=CardMembers(s);var b=new List<byte>{1};
+  for(int i=0;i<8;i++){
+   // 仍在本轮才发当前疲劳，已离场按既有空位值保留原槽序。
+   ushort fatigue=i<party.Length && (s.CardRound==null || party[i].CardRound==s.CardRound) &&
+       party[i].Selected is {} row ? (ushort)CharStore.GetFatigue(row) : ushort.MaxValue;
+   Wire.PutU16(b,fatigue);
+  }
+  return b.ToArray();
+ }
  private byte[] BuildCardOwners(GameSession s)=>EncodeCardOwners(s,null);
  private byte[] EncodeCardOwners(GameSession s,GameSession? viewer){
   var party=CardMembers(s);var b=new List<byte>{1};
@@ -95,14 +122,22 @@ public sealed partial class GameServer {
    free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
   }
  }
+ // 02FE4350..02FE44B3 不分成功失败，固定遍历八个牌位。FF 表示没有新选牌人。
+ private static byte[] CardRejection(byte error){
+  var reply=new List<byte>(Packets.Fail(error));
+  for(int i=0;i<8;i++)reply.AddRange([255,255,0,0]);
+  return reply.ToArray();
+ }
  private async Task SelectSettlementCardAsync(Stream stream,GameSession s,byte[] body){
-  if(!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId)return;
+  if(EmpireArenaCN.Dungeon(s.DungeonId)||!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||!CurrentPlayer(s)){
+   await SendAsync(stream,s,1,71,CardRejection(20),"card-inactive71");return;
+  }
   bool shape=body.Length==1&&body[0]<4||body.Length==2&&body[0]<=1&&body[1]<4;
-  if(!shape){await SendAsync(stream,s,1,71,Packets.Fail(20),"card-invalid71");return;}
+  if(!shape){await SendAsync(stream,s,1,71,CardRejection(20),"card-invalid71");return;}
   EnsureCardRound(s);
   bool paid=body.Length==2&&body[0]==1;int card=body[^1];
-  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-paid-unavailable71");return;}}
-  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-unavailable71");return;}
+  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-paid-unavailable71");return;}}
+  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-unavailable71");return;}
   await SendCardOwnersAsync(stream,s);
  }
  private async Task<bool> ClaimPaidCardAsync(Stream stream,GameSession s,int card){
@@ -124,7 +159,11 @@ public sealed partial class GameServer {
   var available=Enumerable.Range(0,4).Where(i=>!round.FreeOwners.ContainsKey(i)).ToArray();
   return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
  }
- private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1){
+ private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1,bool nativeRaid=false){
+  // All nine conquest DGN disable reward cards. C46 handles the separate
+  // sequence reward. A late C71 or timer must not create a generic card receipt.
+  if(EmpireArenaCN.Dungeon(s.DungeonId) || SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId))
+  {s.AutoCardDue=default;return false;}
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
    // Reveal them once without granting again or moving an already chosen card.
@@ -138,7 +177,7 @@ public sealed partial class GameServer {
    s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
    return true;
   }
-  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
+  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||(!s.CardLayoutReady && !(nativeRaid && ModernFlipReady(s)))||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
   EnsureCardRound(s);var used=s.CardRound!.FreeOwners.Keys.ToHashSet();
   int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
   if(card<0||card>3||used.Contains(card))return false;
@@ -166,6 +205,11 @@ public sealed partial class GameServer {
   var row=_store.GrantDungeonLoot(s.Selected,receipt,grantList,gold);
   bool fieldCard=s.CardRound.FieldCardMail.Contains(member) &&
       s.CardRound.Rewards.TryGetValue(member,out uint frozen) && frozen==s.CardEquipment;
+#if CN100_SHORTCUTS
+  // 同行者没有自己的牌。仅主角本轮已公布的普通装备牌可以复用满包邮件。
+  if(row==null && !raidCard && !fieldCard && member==0 && freeCount==1 &&
+     DungeonRewards.OrdinaryCardItem(s.CardEquipment) && CompanionOwnerCard(s)) fieldCard=true;
+#endif
   if(row==null && !raidCard && (daybreak || hope || fieldCard || LukeNormal.OnRoute(s) || s.DungeonId==CharStore.HopeDungeon || IsStoryDropRoom(s)) && s.CardEquipment!=0 &&
      grantList.Count==1 && grantList[0]==((long)s.CardEquipment,(long)freeCount))
       row=_store.ReserveStoryCardMail(s.Selected,receipt,s.CardEquipment,gold,freeCount);
@@ -183,6 +227,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
   if(raidCard || grantList.Any(p=>p.Item1==CharStore.SongId))
    await SyncRaidSongsAsync(stream,s);
+  if(raidCard && ModernFlipReady(s))await PublishModernFlipAsync(stream,s);
   _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");return true;
  }
  private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){
@@ -211,6 +256,7 @@ public sealed partial class GameServer {
  // 所以在结算状态被清掉之前先补翻。只翻未翻的牌（FreeCardClaimed 的 ClaimFreeCardAsync
  // 自己会跳过），奖励走现有翻牌逻辑，翻完立刻把“谁翻了哪张”同步给全队（op71）。
  private async Task ClaimFreeCardOnExitAsync(Stream stream,GameSession s,string reason){
+  if(EmpireArenaCN.Dungeon(s.DungeonId))return;
   if(s.FreeCardIndex>=0||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return;
   s.CardLayoutReady=true;
   if(await ClaimFreeCardAsync(stream,s,reason))await SendCardOwnersAsync(stream,s);

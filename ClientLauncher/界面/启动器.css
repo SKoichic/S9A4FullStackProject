@@ -1,0 +1,171 @@
+/* 独立的外观比较工具，始终位于游戏窗口外。 */
+body{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:100vh;min-height:100dvh;background:#101013;color:#eeedf1}
+.preview{width:min(96vw,1360px);--height:clamp(500px,min(53vw,100vh - 122px),766px);--height:clamp(500px,min(53vw,100dvh - 122px),766px)}
+.preview .caption{justify-self:start}
+body.thumbnail{display:block;overflow:hidden}
+.thumbnail .preview{width:100vw;--height:100vh}
+.thumbnail .inspect,.thumbnail .outside{display:none}
+.thumbnail .skin .wallpaper{animation:none}
+.inspect,.outside,.art-picker,.caption,.looks,.looks a,.outside a,.artfoot a,.cine-head,.cine-head nav,.cine-head a,.insignia,.cine-base,.inscription,.enter,.sidepaper a,.playnow,.art-tools,.filmstrip,.buttons,.artfoot{display:flex;align-items:center}
+.inspect{min-height:70px;display:grid;grid-template-columns:1fr auto 1fr;gap:14px;padding-inline:3px}
+.caption,.art-picker{font-size:14px;color:#c6c5cc;gap:10px}
+.caption .icon{font-size:17px}
+.looks{gap:4px;background:#222227;border:1px solid #303037;border-radius:9px;padding:4px}
+.looks a{gap:8px;padding:8px clamp(13px,1.8vw,30px);color:#c5c4ca;line-height:1.5;border-radius:6px;font-size:14px;font-weight:500}
+.looks b{font:700 13px/1 Arial,sans-serif;color:#9a99a1}
+.looks a:hover{background:#37373d;color:white}
+.looks a[aria-current=page]{color:#202025;background:#f4f1eb;box-shadow:0 2px 8px #05030445;font-weight:700}
+.looks a[aria-current=page] b{color:#8d4b24}
+.art-picker{justify-self:end;padding:6px 0}
+.art-picker img{width:42px;height:27px;object-fit:cover;border-radius:3px}
+.art-picker .icon{width:14px}
+.outside{justify-content:space-between;gap:8px;min-height:48px;padding:10px 2px;color:#a7a6ae;font-size:13px}
+.outside a,.artfoot a{gap:8px;white-space:nowrap}
+.outside .icon,.artfoot .icon{font-size:12px}
+#stage{height:var(--height);background:#17141d;box-shadow:0 18px 50px #0005}
+.skin{position:relative;isolation:isolate;overflow:hidden;width:100%;height:100%}
+.wallpaper{position:absolute;inset:0;z-index:-3;object-fit:cover;object-position:var(--focus,50% 28%);width:100%;height:100%;user-select:none;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ .skin.fresh .wallpaper{animation:develop .45s cubic-bezier(.18,.83,.26,1)}
+ @keyframes develop{from{filter:brightness(.66) saturate(.6);transform:scale(1.018)}to{filter:none;transform:none}}
+}
+/* A　把文字留在原画的两个边角。 */
+#cinema{display:flex;flex-direction:column;justify-content:space-between;padding:clamp(23px,3vw,48px) 4.4% clamp(42px,5vw,78px);color:#fff8eb}
+#cinema:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#0b0811b8,transparent 25%),linear-gradient(0deg,#0d0814ed,transparent 43%),radial-gradient(ellipse 66% 54% at bottom left,#140b16a8,transparent)}
+.cine-head,.cine-base{justify-content:space-between;gap:20px}
+.insignia{gap:12px;font:700 italic 23px/1 Georgia,serif;text-shadow:0 2px 14px #17071b}
+.insignia>svg{width:46px;color:#f4e1bb;filter:drop-shadow(0 2px 5px #201422)}
+.cine-head nav{gap:clamp(18px,2.9vw,48px)}
+.cine-head a{padding:9px 0;position:relative;gap:9px;font-size:clamp(14px,1.14vw,17px);font-weight:600;text-shadow:0 2px 6px #130b15,0 2px 20px #0a0119}
+.cine-head a:after{content:"";position:absolute;bottom:0;left:0;height:1px;width:0;background:currentColor;transition:width .24s}
+.cine-head a:hover:after,.cine-head a:focus-visible:after{width:100%}
+.cine-head a .icon{filter:drop-shadow(0 2px 5px #130c16)}
+.cine-base{align-items:flex-end}
+.signature{color:#fff6e4;filter:drop-shadow(0 5px 15px #160411);padding-left:.2em}
+.signature h1{font:700 clamp(44px,5.4vw,82px)/1.12 "STXingkai","KaiTi","STKaiti",var(--serif);transform:skew(-8deg) rotate(-2deg);white-space:nowrap;letter-spacing:-.035em}
+.signature h1 span{display:inline-block;font-size:.74em;color:#f1ce94;padding:0 .02em;transform:translateY(-.06em)}
+.inscription{margin:20px auto 0;gap:14px;justify-content:center;color:#f3d9af;font:600 clamp(14px,1.32vw,20px)/1.5 var(--serif);letter-spacing:.55em;text-indent:.55em}
+.inscription span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#ffedc5);position:relative}
+.inscription span:after{content:"";position:absolute;right:0;top:-2px;width:5px;height:5px;transform:rotate(45deg);background:#f3d9af}
+.inscription span+span{transform:rotate(180deg)}
+.enter{min-height:clamp(68px,6.1vw,88px);width:clamp(244px,22vw,320px);justify-content:center;gap:8%;position:relative;isolation:isolate;color:#241919;font:700 clamp(23px,2vw,30px)/1 var(--serif);letter-spacing:.12em;filter:drop-shadow(0 8px 18px #18071962)}
+.enter:before,.enter:after{content:"";position:absolute;z-index:-1;inset:0;transform:skewX(-12deg);border:1px solid #fff2d5;transition:background .2s}
+.enter:before{background:#fff0d6;inset:5px}
+.enter:after{border-inline:3px double #fff2d5}
+.enter svg{width:16%;transition:transform .2s}
+.enter:hover:not(:disabled){color:#391f10}
+.enter:hover:before{background:#fffaf0}
+.enter:hover svg{transform:translateX(6px)}
+/* C　左栏如纸质封面，右幅单独取景。 */
+#studio{display:grid;grid-template-columns:clamp(254px,23.5%,318px) minmax(0,1fr);background:#f6f5ef;color:#17191a}
+.sidepaper{display:flex;flex-direction:column;justify-content:space-between;gap:16px;padding:clamp(28px,3.7vw,60px) clamp(24px,2.6vw,40px) clamp(30px,3vw,48px);position:relative}
+.edlogo{font:1000 italic clamp(50px,4.6vw,68px)/.92 "Arial Black",Arial,sans-serif;letter-spacing:-.04em;white-space:nowrap}
+.edlogo span{color:#cf431b}
+.printmark h1{font-size:clamp(23px,1.95vw,30px);letter-spacing:.035em;margin:16px 0 4px}
+.printmark p{color:#625d56;font-size:14px;letter-spacing:.16em}
+.sidepaper nav{border-block:1px solid #d8d4cb;padding:12px 0;display:grid;gap:4px}
+.sidepaper nav a{padding:14px 8px;gap:14px;font-weight:600;font-size:16px}
+.sidepaper nav a i:first-child{font-size:18px}
+.sidepaper nav a i:last-child{margin-left:auto;color:#776e62;font-size:13px}
+.sidepaper nav a:hover{background:#eae5db;color:#ac350e}
+.playnow{height:66px;justify-content:center;gap:13px;color:#201410;background:#ff7042;font-size:21px;letter-spacing:.06em;font-weight:800;position:relative;overflow:hidden}
+.playnow:after{content:"";position:absolute;right:-10px;bottom:-10px;width:34px;height:76px;transform:skew(-25deg);background:repeating-linear-gradient(90deg,#31190533 0 3px,transparent 3px 8px)}
+.playnow .icon{fill:currentColor;width:20px}
+.playnow:hover:not(:disabled){color:#241208;background:#ff8858}
+.sidepaper :focus-visible{outline-color:#98380a}
+.printart{isolation:isolate;position:relative;overflow:hidden}
+.printart:before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0e0c16cb,transparent 27%);z-index:-1}
+.art-tools{position:absolute;bottom:clamp(26px,3vw,46px);left:5%;right:5%;gap:16px;color:white;justify-content:space-between;font-size:18px;font-weight:600;text-shadow:0 2px 8px #16091f}
+.filmstrip{gap:12px}
+.filmstrip button{width:clamp(54px,5.5vw,82px);aspect-ratio:1.65;position:relative;box-shadow:0 4px 12px #08051466}
+.filmstrip button img{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(.72)}
+.filmstrip button[aria-pressed=true]{outline:2px solid white;outline-offset:3px}
+.filmstrip button[aria-pressed=true] img,.filmstrip button:hover img{filter:none}
+/* 原画选择和操作确认。 */
+.artfoot{justify-content:space-between;gap:16px;flex-wrap:wrap;color:#b5b7c2}
+.buttons{flex-wrap:wrap;gap:12px}
+#cancel{background:#24262c;border-color:#464952}
+#cancel:hover{border-color:#e9d2aa}
+dialog{background:#1e2026;border-color:#454751;box-shadow:0 20px 70px #0008}
+.dialoghead{border-color:#3b3d46}
+.buttons{margin-top:24px;justify-content:flex-end}
+.buttons .btn{margin:0;width:auto}
+#message{white-space:pre-line;overflow-wrap:anywhere;line-height:1.9}
+#artDialog{width:min(704px,94vw)}
+.artgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 22px;padding:24px}
+.artgrid button{font-size:14px;font-weight:600;color:#d4d5db}
+.artgrid img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;margin-bottom:8px}
+.artgrid button[aria-pressed=true]{color:var(--gold)}
+.artgrid button[aria-pressed=true] img{outline:2px solid var(--gold);outline-offset:3px}
+.artfoot{padding:0 24px 20px;font-size:13px}
+
+
+@media(max-width:850px){
+ .inspect{grid-template-columns:1fr auto}
+ .caption{display:none}
+ .looks{justify-self:start}
+ .looks a{padding:8px 12px}
+ #cinema{padding-inline:5%}
+ .cine-base{align-items:flex-start;flex-direction:column;gap:32px}
+ .enter{margin-left:6px}
+ .signature h1{font-size:52px}
+ #cinema:before{background:linear-gradient(180deg,#0a0613cc,transparent 25%),linear-gradient(0deg,#0a0613e8,transparent 70%)}
+ .art-tools{flex-direction:column;align-items:flex-start}
+ .filmstrip{gap:8px}
+}
+@media(max-width:680px){
+ .preview{width:100%;--height:clamp(550px,100dvh - 134px,800px)}
+ .inspect{padding:10px 12px;gap:9px}
+ .looks{gap:0;padding:3px}
+ .looks a{font-size:13px;gap:4px;padding:9px 8px}
+ .art-picker{font-size:13px;gap:4px}
+ .art-picker img,.art-picker i{display:none}
+ .outside{padding-inline:14px;font-size:12px;flex-wrap:wrap}
+ .cine-head{flex-direction:column;align-items:flex-start;gap:12px}
+ .cine-head nav{gap:20px}
+ .cine-head a{font-size:13px;gap:5px}
+ #cinema{padding:26px 6% 46px}
+ .signature h1{font-size:clamp(39px,10vw,55px)}
+ .inscription{font-size:14px;margin-top:14px}
+ .enter{width:214px;min-height:60px;font-size:21px}
+ #studio{grid-template-columns:1fr;grid-template-rows:1fr auto}
+ .printart{grid-area:1/1}
+ .art-tools{flex-direction:row;align-items:center;bottom:22px;font-size:14px;gap:10px}
+ .filmstrip button{width:clamp(36px,10.8vw,50px)}
+ .sidepaper{grid-area:2/1;display:grid;grid-template-columns:1fr auto;gap:12px;padding:22px}
+ .printmark h1{font-size:18px;margin:6px 0 0}
+ .edlogo{font-size:32px}
+ .printmark p{font-size:13px}
+ .playnow{height:52px;font-size:17px;padding:0 22px;align-self:center}
+ .sidepaper nav{grid-row:2;grid-column:1/-1;display:flex;justify-content:space-between;border-bottom:0;padding:5px 0 0}
+ .sidepaper nav a{font-size:14px;gap:6px;padding:10px 0}
+ .sidepaper nav a i:first-child{font-size:14px}
+ .sidepaper nav a i:last-child{display:none}
+
+
+
+
+
+ .artgrid,.artfoot{padding-inline:16px}
+ .artgrid{gap:12px}
+}
+@media(max-width:440px){
+ .looks b{display:none}
+ .looks a{padding-inline:7px}
+ .sidepaper{padding:16px}
+
+
+ .outside{gap:3px 10px}
+
+ .artfoot{gap:8px}
+ .cine-head nav{gap:14px}
+ .sidepaper nav a{font-size:13px}
+
+}
+@media(max-width:360px){
+ .looks a{font-size:12px;padding-inline:5px}
+ .preview .art-picker{font-size:12px}
+ .cine-head i,.sidepaper nav i:first-child{display:none}
+ .playnow{padding:0 16px}
+ .filmstrip button{width:32px}
+}

@@ -29,7 +29,9 @@ public sealed partial class CharStore {
   string state=WithCompletedQuests(WithAcceptedQuests(received,active),completed);
   var root=JsonNode.Parse(state)!.AsObject();
   (root["npc_quest_ready"] as JsonObject)?.Remove("12313");
-  root["sp_spent"]=AwakeningSp.Reprice(expected);
+  var skills=GetSkills(expected);
+  AwakeningSp.GrantFreeSkill(expected.Job,GetGrowType(expected),expected.Level,true,skills);
+  WriteSkills(root,skills,AwakeningSp.Reprice(expected));
   return(CommitAwakeningHandIn(expected,EnlightenmentQuest,root),slot);
  }
 }

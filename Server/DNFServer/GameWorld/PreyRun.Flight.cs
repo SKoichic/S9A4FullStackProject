@@ -12,6 +12,7 @@ public sealed partial class PreyRun
     private readonly object _flightGate=new();
     internal readonly SemaphoreSlim FlightDelivery=new(1,1);
     private DateTimeOffset _lastHp,_departure,_arrival,_protectedUntil,_phaseDelay;
+    internal DateTimeOffset FlightFailedAt { get; private set; }
     private int _damage,_phaseOneHp,_station;
     private bool _enhanced;
     private byte _flyingPhase;
@@ -105,14 +106,17 @@ public sealed partial class PreyRun
             if (elapsed<=0) return;
             _lastHp=start.AddSeconds(elapsed);
             // HP DECREASE 2/17 按阶段每秒计，防守失败另走本次实际撤退。
-            DamageFlight(elapsed*(Phase==1?2:17));
+            // 客户端在跨周后才上报时，仍按原本逐秒扣除中体力归零的那一秒登记。
+            int rate=Phase==1?2:17;
+            int secondsUntilLoss=(CurrentHp+rate-1)/rate;
+            DamageFlight(elapsed*rate,start.AddSeconds(Math.Min(elapsed,secondsUntilLoss)));
         }
     }
 
-    private void DamageFlight(int points)
+    private void DamageFlight(int points,DateTimeOffset at)
     {
         _damage=Math.Min(MaxHp,_damage+points);
-        if (CurrentHp==0) Failed=true;
+        if (CurrentHp==0) { FlightFailedAt=at; Failed=true; }
     }
 
     private void FailedDefence(uint id,DateTimeOffset now)
@@ -122,7 +126,7 @@ public sealed partial class PreyRun
         {
             TickFlight(now);
             if (!Finished && !Failed && _flyingPhase==1 && now>=_protectedUntil)
-                DamageFlight(Path==Route.Guide?2000:1300);
+                DamageFlight(Path==Route.Guide?2000:1300,now);
         }
     }
 
@@ -162,7 +166,7 @@ public sealed partial class PreyRun
                     _departure=now.AddTicks(-progress);
                 }
                 _arrival=_departure.AddTicks(TravelTicks);
-                if (CurrentHp==0) Failed=true;
+                if (CurrentHp==0) { FlightFailedAt=now; Failed=true; }
             }
             uint Station(int n)=>Phase==1 ? (uint)(301+n%16) : SkyRoute[n%SkyRoute.Length];
             var data=new FlightView(Phase,Failed,CurrentHp,MaxHp,

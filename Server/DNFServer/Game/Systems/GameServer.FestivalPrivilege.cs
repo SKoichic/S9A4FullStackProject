@@ -42,14 +42,27 @@ public sealed partial class CharStore
     }
 
     // 490708240 [expPercentUp] 50, Lv95-99, next daily reset.
-    internal CharRow? UsePrivilegeCapsule(CharRow row,ushort slot)
+    internal CharRow? UsePrivilegeCapsule(CharRow row,ushort slot,uint item=490708240)
     {
-        if (row.Level is <95 or >99 || !AllowedBagPosition(row,490708240,slot)) return null;
-        var root=PrepareBagRemoval(row,[(0u,slot,490708240L,1L)],out var inv);
+        // Weekly dungeon STKs specify 10% or one level at Lv70..94.
+        bool allowed=item switch {
+            490708240 => row.Level is >=95 and <=99,
+            490013628 or 490013635 => row.Level is >=70 and <=94,
+            WeddingCapsuleCN.Item => row.Level is >=30 and <=84,
+            _ => false
+        };
+        if (!allowed || !AllowedBagPosition(row,item,slot) || LockedInBag(row,slot)) return null;
+        var root=PrepareBagRemoval(row,[(0u,slot,(long)item,1L)],out var inv);
         if (root==null) return null;
         ulong oldExp=GetExp(row), threshold=TotalExpForLevel(row.Level+1);
         if (oldExp>=threshold) return null;
-        ulong add=(threshold-TotalExpForLevel(row.Level))/2;
+        ulong add=item switch
+        {
+            WeddingCapsuleCN.Item => 30000UL, // [increase status type] [expUp], not a percentage
+            490013635 => threshold-oldExp,
+            490013628 => (threshold-TotalExpForLevel(row.Level))/10,
+            _ => (threshold-TotalExpForLevel(row.Level))/2
+        };
         ulong next=Math.Min(oldExp+add,TotalExpForLevel(100));
         if (next<=oldExp) return null;
         int level=LevelForTotalExp(next);
@@ -84,31 +97,49 @@ public sealed partial class GameServer
         internal bool HasPrivilege(DateTimeOffset now) => PrivilegeStart<=now && now<PrivilegeUntil;
     }
 
-    private async Task UsePrivilegeCapsuleAsync(Stream stream,GameSession s,ushort slot,uint instance)
+    private async Task UsePrivilegeCapsuleAsync(Stream stream,GameSession s,ushort slot,uint instance,uint item)
     {
+        bool wedding=item==WeddingCapsuleCN.Item;
+        string label=wedding ? "爱情成长胶囊" : item==490013635 ? "升级券" : "成长胶囊";
+        string range=wedding ? "30 至 84" : item==490708240 ? "95 至 99" : "70 至 94";
+        byte[] request=wedding ? BitConverter.GetBytes(slot) : Array.Empty<byte>();
+        if (wedding && s.Selected is {} owner && GoodsReplay(s,owner.Id,44,request))
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"wedding-capsule-repeat44");
+            return;
+        }
+        bool weekly=item is 490013628 or 490013635;
+        int key=checked(-(int)item);
+        if (weekly && s.PotionReadyAt.TryGetValue(key,out var ready) && Environment.TickCount64<ready)
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"weekly-capsule-cooldown44");
+            return;
+        }
         var before=s.Selected;
         var row=CurrentPlayer(s) && before!=null && s.Phase=="Town" && !_store.PostgresUp
-            ? _store.UsePrivilegeCapsule(before,slot) : null;
+            ? _store.UsePrivilegeCapsule(before,slot,item) : null;
         if (row==null)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"privilege-capsule-refused44");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
-                "成长胶囊 · 限 95 至 99 级在城镇使用，请检查道具锁和有效期。本次未扣胶囊。");
+                $"{label} · 限 {range} 级在城镇使用，请检查道具锁和有效期。本次未扣道具。");
             return;
         }
+        if (wedding) GoodsReplay(s,row.Id,44,request,true);
+        if (weekly) s.PotionReadyAt[key]=Environment.TickCount64+1000;
         ApplyTicketRow(s,row);
         var ack=new List<byte>{1};
         Wire.PutU16(ack,slot);
         ack.Add(0);
         Wire.PutU32(ack,instance);
-        Wire.PutU32(ack,490708240);
+        Wire.PutU32(ack,item);
         await SendAsync(stream,s,1,44,ack.ToArray(),"privilege-capsule44");
-        long left=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot && i.ItemId==490708240).Count;
-        await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?490708240L:uint.MaxValue,left),
+        long left=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
+        await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?item:uint.MaxValue,left),
             "privilege-capsule14");
         await SendAdventureLevelAsync(stream,s);
         if (before!=null && CurrentPlayer(s) && s.Selected?.Id==before.Id)
-            await ActivityFeedbackAsync(stream,s,$"成长胶囊 · 获得 {CharStore.GetExp(row)-CharStore.GetExp(before)} 经验，当前 {row.Level} 级。");
+            await ActivityFeedbackAsync(stream,s,$"{label} · 获得 {CharStore.GetExp(row)-CharStore.GetExp(before)} 经验，当前 {row.Level} 级。");
     }
 
     // 合同按账号保存。无合约、权益关闭和期限已过都要清掉原窗与本连接内的减免。

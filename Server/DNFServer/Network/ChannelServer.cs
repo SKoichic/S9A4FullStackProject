@@ -50,24 +50,8 @@ public sealed class ChannelServer
 		return Wire.AesEcbDecryptZeroPadded(Wire.ZlibDecompress(blob), key);
 	}
 
-	public async Task RunAsync(TcpListener listener, CancellationToken ct)
-	{
-		var connections = new ConnectionTasks(_log, "channel", ct);
-		while (!ct.IsCancellationRequested)
-		{
-			TcpClient client;
-			try
-			{
-				client = await listener.AcceptTcpClientAsync(ct);
-			}
-			catch (OperationCanceledException)
-			{
-				break;
-			}
-			connections.Track(HandleAsync(client, ct));
-		}
-		await connections.DrainAsync();
-	}
+	public Task RunAsync(TcpListener listener, CancellationToken ct, Action? cancelHost = null)
+		=> ConnectionTasks.ListenAsync(listener, _log, "channel", ct, HandleAsync, cancelHost);
 
 	private async Task HandleAsync(TcpClient client, CancellationToken ct)
 	{
@@ -78,16 +62,16 @@ public sealed class ChannelServer
 			string remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
 			try
 			{
+				byte[] head = new byte[11];
 				while (!ct.IsCancellationRequested)
 				{
-					byte[] head = new byte[11];
 					await stream.ReadExactlyAsync(head, ct);
 					int num = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(2));
 					if (head[0] != 0 || num < 11 || num > 4096)
 					{
 						throw new InvalidDataException("channel packet bounds");
 					}
-					byte[] body = new byte[num - 11];
+					byte[] body = num == 11 ? Array.Empty<byte>() : new byte[num - 11];
 					if (body.Length != 0)
 					{
 						await stream.ReadExactlyAsync(body, ct);

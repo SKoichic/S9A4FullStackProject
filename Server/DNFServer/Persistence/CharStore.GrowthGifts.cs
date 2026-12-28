@@ -117,37 +117,46 @@ public sealed partial class CharStore
         return next;
     }
 
+    // 同版 [stat change duration] 与冷却长度一致。防虚弱、解除虚弱共用现有保护到期时间。
+    // 有固定过期日期的旧活动物品 490010243、490700369 不作为当前药剂。
+    internal static int RestGuardMinutes(long item) => item switch
+    {
+        490006925 or 490008441 or 490701705 => 10,
+        10005909 or 10087825 or 490000113 or 490002486 or 490003267 or 490005699 or 490007912 => 30,
+        490007908 or 490007910 => 60,
+        _ => 0
+    };
+
     // 使用本版的 6 点日界线，按角色和药剂编号记录每日使用；不吞掉满疲劳、已扩满时的道具。
     internal CharRow ConsumeGrowthSupply(CharRow row,ushort slot,long item)
     {
-        if(row==null || LockedInBag(row,slot))return null;
+        if(row==null || LockedInBag(row,slot) || row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
+        var started=DateTimeOffset.UtcNow;
         var removed=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inv);
-        if(removed==null)return null;
-        string state=WithInventory(removed.ToJsonString(),inv);
-        if(item is 490007908 or 490007910)
+        if(removed==null || WriteDebitedInventory(row,removed,inv,started) is not {} state)return null;
+        if(RestGuardMinutes(item) is >0 and var guardMinutes)
         {
-            if(!AllowedBagPosition(row,item,slot) || row.Level<1)return null;
             var now=DateTimeOffset.UtcNow;
             if(PcRestProtected(row,now))return null;
             var root=JsonNode.Parse(state).AsObject();
             root.Remove("town_rest_seconds");
-            root["pc_rest_guard_until"]=now.AddHours(1).ToUnixTimeMilliseconds();
+            root["pc_rest_guard_until"]=now.AddMinutes(guardMinutes).ToUnixTimeMilliseconds();
             return CommitCharacterState(row,root.ToJsonString());
         }
         if(FatiguePotions.Handles(item))
         {
-            if(!AllowedBagPosition(row,item,slot))return null;
             var clock=DateTimeOffset.UtcNow;
             var root=JsonNode.Parse(NormalizeFatigueState(state,clock)).AsObject();
             if(!TryRestoreFatigue(row,root,item,clock))return null;
             return CommitCharacterState(row,root.ToJsonString());
         }
-        if(item is 490025819 or PassItems.Expansion)
+        if(item is 2660298 or 490025819 or PassItems.Expansion)
         {
-            if(item==PassItems.Expansion && (row.Level<1 || !AllowedBagPosition(row,item,slot)))return null;
+            // 2660298 in the fixed packs adds one 8-slot stage per use.
             int stage=GetExpansionStage(row);
-            if(stage>=3)return null;
+            if(stage is <0 or >=3)return null;
             state=WithExpansionStage(state,stage+1);
+            if(GetExpansionStage(row with {StateJson=state})!=stage+1)return null;
         }
         else if(PassItems.CargoStage(item) is >0 and var target)
         {

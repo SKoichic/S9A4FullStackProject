@@ -88,7 +88,7 @@ public sealed partial class GameServer
             });
         if (!ok || s.Selected is not {} after)
         {
-            await SendAsync(stream,s,1,21,new byte[]{0,4,0},"sanctuary-rejected21");
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"sanctuary-rejected21");
             if (CurrentPlayer(s) && s.Selected?.Id==before?.Id)
                 await ActivityFeedbackAsync(stream,s,$"圣域商店 · {reason}，未扣圣域之痕");
             return;

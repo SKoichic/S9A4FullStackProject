@@ -5,7 +5,7 @@
 ## 对齐参考与对账
 
 - `D:/MySpace/DNFProject/poemtry-of-elves/src/FreshRoot`（下称 **A**）仅作为首轮功能与协议对齐的参考实现，后续修复均由人工提供修复源与校验依据；本仓库目标为 `S9A4FullStackProject`（下称 **B**）。A 的目录为扁平结构，B 的分层目录（`Application/`、`Game/{Activities03,Systems}/`、`Persistence/`、`Network/`、`Resources/`、`Pvf/` 等）不得整体覆盖，只按文件与符号参考迁入并适配。
-- 每次改动前后以 `python Tools/OpcodeAudit/audit_opcodes.py` 对账，要求 `MISSING 0`（当前基线：A dispatch 287 / B dispatch 335 / common 247 / A-only 40 全由前置路由守卫覆盖 / B-only 88）；进度与适配说明写入 `Docs/ReleaseComparison/OpcodeAndLogicGapAnalysis.md` 第 8 节。
+- 每次改动前后以 `python Tools/OpcodeAudit/audit_opcodes.py` 对账，要求 `MISSING 0`（当前基线：A dispatch 311 / B dispatch 364 / common 270 / A-only 41 全由前置路由守卫覆盖 / B-only 94；另以 1.2 修复源码为源对账 318/318 MISSING 0）；进度与适配说明写入 `Docs/ReleaseComparison/OpcodeAndLogicGapAnalysis.md` 第 8 节。
 - 保留 B 独立功能与已有实现：不得删除 `Game/Activities03/`、`Game/Systems/` 中的 B 独有文件，不得用 A 文件整文件覆盖 `GameServer.cs`、`CharStore.cs`、`Packets.cs`、`GameSession.cs` 等大文件；同名冲突先确认归属与依赖再改。
 - B 运行在 .NET 10，`Resources/*.json` / `*.json.gz` 以 `LogicalName="FreshRoot.<文件名>"` 嵌入，读取经 `PvfAssetCache.Open("FreshRoot.xxx.json")` 或程序集清单资源；A 的资源新增到 B 时沿用同一命名。
 

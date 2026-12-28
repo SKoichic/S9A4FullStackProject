@@ -44,17 +44,19 @@ public sealed partial class CharStore
         using var doc = JsonDocument.Parse(root.ToJsonString());
         var skills = StoredSkills(doc.RootElement);
         long spent = root["sp_spent"]?.GetValue<long>() ?? 0;
+        bool discount = root["completed_quests"] is JsonArray quests &&
+            quests.Any(q => q?.GetValue<uint>() is 6413 or EnlightenmentQuest);
         if (skills.Count == 0)
         {
-            WriteSkills(root,StartingSkills(job,grow,level),spent);
+            skills=StartingSkills(job,grow,level);
+            AwakeningSp.GrantFreeSkill(job,grow,level,discount,skills);
+            WriteSkills(root,skills,spent);
             return;
         }
 
         // Already paid for a rank which the new branch now grants for free?
         // Refund just the overlap. Higher ranks and the previous slot survive.
         var previous = StartingSkills(job,before,oldLevel);
-        bool discount = root["completed_quests"] is JsonArray quests &&
-            quests.Any(q => q?.GetValue<uint>() is 6413 or EnlightenmentQuest);
         var floors = StartingSkills(job,grow,level);
         if (before == 0 && grow is > 0 and < 16)
             spent = ApplyBranchLimits(job,grow,level,skills,previous,floors,spent,discount,false);
@@ -67,6 +69,7 @@ public sealed partial class CharStore
             for (int rank=start+1;rank<=end;rank++) spent-=AwakeningSp.Cost(discount,job,id,def,rank);
         }
         SkillBranches.Grant(skills,grow,level,job);
+        AwakeningSp.GrantFreeSkill(job,grow,level,discount,skills);
         WriteSkills(root,skills,spent);
     }
 
@@ -74,9 +77,16 @@ public sealed partial class CharStore
     // expiration. Do not treat an absent contract record as an expired one.
     internal CharRow ReconcileGrowthAtSelection(CharRow row)
     {
+        var projected=ProjectGrowthSkills(row);
+        return projected==row ? row : CommitCharacterState(row,projected.StateJson) ?? row;
+    }
+
+    // Also used to validate an inactive skill page without publishing it.
+    private CharRow ProjectGrowthSkills(CharRow row)
+    {
         byte grow = GetGrowType(row);
         if (!SkillBranches.HasBranch(row.Job,grow & 15)) return row;
-        using var doc = JsonDocument.Parse(row.StateJson);
+        var doc = ReadState(row.StateJson);
         var previous = StoredSkills(doc.RootElement);
         var floors = StartingSkills(row.Job,grow,row.Level);
         var skills = previous.Count == 0
@@ -146,6 +156,7 @@ public sealed partial class CharStore
             skills[id] = (v.Level,next);
             slots.Add(next);
         }
+        AwakeningSp.GrantFreeSkill(row.Job,grow,row.Level,discount,skills);
         bool sameSkills = spent == GetSpSpent(row) && skills.Count == previous.Count &&
             skills.All(p=>previous.TryGetValue(p.Key,out var v) && v==p.Value);
         if (doc.RootElement.TryGetProperty("expert_job",out _))
@@ -154,10 +165,10 @@ public sealed partial class CharStore
             if (ExpertJobs.RefreshRank(root,row.Level))
             {
                 if (!sameSkills && skills.Count<=byte.MaxValue) WriteSkills(root,skills,spent);
-                return CommitCharacterState(row,root.ToJsonString()) ?? row;
+                return row with {StateJson=root.ToJsonString()};
             }
         }
-        if (sameSkills) return row;
-        return CommitSkillPlan(row,skills,Math.Max(0,spent)) ?? row;
+        if (sameSkills || skills.Count>byte.MaxValue) return row;
+        return row with {StateJson=WithSkillsAndSpSpent(row.StateJson,skills,Math.Max(0,spent))};
     }
 }

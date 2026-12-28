@@ -3,7 +3,8 @@ namespace FreshRoot;
 public static partial class DungeonRewards {
  public sealed record Gear(long Id,int Level,int Rarity,int Weight);
  private static readonly Lazy<Gear[]> Gears=new(()=>{using var f=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.dungeon-rewards.json");return JsonSerializer.Deserialize<Gear[]>(f)!;});
- public static bool IsEquipment(long id)=>OperationHope.IsDrop(id)||RaidRewards.IsGear(id)||Gears.Value.Any(g=>g.Id==id)||QuestRewards.IsEquipment(id);
+ private static readonly Lazy<HashSet<long>> GearIds = new(() => Gears.Value.Select(g=>g.Id).ToHashSet());
+ public static bool IsEquipment(long id)=>OperationHope.IsDrop(id)||RaidRewards.IsGear(id)||GearIds.Value.Contains(id)||QuestRewards.IsEquipment(id);
  // The full gear catalog also contains untranslated CHN templates. Keep it for
  // inventory classification, but never issue unresolved-name templates as cards.
  private static readonly Lazy<HashSet<long>> NamedCardItems=new(()=>{using var f=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.card-reward-items.json")!;return JsonSerializer.Deserialize<HashSet<long>>(f)!;});
@@ -14,7 +15,8 @@ public static partial class DungeonRewards {
      EquipmentMetadata.WornSlot(g.Id) is >= 11 and <= 23).ToArray());
  private static readonly Lazy<HashSet<long>> CardIds = new(() => CardGear.Value.Select(g=>g.Id).ToHashSet());
  internal static bool OrdinaryCardItem(long id) => CardIds.Value.Contains(id);
- public static uint Card(int level)
+ private static readonly Lazy<(int Top, Lazy<Gear[]> Pool)[]> CardPools = new(BuildCardPools);
+ private static (int Top, Lazy<Gear[]> Pool)[] BuildCardPools()
  {
      // CN100 equipment.chn.str: an explicit test item, eight self-referencing
      // name keys and 39 explicitly marked event items. New generic draws only.
@@ -24,11 +26,22 @@ public static partial class DungeonRewards {
          or (>= 100330668 and <= 100330677) or (>= 100330827 and <= 100330836)
          or (>= 100330848 and <= 100330854) or 100331081 or 100331082
          or (>= 100331091 and <= 100331100);
-     var all=CardGear.Value.Where(g=>g.Level<=level && !Excluded(g.Id)).ToArray();
-     if(all.Length==0)throw new System.IO.InvalidDataException("No named card rewards for level "+level);
-     int top=all.Max(g=>g.Level);
-     var pool=all.Where(g=>g.Level>=top-5).ToArray();
-     return checked((uint)pool[Random.Shared.Next(pool.Length)].Id);
+     // Only the level keys are sorted. Each pool retains the original row order and multiplicity.
+     var available=CardGear.Value.Where(g=>!Excluded(g.Id)).ToArray();
+     return available.Select(g=>g.Level).Distinct().OrderDescending()
+         .Select(top=>(top,new Lazy<Gear[]>(()=>
+             available.Where(g=>g.Level<=top && g.Level>=top-5).ToArray())))
+         .ToArray();
+ }
+ public static uint Card(int level)
+ {
+     foreach(var (top,entries) in CardPools.Value)
+     {
+         if(top>level)continue;
+         var pool=entries.Value;
+         return checked((uint)pool[Random.Shared.Next(pool.Length)].Id);
+     }
+     throw new System.IO.InvalidDataException("No named card rewards for level "+level);
  }
  public static List<(long Item,long Count)> Wisdom(byte difficulty)=>PrepareWisdom(difficulty).Rewards;
 

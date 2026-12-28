@@ -178,9 +178,14 @@ public static partial class ModArchiveAdapter
             if(headings.Count is <1 or >127 || headings.Count*columns!=colors.Count)
                 throw new InvalidDataException($"商城预览 {item} 行列不完整。");
             string name=Field(box,"name"), displayName=labels.ContainsKey($"m05_w{item}")?Link($"m05_w{item}"):name;
+            // 实发盒、商城外礼包和首件预览必须使用同一职业范围。未声明职业的旧盒沿用原默认值。
+            string roles=Field(box,"usable job");
+            if(roles.Length==0 && !box.Contains("[usable job]"))roles="`[all]`";
+            if(!Regex.IsMatch(roles,@"\A(?:\x60\[[a-z]+(?: [a-z]+)*\]\x60\s*)+\z"))
+                throw new InvalidDataException($"商城礼盒 {item} 的可用职业格式有误。");
             string Header(string title,int rarity,bool outer)=>
                 $"#PVF_File\n[name]\n{title}\n[explain]\n{Field(box,"explain")}\n[grade]\n1\n[rarity]\n{rarity}\n"+
-                "[usable job]\n`[all]`\n[/usable job]\n"+(outer?"[attach type]\n`[account]`\n":"")+
+                $"[usable job]\n{roles}\n[/usable job]\n"+(outer?"[attach type]\n`[account]`\n":"")+
                 $"[minimum level]\n1\n[icon]\n{Field(box,"icon")}\n";
             string preview=Header(name,2,false)+$"[icon mark]\n{Field(box,"icon mark")}\n"+
                 "[stackable type]\n`[booster selection]`\n0\n[move wav]\n`BONE_TOUCH`\n"+
@@ -396,7 +401,7 @@ public static partial class ModArchiveAdapter
             else
             {
                 if(pool.Resolve(RowInt(data,pos+textPos))==value){owners[id]=where;continue;}
-                if (edit.Part.RepairKey is "jewel-crow-monster-v1" or "jewel-crow-effect-v1")
+                if (edit.Part.RepairKey is "jewel-crow-monster-v1" or "jewel-crow-effect-v1" or "elf-jewel-skill-v1")
                     throw new InvalidDataException($"{table} 的编号 {id} 已指向其他资源，保留当前组合，未覆盖。");
                 if(owners.TryGetValue(id,out var prev))report.Add($"{table} · 编号 {id} 采用 {where}，覆盖 {prev}。");
                 replaced++;

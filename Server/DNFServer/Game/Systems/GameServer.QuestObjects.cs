@@ -75,6 +75,7 @@ public sealed partial class GameServer
 
     private async Task<bool> HandleQuestObjectAsync(Stream stream, GameSession s, uint code, byte[] body)
     {
+        if (await HandleTimeRiftObjectAsync(stream,s,code,body)) return true;
         if (await HandlePowerObjectAsync(stream,s,code,body)) return true;
         if (await HandleMermaidQuestAsync(stream,s,code,body)) return true;
         if (await HandleGraveTowerQuestAsync(stream,s,code,body)) return true;
@@ -105,7 +106,7 @@ public sealed partial class GameServer
             if (result == null) return true;
             s.DestroyedQuestObjects[key] = previous + 1;
             ApplyTicketRow(s, result.Row);
-            await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(result.Row), "object-step342", compressed:true);
+            await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(result.Row,AccelerationRoadStage(s,result.Row)), "object-step342", compressed:true);
             await SendAsync(stream, s, 0, 21, Packets.QuestList(result.Row.Level, QuestCatalog.Available(result.Row, Activities)), "object-next21");
         }
         else if (point.Collection)

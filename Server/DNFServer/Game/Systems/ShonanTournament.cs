@@ -86,7 +86,9 @@ public sealed partial class CharStore
         var bag=GetInventory(row);
         string state=row.StateJson;
         bool yellow=rules.Dungeon==120;
-        if (!ConsumeQuestItems(row,bag,[yellow ? 4726 : 4727,1],ref gold) ||
+        // Probe the same post-entry bag as PrepareQuestDungeon. A waived
+        // ticket must neither be required nor free up a slot for a reward.
+        if ((!GmPanelRates.FreeTickets && !ConsumeQuestItems(row,bag,[yellow ? 4726 : 4727,1],ref gold)) ||
             !AddQuestItems(row,bag,[(rules.Material,3)],ref state)) return false;
         uint quest=yellow ? 4099u : 4100u;
         return !GetAcceptedQuests(row).Contains(quest) || QuestRemaining(row,quest)==0 ||
@@ -146,6 +148,7 @@ public sealed partial class GameServer
             run.Crowned || s.SettlementStarted || s.SettlementPublished || actor!=401u+run.Wins ||
             body.Length<6 || BitConverter.ToUInt16(body,4)==ushort.MaxValue || QuestObjects.IsObjectReport(body)) return;
         var before=s.Selected;
+        var started=DateTimeOffset.UtcNow;
         var winner=_store.WinShonanRound(before,run,s.EntryPetSerial,s.PetFatiguePaid,out uint xp,out uint jades);
         if (winner==null)
         {
@@ -161,11 +164,11 @@ public sealed partial class GameServer
         else if (s.EntryPetSerial!=0 && PetProgress.Equipped(winner)?.Serial==s.EntryPetSerial)
             s.PetFatiguePaid+=GmPanelRates.Cost(SoulTournament.RoundFatigue);
 
+        if (!end) await EventFatigueAsync(stream,s,before,started);
         await SendAsync(stream,s,0,38,EnemyGround(s,true,(ushort)actor,0,TrialLoot(s,defeated)),"shonan-death38");
         await SendQuestInventoryChangesAsync(stream,s,before,winner);
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
             QuestCatalog.EffectiveAccepted(winner,s.AcceptedQuests),winner),"shonan-progress561");
-        if (!end) await EventFatigueAsync(stream,s,before,DateTimeOffset.UtcNow);
         await SendAsync(stream,s,0,36,FatiguePacketFor(s),"shonan-fatigue36");
         if (!end) return;
         if (run.Crowned)

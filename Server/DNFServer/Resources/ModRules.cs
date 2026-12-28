@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 
@@ -9,6 +9,8 @@ internal sealed class ModRules
 {
     public int Version {get;init;} = 1;
     public string Pvf {get;set;} = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Sanctuary224 {get;set;}
     // 本版灵魂仓库有固定槽位，只有提供对应物品售价的作品才允许售出。
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<long,int>? SoulSales {get;set;}

@@ -34,9 +34,9 @@ public sealed partial class CharStore
     private static AdventureAccount WithCharacterMastery(AdventureAccount data, CharRow character, ulong earned)
     {
         if (earned == 0 || !AdventureMastery.Eligible(character)) return data;
-        var totals = data.MasteryByCharacter == null ? new Dictionary<int,ulong>() : new(data.MasteryByCharacter);
-        ulong previous = totals.GetValueOrDefault(character.Id);
+        ulong previous = data.MasteryByCharacter?.GetValueOrDefault(character.Id) ?? 0UL;
         if (previous >= AdventureMastery.Limit) return data;
+        var totals = data.MasteryByCharacter == null ? new Dictionary<int,ulong>() : new(data.MasteryByCharacter);
         totals[character.Id] = Math.Min(AdventureMastery.Limit, SumExperience(previous, earned));
         return data with { MasteryByCharacter = totals };
     }

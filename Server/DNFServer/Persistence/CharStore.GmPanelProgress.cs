@@ -15,11 +15,13 @@ public static partial class QuestCatalog
         var active=CharStore.GetAcceptedQuests(row).ToHashSet();
         var done=EffectiveCompleted(row).ToHashSet();
         var plan=Compute(row,switches,false,0);
-        var allow=plan.Ids.ToHashSet();
+        // 专项次元任务必须走游戏内流程，与提交端使用同一限制。
+        var allow=plan.Ids.Where(id=>NeoDimensionCN.QuestBit(id)==0).ToHashSet();
         var rows=plan.Rows.Select(q=>{
             var def=ById.Value[q.Id];
             int state=done.Contains(q.Id)?2:active.Contains(q.Id)?1:0;
-            return (object)new{q.Id,q.Min,q.Max,q.Grade,q.Event,state,why=allow.Contains(q.Id)?"":q.Reason,
+            return (object)new{q.Id,q.Min,q.Max,q.Grade,q.Event,state,
+                why=allow.Contains(q.Id)?"":state!=2&&NeoDimensionCN.QuestBit(q.Id)!=0?"需在游戏内处理":q.Reason,
                 prev=def.Previous,left=state==1?CharStore.QuestRemaining(row,q.Id):0};
         }).ToArray();
         return (rows,allow);
@@ -48,6 +50,7 @@ public sealed partial class CharStore
                 if(list.Contains(id)||list.Count>=100)throw new InvalidDataException($"任务 #{id} 已接取或任务栏没有空位。");
                 list.Add(id);
                 EpicQuests.AddNextSteps(list,GetCompletedQuests(working));
+                if(list.Count>100)throw new InvalidDataException($"任务 #{id} 及其子任务超过任务栏容量，整批未改。");
                 working=working with{StateJson=WithAcceptedQuests(working.StateJson,list)};
             }
             else if(action=="complete")
@@ -89,11 +92,11 @@ public sealed partial class CharStore
         var a=GetAdventureProfile(row.AccountId);
         var ledger=ReadArad(AdventureData(row.AccountId))??throw new InvalidDataException("佣兵记录读取失败，已保留原数据。");
         var campaign=ledger.Campaign;
+        var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return new{a.Name,a.Since,a.LoginDays,a.CharacterCount,a.Progress.Level,a.Progress.Experience,a.Progress.Capsule,
             a.Progress.Points,a.Progress.Coins,a.Progress.Glory,a.Record,
             members=a.Members.Select(c=>new{c.Name,c.Id,c.Level,c.Job,grow=GetGrowType(c)}),
-            mercenaries=ledger.Roster.Mercenaries.Select(u=>new{u.Id,u.Job,u.Grow,u.Grade,u.Exp,u.RewardLevel,
-                rest=campaign.RestUntil.GetValueOrDefault(u.Id),count=campaign.RestCount.GetValueOrDefault(u.Id)}),
+            mercenaries=ledger.Roster.Mercenaries.Select(u=>AradCampaign.PanelMercenary(campaign,u,now)),
             ledger.Roster.Presets,ledger.Current,campaign.Formation,campaign.Runs,campaign.Cleared,campaign.Claims};
     }
 
@@ -104,17 +107,32 @@ public sealed partial class CharStore
         var now=DateTimeOffset.UtcNow;
         var state=NormalizeDungeonCountsState(row.StateJson,now,out _);
         var root=JsonNode.Parse(NormalizeSiroccoChallengeState(state,now,out var challenge))!.AsObject();
-        busy=challenge.Open||root["special_entry_kind"]!=null||root["exile_entry_id"]!=null||root["blackcrow_entry_id"]!=null;
+        // Closed Crow receipts retain the id for repeat settlement checks.
+        // A daily visit and an outstanding weekly debit have independent lives.
+        bool crowOpen=root[CrowDailyEntry+"day"]?.GetValue<string>()==DungeonCountsDay(now) ||
+            root[CrowWeeklyEntry+"week"]?.GetValue<string>()==DungeonCountsWeek(now) &&
+            (root[CrowWeeklyEntry+"fatigue"]!=null || root[CrowWeeklyEntry+"prepaid"]!=null &&
+             root[CrowWeeklyEntry+"day"]?.GetValue<string>()==DungeonCountsDay(now));
+        busy=challenge.Open||root["special_entry_kind"]!=null||root["exile_entry_id"]!=null||crowOpen;
         return root;
+    }
+    // 不限入场时仍会单独消耗账号周奖励。两项都纳入页面版本，防止旧页覆盖其他角色的新进度。
+    private sealed record PanelRevelation(int Day,int Entries,int Rewards);
+    private PanelRevelation PanelChallengeStamp(CharRow row)
+    {
+        int day=AdventureServiceDay();
+        var account=RevelationLedger(AdventureData(row.AccountId),day);
+        return new(day,account.RevelationEntries,account.RevelationRewards);
     }
     private object PanelChallenge(CharRow row)
     {
         var root=PanelCounters(row,out bool busy);
-        var special=WeeklySpecialCounts(row);
+        var special=PanelChallengeStamp(row);
         return new{busy,raids=PanelRaid.Select(x=>new{x.Label,daily=ReadCount(root,x.Key+"_daily"),weekly=ReadCount(root,x.Key+"_weekly")}),
             hard=root["sirocco_hard_clear_week"]?.ToString()==PreyWeek(DateTimeOffset.UtcNow),
             counts=CountsGm.Select(x=>new{label=x.Title,value=ReadCount(root,x.Key),x.Limit}),
-            daily=special.Daily,weekly=special.Weekly,run=ReadCount(root,"sirocochallenge_daily"),week=ReadCount(root,"sirocochallenge_weekly")};
+            daily=WeeklyDailyCounts(row,special.Day),weekly=special.Entries,weeklyRewards=special.Rewards,
+            run=ReadCount(root,"sirocochallenge_daily"),week=ReadCount(root,"sirocochallenge_weekly")};
     }
     private object PanelChallengeWrite(CharRow row,JsonElement edit)
     {
@@ -160,25 +178,47 @@ public sealed partial class CharStore
     private static object PanelMaps(CharRow row)
     {
         var done=QuestCatalog.EffectiveCompleted(row).ToHashSet();
-        var active=GetAcceptedQuests(row);
-        return new{maps=StoryEntry.PanelIds.Distinct().Select(id=>(id,door:StoryEntry.ForSelection(row,id)))
+        var active=QuestCatalog.EffectiveAccepted(row,GetAcceptedQuests(row)).ToHashSet();
+        // 对齐普通 C16 的入场检查。专用玩法只查前置，不在面板执行选图与扣费。
+        return new{maps=StoryEntry.PanelIds.Distinct().Select(id=>{
+                var direct=StoryEntry.ForSelection(row,id);
+                return (id,linked:direct==null,door:direct??StoryEntry.LinkedAdmission(id));
+            })
             .Where(x=>x.door!=null).Select(x=>{
             var id=x.id;
             var door=x.door!;
             var entry=EpicQuests.DungeonEntry(id);
-            return new{id,door.Level,door.Gate,door.FixedDifficulty,door.DifficultyMask,door.StartCost,door.Fatigue,door.Active,
+            return new{id,x.linked,free=StoryEntry.FreeEntry(id),door.Level,door.Gate,door.FixedDifficulty,door.DifficultyMask,
+                door.StartCost,door.Fatigue,door.Active,
                 required=door.Finished.Any(done.Contains)?Array.Empty<uint>():door.Finished,locked=done.Contains(door.LockQuest)?0:door.LockQuest,
-                activeOk=door.Active.Length==0||door.Active.Any(active.Contains),
+                activeOk=door.Active.Length==0||door.Active.Any(q=>active.Contains(q)&&QuestCatalog.RequirementsMet(row,q)),
                 mazes=entry?.Mazes?.Select(m=>new{m.Maze,m.First,m.Boss,rooms=m.Rooms?.Length??0})};
         }).ToArray()};
     }
 }
 
+internal static partial class AradCampaign
+{
+    internal static object PanelMercenary(AradCampaignState campaign,AradUnit unit,long now)
+    {
+        // 佣兵与同号角色拥有不同的休整键。读取时不推进或结算讨伐。
+        var seat=new AradSeat(0,(uint)unit.Id,0);
+        int count=campaign.Week==ServiceDay(now)/7?campaign.RestCount.GetValueOrDefault(MemberKey(seat)):0;
+        var cooldown=AradCampaignData.Cooldown;
+        return new{unit.Id,unit.Job,unit.Grow,unit.Grade,unit.Exp,unit.RewardLevel,
+            rest=RestUntil(campaign,seat),busy=Busy(campaign,seat),count,
+            nextRest=cooldown[Math.Clamp(count,0,cooldown.Length-1)]};
+    }
+}
+
 internal static partial class StoryEntry
 {
-    // Index of the explicit Door entries in StoryEntry.Pvf.cs. All values are resolved at page load.
+    // 只列有入场规则的编号。风暴航路、暗黑次元、永恒大陆还包含独立的关联入口。
     internal static readonly uint[] PanelIds=[
-        AwakeningTrial.Dungeon,
+        AwakeningTrial.Dungeon,3200,3201,3202,
+        ..Enumerable.Range(100000008,143).Select(n=>(uint)n).Where(StormLane.Is),
+        ..Enumerable.Range(400000898,18).Select(n=>(uint)n),
+        ..Enumerable.Range(400001003,301).Select(n=>(uint)n).Where(id=>AeternaStory.Linked(id)!=null),
         3,5,6,7,8,9,12,13,14,15,17,21,
         22,23,24,25,26,27,31,32,33,34,35,36,
         40,41,42,43,45,46,50,51,52,53,61,70,
@@ -195,8 +235,8 @@ internal static partial class StoryEntry
         7153,7154,7155,7156,7157,7158,7159,7160,7161,7162,7163,7164,
         7191,7322,7527,7530,7533,7539,7542,9595,9597,9599,9600,9601,
         9602,9603,9604,9605,9606,9609,9610,9611,9612,9613,9614,9615,
-        9616,9617,9618,9619,9650,100000002,100000003,100000004,100000005,100000006,100000146,100000147,
-        100000148,100000149,100000150,100000151,100000153,100000154,100000155,100000156,100000157,100000158,100000159,100000160,
+        9616,9617,9618,9619,9650,100000002,100000003,100000004,100000005,100000006,
+        100000151,100000153,100000154,100000155,100000156,100000157,100000158,100000159,100000160,
         100000161,100000163,100000164,100000165,100000175,100000176,100000177,100000178,100000179,100000180,100000181,100000195,
         100000196,100000197,100000199,100000209,100000210,100000211,100000212,100000214,100000215,100000286,100000287,100000325,
         100000326,100000327,100000328,100000329,100000336,100000337,100000338,100000339,100000491,100000492,100000493,100000494,

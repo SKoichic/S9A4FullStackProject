@@ -5,19 +5,41 @@ public sealed record DungeonGroundDrop(uint Key,ushort Scene,long Item,long Coun
  internal (int Owner,long Run,uint Dungeon,int Room)? CoinSource { get;init; }
 }
 public static partial class Packets {
- public static byte[] GroundDeath(ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops){var rows=drops.ToArray();var b=new List<byte>();Wire.PutU16(b,actor);Wire.PutU16(b,(ushort)rows.Length);foreach(var d in rows){Wire.PutU32(b,d.Key);byte[] row;if(d.Raw!=null&&d.Raw.Length==153){row=(byte[])d.Raw.Clone();BitConverter.GetBytes(d.Scene).CopyTo(row,0);}else{row=new byte[153];BitConverter.GetBytes(d.Scene).CopyTo(row,0);BitConverter.GetBytes((uint)d.Item).CopyTo(row,2);BitConverter.GetBytes((uint)d.Count).CopyTo(row,6);BitConverter.GetBytes((ushort)RepairCatalog.MaxDurability((int)d.Item)).CopyTo(row,11);}b.AddRange(row);Wire.PutU16(b,ushort.MaxValue);Wire.PutU16(b,owner);}b.AddRange(new byte[]{0,0,255,0,0});return b.ToArray();}
+ public static byte[] GroundDeath(ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops){var rows=drops.ToArray();var b=new List<byte>();Wire.PutU16(b,actor);Wire.PutU16(b,(ushort)rows.Length);foreach(var d in rows){Wire.PutU32(b,d.Key);byte[] row;if(d.Raw!=null&&d.Raw.Length==153){row=JadeInventory.ClientRow(d.Item,d.Raw);BitConverter.GetBytes(d.Scene).CopyTo(row,0);}else{row=new byte[153];BitConverter.GetBytes(d.Scene).CopyTo(row,0);BitConverter.GetBytes((uint)d.Item).CopyTo(row,2);BitConverter.GetBytes((uint)d.Count).CopyTo(row,6);BitConverter.GetBytes((ushort)RepairCatalog.MaxDurability((int)d.Item)).CopyTo(row,11);}b.AddRange(row);Wire.PutU16(b,ushort.MaxValue);Wire.PutU16(b,owner);}b.AddRange(new byte[]{0,0,255,0,0});return b.ToArray();}
  public static byte[] GroundPicked(DungeonGroundDrop d,ushort owner,int slot){var b=new List<byte>();Wire.PutU32(b,d.Key);Wire.PutU16(b,owner);b.AddRange(new byte[8]);Wire.PutU16(b,owner);Wire.PutU16(b,(ushort)slot);b.Add(0);return b.ToArray();}
 }
 public sealed partial class GameServer {
  private async Task<bool> GrantWisdomLootAsync(Stream stream,GameSession s,uint actor){
-  if(s.DungeonId!=100000151u||actor>ushort.MaxValue||Packets.WisdomPhase(s.MapId,(ushort)actor)!=8)return true;if(s.WisdomLootGranted)return true;
-  if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)||Packets.ClearedEnemyCount(s.MapId,killed)<Packets.RoomMonsterCount(s.MapId))return false;
-  s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
-  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,s.GroundDrops.Values.Where(d=>d.Map==s.MapId&&!d.Picked)),"wisdom-ground38");return true;
+  if (s.DungeonId!=CharStore.WisdomDungeon || !CurrentPlayer(s) || s.Phase!="Dungeon" ||
+      s.DungeonEnteredAt==default || !Packets.IsWisdomBossMap(s.MapId) || s.MapId!=s.WisdomBossMap ||
+      actor!=Packets.WisdomRewardActor(s.MapId) || actor is 0 or >ushort.MaxValue) return false;
+  if (s.WisdomLootGranted) return true;
+  if (s.WisdomRewardPlan is not {} plan || !s.KilledByMap.TryGetValue(s.MapId,out var killed) ||
+      Packets.ClearedEnemyCount(s.MapId,killed)!=Packets.RoomMonsterCount(s.MapId)) return false;
+
+  // C39 和 C46 复用本次入场抽好的柱色与奖励。只下发本批，不把尚未
+  // 拾取的活动道具和其他怪物的地面物挂在第八阶段再发布一次。
+  var drops=new List<DungeonGroundDrop>();
+  ushort scene=500;
+  foreach (var item in plan.Rewards)
+  {
+   uint key=10000u+scene;
+   if (s.GroundDrops.ContainsKey(key)) return false;
+   drops.Add(new(key,scene++,item.Item,item.Count,s.MapId));
+  }
+  foreach (var drop in drops) s.GroundDrops.Add(drop.Key,drop);
+  s.WisdomLootGranted=true;
+  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,drops),"wisdom-ground38");
+  return true;
  }
  private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){
   if ((s.Altar!=null || s.SoulTournament is {PublicMatch:true}) &&
       await HandleTrialPickupAsync(stream,s,body)) return true;
+  if(s.DungeonId==WeddingCN.Dungeon && (!CurrentPlayer(s) || s.WeddingRun?.InRoom(s)!=true ||
+     body.Length<4 || !s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var weddingDrop) ||
+     weddingDrop.Map!=WeddingCN.Room || !weddingDrop.Picked && s.PlayerDead)){
+   await SendAsync(stream,s,1,43,Packets.Fail(22),"wedding-inactive43");return true;
+  }
   if(await PickModCoinAsync(stream,s,body)) return true;
   if(body.Length<4)return s.MiangRun!=null || IsStoryDropRoom(s)||WatcherDungeons.Handles(s.DungeonId)||Sanctuary.Handles(s.DungeonId)||StormLane.Is(s.DungeonId);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(s.MiangRun==null && !IsStoryDropRoom(s) && !WatcherDungeons.Handles(s.DungeonId) && s.DungeonId!=100000151u && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
@@ -40,6 +62,9 @@ public sealed partial class GameServer {
   if(s.MiangRun is {} palace && (!CurrentPlayer(s) || !palace.Active(s) ||
      !palace.DropRoom.TryGetValue(drop.Key,out int room) || room!=s.Room)){
    await SendAsync(stream,s,1,43,Packets.Fail(22),"miang-other-room43");return true;
+  }
+  if(s.MiangRun!=null && s.PlayerDead && !drop.Picked){
+   await SendAsync(stream,s,1,43,Packets.Fail(22),"miang-dead43");return true;
   }
   if(drop.Item==0){
    if(!drop.Picked){

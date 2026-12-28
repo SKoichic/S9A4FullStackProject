@@ -44,6 +44,10 @@ internal static class FatiguePotions
         [490003268L] = new(30, 1, 10000, 1, 100, 0),
         [490012301L] = new(50, 1, 0, 1, 30, 0),
         [490701704L] = new(10, 1, 1000, 50, 100, 0),
+        // FIX-0026. Event visibility and location are checked by both use paths.
+        [490022075L] = new(5, 1, 0, 50, 100, 0),
+        [490025084L] = new(30, 1, 0, 50, 100, 126),
+        [490026175L] = new(30, 1, 0, 50, 100, 0),
     };
 
     // Including expired and date-bound versions. Never fall through to generic consumption.

@@ -52,12 +52,27 @@ internal sealed record StoryBoss(uint Dungeon,uint Map,ushort Actor,uint Code)
         s.KilledByMap.TryGetValue(s.MapId,out var previous) && previous.Contains(trigger) &&
         Packets.BaseRoomMonsters(s.MapId).Any(m=>m.Item1==trigger && m.Item2==code);
 
-    // Only placements whose final CMT destruction explicitly has IS REWARD 0.
+    // The same boss can be reported both at the fight and in its
+    // die-cinematic layer. Never grant a second kill, XP or loot for that
+    // second actor. If only the final C39 arrives it retains normal credit.
+    private static bool PriorBoss(GameSession s,uint map,ushort actor,uint code) =>
+        s.KilledByMap.TryGetValue(map,out var dead) && dead.Contains(actor) &&
+        Packets.BaseRoomMonsters(map).Any(m=>m.Item1==actor && m.Item2==code && m.Item4==3);
+
+    // Other placements have an explicit IS REWARD 0 in the final CMT.
     // They still take part in the scene, room clear and duplicate suppression.
     internal static bool NoReward(GameSession s,uint actor) =>
         s.ActiveDungeonRoute is { } route && route.Quest == s.SirocoChainQuest &&
         route.Dungeon == s.DungeonId && (route.Quest,s.DungeonId,s.MapId,actor) switch
         {
+            (3275,239,70171,437) => PriorBoss(s,70168,436,70150),    // 425 -> 426
+            (3465,159,70352,461) => PriorBoss(s,70311,460,70177),    // 2011 -> 2012
+            (3468,160,70353,449) => PriorBoss(s,70338,448,70185),    // 2016 -> 2017
+            (3508,165,91699,444) => PriorBoss(s,91697,443,70160),    // 2140 -> 2141 -> 2142
+            (3581,91,70078,415) => PriorBoss(s,70077,414,70136),     // 2447 -> 2448
+            (3851,193,70486,460) => PriorBoss(s,70458,459,70218),    // 2704 -> 2705 -> 2706
+            (3864,194,70530,472) => PriorBoss(s,70528,471,70205),    // 2715 -> 2716
+            (3984,312,76989,463) => PriorBoss(s,76979,461,74652),    // 2843 -> ACT destroy
             // Nested GROUP INFO members and confirmed die-cinematic targets.
             // Skasa's opening uses the entire group. The last room keeps its parent.
             (3327,45,92171,402 or 407 or 408 or 409) => true,  // CMT 544

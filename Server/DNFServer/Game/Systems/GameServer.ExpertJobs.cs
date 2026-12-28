@@ -15,6 +15,9 @@ public sealed partial class GameServer
             ExpertJobs.State(before)?["exp"]?.GetValue<int>())
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"expert-exp2");
         await SendAsync(stream,s,0,205,ExpertJobs.Details(row),"expert-details205");
+        if (ExpertJobs.Current(row)==1 && CharStore.GetSkills(row).GetValueOrDefault(191).Level!=
+            CharStore.GetSkills(before).GetValueOrDefault(191).Level)
+            await SendLevelUpSkillsAsync(stream,s);
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
             QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),"expert-practice561");
     }
@@ -48,7 +51,15 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(20),"expert-session-rejected");
             return;
         }
+        // The same recipe or machine service can be deliberately requested
+        // again. Only a replay of the committed frame is a duplicate.
+        if (GoodsReplay(s,before.Id,op,body))
+        {
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"expert-action-replayed");
+            return;
+        }
         CharRow? saved = null;
+        bool enchantMissed=false;
         var ack = new List<byte> {1};
         if (op == 238 && body.Length == 8)
         {
@@ -73,7 +84,8 @@ public sealed partial class GameServer
             saved = enchant.Row;
             if (saved != null)
             {
-                ack.Add(1);
+                enchantMissed=!enchant.Applied;
+                ack.Add(enchant.Applied?(byte)1:(byte)0);
                 Wire.PutU32(ack,enchant.Card);
                 ack.Add(0);
                 Wire.PutU32(ack,(uint)ExpertJobs.State(saved)!["durability"]!.GetValue<int>());
@@ -109,14 +121,18 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,"放弃副职业失败。请检查金币是否足够、教学赠送的提取器是否已解锁。");
             return;
         }
+        GoodsReplay(s,before.Id,op,body,true);
         ApplyTicketRow(s,saved);
         if (op == 593) await SendCraftChangesAsync(stream,s,before);
         else await SendQuestInventoryChangesAsync(stream,s,before,saved);
         await SendAsync(stream,s,1,op,ack.ToArray(),"expert-action");
+        if (enchantMissed)
+            await ActivityFeedbackAsync(stream,s,"本次附魔未成功。卡片和装备已保留，消耗配方材料及 1 点耐久。");
         if (op == 239)
         {
+            s.ExpertStall=null;
             await SendQuestCharacterStateAsync(stream,s);
-            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved),"expert-left342",compressed:true);
+            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved,AccelerationRoadStage(s,saved)),"expert-left342",compressed:true);
             await SendAsync(stream,s,0,21,Packets.QuestList(saved.Level,QuestCatalog.Available(saved,Activities)),"expert-left21");
         }
         await SendExpertProgressAsync(stream,s,before);

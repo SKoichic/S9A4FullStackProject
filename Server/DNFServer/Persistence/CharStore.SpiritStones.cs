@@ -15,7 +15,15 @@ public sealed partial class CharStore
     // Legacy over-limit stacks in these groups can be reduced by a manual split.
     private static int SplitLimit(long item) => item switch
     {
-        _ when CollectBoxCN.StackOfThousand(item) => 1000,
+        2683401 => 1000, // chn_mat_weddingticket.stk
+        10002629 => 1000, // chn_box_wedding_01.stk [stack limit]
+        // CN100 cash certificate, quick-slot energy, purifying book, potion and conversion book.
+        2681594 or 2683829 or 490701706 or 490703930 or 490704738 => 1000,
+        // chn_stk_couple_point_item.stk [stack limit]. Keep older stacks splittable.
+        10002901 => 999,
+        WeddingCapsuleCN.Item => 1000, // chn_stk_couple_growth_capsule.stk
+        _ when WeddingJarCN.IsJar(item) => 1000, // chn_wedding_system_2014 [stack limit]
+        _ when CollectBoxCN.StackOfThousand(item) || BastetWeekly(item) => 1000,
         >=ElfResolveOrb.First and <=ElfResolveOrb.Last or 490710864 => ElfResolveOrb.Stack,
         10318076 or 10318078 or 10318080 or 10318082 or 10318084 or 10318086 => 1000,
         >=490009185 and <=490009187 => 10000,
@@ -24,7 +32,7 @@ public sealed partial class CharStore
         >=490019631 and <=490019634 => 1000,
         >=490019763 and <=490019766 or 490019769 => 1000,
         _ when AeternaCN.OutfitBox(item) => 1,
-        _ when GoldAmplificationBook(item) || FestivalSupplies.QuickPotion(item) => 1,
+        _ when LegacyGoldBook(item) || FestivalSupplies.QuickPotion(item) => 1,
         >=490008888 and <=490008890 or 490026070 or 490026071 or >=490026086 and <=490026092
             or 490026151 or 490026152 => 1000,
         >=2681922 and <=2681925 => 1,
@@ -34,8 +42,11 @@ public sealed partial class CharStore
         10092741 or 10092764 or EnlightenmentItem or ElfForest.Spice or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass => 1,
         10093452 or >=10092885 and <=10092896 => 1,
         >=10310267 and <=10310280 or >=10312108 and <=10312110 or 10318029 => 1,
+        10002915 => 1000, // chn_stk_couple_surprise_ticket.stk [stack limit]
         10147358 => 10,
         490000338 => 30, // CN100 8557 reward, [quest] stack
+        10161613 or GoldenDreamCN.Ticket => 5,
+        490013630 => 1000,
         10303266 => 1, // Tower of Grief hidden jar
         >=10093341 and <=10093346 or 10093473 => 100,
         >=10093469 and <=10093472 or >=10092913 and <=10092942 or >=10092955 and <=10092958
@@ -43,6 +54,20 @@ public sealed partial class CharStore
         >=10092850 and <=10092855 or >=10092857 and <=10092883 => 100,
         10092856 => 10000,
         10094602 or 10305900 or 490711016 or 490711017 or >=490711078 and <=490711080 => 1000,
+        >=2600540 and <=2600545 => 1000,
+        // CN100 native beads. Include only IDs with an explicit [stack limit] of 1000.
+        >=2600294 and <=2600383 or >=2600391 and <=2600400 or >=2600420 and <=2600425 => 1000,
+        2600432 or >=2600444 and <=2600450 or >=2600601 and <=2600614 => 1000,
+        >=2680740 and <=2680742 or >=2680986 and <=2680988 or >=2683021 and <=2683026 => 1000,
+        >=10002600 and <=10002602 or >=10007327 and <=10007336 or >=10007543 and <=10007544 => 1000,
+        >=10007548 and <=10007559 or >=10008556 and <=10008557 or >=10325750 and <=10325755 => 1000,
+        >=10325757 and <=10325765 or >=10325905 and <=10325906 or >=490012229 and <=490012238 => 1000,
+        >=490021750 and <=490021751 or >=490024590 and <=490024591 or >=490705300 and <=490705301 => 1000,
+        >=490705306 and <=490705310 or >=490705313 and <=490705314 or 490705764 => 1000,
+        >=490705984 and <=490705993 or >=490708032 and <=490708033 or >=490708036 and <=490708037 => 1000,
+        >=490708046 and <=490708050 or >=490708055 and <=490708057 or >=490710441 and <=490710457 => 1000,
+        >=490710745 and <=490710841 => 1000,
+        _ when GuildCN.StackLimit(item) is >0 and var guildLimit => guildLimit,
         _ when ExpertSupplies.LimitThousand(item) => 1000,
         _ when PassItems.Limit(item) is > 0 and var cap => cap,
         _ when ModCatalog.Data.StackLimits.TryGetValue(item,out int capacity) && capacity is >0 and <=65535 => capacity,
@@ -52,14 +77,18 @@ public sealed partial class CharStore
     private static long StackCapacity(long item) => item switch
     {
         _ when SplitLimit(item) is > 0 and var limit => limit,
-        10002610 or 10002617 => 1000L,
+        10002609 or 10002610 or 10002617 or 10002905 or >=10002765 and <=10002768 => 1000L,
+        >=10002611 and <=10002615 => 1L,
         _ when AvatarDyes.IsMaterial(item) => 1000L,
         _ when SpecialSingle(item) => 1L,
-        HopeShops.GoldenBox => 1L,
+        10014910 or HopeShops.GoldenBox => 1L,
         SpiritStone => 600L,
         10093456 or 2749124 => 100L,
         2749134 or 2749505 => 1000L,
-        490007905 or 490007906 or >=490007908 and <=490007911 => 1L,
+        490007905 or 490007906 or >=490007908 and <=490007912 => 1L,
+        10005909 or 490005699 or 490006925 or 490008441 => 1L,
+        490701705 => 3L,
+        10087825 or 490000113 or 490002486 or 490003267 => 1000L,
         10308807 => 4000L,
         490024593 => 1000L,
         10316307 or 490021197 or 490021198 or 490021199 or 490021214 or 490023186 => 1L,

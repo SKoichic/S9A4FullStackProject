@@ -39,6 +39,11 @@ public sealed partial class CharStore
         public long LastLoginDay { get; set; } = -1;
         public int LastClearCharacter { get; set; }
         public long LastClearEntry { get; set; }
+        // 与 LastClearCharacter/Entry 共用一次通关回执。公会提交真实贡献时只补任务 14 的差额。
+        public int LastClearGuildCredit { get; set; }
+        public bool CommunitySent { get; set; }
+        public int CommunityCount { get; set; }
+        public byte CommunityClaimed { get; set; }
         public Dictionary<int,PassRaidReceipt> ReservedRaid { get; set; } = new();
         public List<BattlePassMissionRow> Daily { get; set; } = new();
         public List<BattlePassMissionRow> Weekly { get; set; } = new();
@@ -46,7 +51,8 @@ public sealed partial class CharStore
     }
 
 
-    private static BattlePassState CopyPass(BattlePassState value)=>JsonSerializer.Deserialize<BattlePassState>(JsonSerializer.Serialize(value))!;
+    private static BattlePassState CopyPass(BattlePassState value) =>
+        JsonSerializer.Deserialize<BattlePassState>(JsonSerializer.SerializeToUtf8Bytes(value))!;
     public BattlePassState GetBattlePass(string account){
         if(PostgresUp){using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)c).Open();using var cmd=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-2520",c);cmd.Parameters.AddWithValue("a",account);var bytes=((DbCommand)cmd).ExecuteScalar() as byte[];return bytes==null?new(){AccountId=account}:JsonSerializer.Deserialize<BattlePassState>(bytes)!;}
         lock(_gate)return _file.BattlePass.TryGetValue(account,out var state)?CopyPass(state):new(){AccountId=account};
@@ -101,8 +107,12 @@ public sealed partial class CharStore
             using(var write=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,-2520,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c)){((DbCommand)write).Transaction=tx;write.Parameters.AddWithValue("a",state.AccountId);write.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(saved));((DbCommand)write).ExecuteNonQuery();}tx.Commit();state.Revision=saved.Revision;return next;
         }catch(Exception e){_log.Write("DIAG battlepass database commit rejected: "+e.Message);return null;}}
         lock(_gate){int index=_file.Characters.FindIndex(r=>r.Id==expected.Id&&r.AccountId==expected.AccountId&&r.StateJson==expected.StateJson);_file.BattlePass.TryGetValue(state.AccountId,out var before);if(index<0||(before?.Revision??0)!=state.Revision)return null;
-            string temp=_filePath+".battlepass-"+Guid.NewGuid().ToString("N")+".tmp";try{_file.Characters[index]=next;_file.BattlePass[state.AccountId]=saved;using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(f,_file);f.Flush(true);}File.Move(temp,_filePath,true);state.Revision=saved.Revision;return next;}
-            catch(Exception e){_file.Characters[index]=expected;if(before==null)_file.BattlePass.Remove(state.AccountId);else _file.BattlePass[state.AccountId]=before;try{File.Delete(temp);}catch{} _log.Write("DIAG battlepass commit rolled back: "+e.Message);return null;}
+            // Debit the shared wallet and store pass progress in one transaction.
+            var staged = _file.StageRoster();
+            staged.Characters[index] = next;
+            staged.BattlePass = new(_file.BattlePass) { [state.AccountId] = saved };
+            try { SaveFile(staged); state.Revision = saved.Revision; return staged.Characters[index]; }
+            catch (Exception e) { _log.Write("DIAG battlepass commit rolled back: " + e.Message); return null; }
         }
     }
 }

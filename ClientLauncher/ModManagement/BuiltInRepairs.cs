@@ -18,8 +18,35 @@ internal sealed partial class ModManager
         "9A2D338D5A0834A3CD62D1CAD2AE2403A6B115F35AAA0C688851A3D2189018A3"
     };
 
-    private static string RepairDigest(IEnumerable<string> lines) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",lines.Order(StringComparer.Ordinal)))));
+    private static string RepairDigest(IEnumerable<string> lines)
+    {
+        // 保留原来的 ordinal 顺序和行间单个 LF。已排序的清单无需再次排序。
+        var rows=lines.ToArray();
+        for(int i=1;i<rows.Length;i++)
+        {
+            if(string.CompareOrdinal(rows[i-1],rows[i])<=0)continue;
+            Array.Sort(rows,StringComparer.Ordinal);
+            break;
+        }
+        if(rows.Length<128)
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",rows))));
+
+        // 大组逐行编码，不生成整组 UTF-16 拼接副本。每次依然重算完整清单摘要。
+        int length=rows.Length-1;
+        foreach(string line in rows)length=checked(length+Encoding.UTF8.GetByteCount(line));
+        byte[] buffer=System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            int used=0;
+            for(int i=0;i<rows.Length;i++)
+            {
+                if(i!=0)buffer[used++]=10;
+                used+=Encoding.UTF8.GetBytes(rows[i].AsSpan(),buffer.AsSpan(used));
+            }
+            return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0,used)));
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer,clearArray:true); }
+    }
     private static string ContentDigest(ModPack p) =>
         RepairDigest(p.Files.Select(f=>f.Path.ToLowerInvariant()+"\t"+f.Hash));
     private static bool LegacyRepair(ModPack p) => p.RepairKey==null &&
@@ -27,17 +54,22 @@ internal sealed partial class ModManager
     private static bool Expansion(ModPack p) => p.RepairKey==null && !LegacyRepair(p);
     private static string RepairId(string key,string digest) =>
         RepairDigest([key,digest])[..32].ToLowerInvariant();
-    private sealed record Repair(string Key,string Digest,Dictionary<string,byte[]> Files)
+    private sealed class Repair(string key,string digest,Dictionary<string,byte[]> files)
     {
-        public string Id => RepairId(Key,Digest);
+        public string Key { get; }=key;
+        public string Digest { get; }=digest;
+        public Dictionary<string,byte[]> Files { get; }=files;
+        public string Id { get; }=RepairId(key,digest);
     }
     private static bool ValidRepairKey(string key) => key.Length is >0 and <=64 &&
         key.All(c=>char.IsAsciiLetterOrDigit(c)||c=='-');
 
     // 每次启动计划、应用和 GM 查询都要重新读取活动配置。超过一万份的宝戒
     // 战斗资料不含变化日期，与启动器同寿命，只解压和计算一次资源摘要。
-    private static readonly Lazy<(Dictionary<string,byte[]> Files,Repair Jewel,Repair CrowEffect)> RepairTemplates=new(ReadTemplates);
-    private static (Dictionary<string,byte[]>,Repair,Repair) ReadTemplates()
+    private sealed record TemplateSet(Dictionary<string,byte[]> Files, Repair Jewel, Repair JewelSkills, Repair CrowEffect,
+        Dictionary<byte[],Lazy<string>> EmbeddedHashes);
+    private static readonly Lazy<TemplateSet> RepairTemplates=new(ReadTemplates);
+    private static TemplateSet ReadTemplates()
     {
         using var raw=typeof(ModManager).Assembly.GetManifestResourceStream("CN100.Repairs.zip")
             ?? throw new InvalidDataException("启动器缺少内置修复资源，请重新安装本版启动器。");
@@ -45,6 +77,8 @@ internal sealed partial class ModManager
         var files=new Dictionary<string,byte[]>(Names);
         var jewel=new Dictionary<string,byte[]>(Names);
         const string jewelPrefix=JewelAttributes+"/";
+        var skills=new Dictionary<string,byte[]>(Names);
+        const string skillPrefix=JewelSkillAttributes+"/";
         var follower=new Dictionary<string,byte[]>(Names);
         const string followerPrefix=JewelCrowEffect+"/";
         foreach(var entry in zip.Entries)
@@ -54,24 +88,57 @@ internal sealed partial class ModManager
             // 组根的作者说明不参与资源签名，和旧目录导入时保持一致。
             if(path[(path.IndexOf('/')+1)..] is "pack.json" or "readme.md" or "readme.txt")continue;
             using var input=entry.Open();
-            using var buffer=new MemoryStream();
-            input.CopyTo(buffer);
+            // 直接读入最终数组，仍须读到条目末尾并核对展开长度。
+            byte[] contents=new byte[checked((int)entry.Length)];
+            input.ReadExactly(contents);
+            if(input.ReadByte()!=-1)throw new InvalidDataException("启动器内置修复长度异常。"+path);
             if(path.StartsWith(jewelPrefix,StringComparison.Ordinal))
-                jewel.Add(path[jewelPrefix.Length..],buffer.ToArray());
+                jewel.Add(path[jewelPrefix.Length..],contents);
+            else if(path.StartsWith(skillPrefix,StringComparison.Ordinal))
+                skills.Add(path[skillPrefix.Length..],contents);
             else if(path.StartsWith(followerPrefix,StringComparison.Ordinal))
-                follower.Add(path[followerPrefix.Length..],buffer.ToArray());
-            else files.Add(path,buffer.ToArray());
+                follower.Add(path[followerPrefix.Length..],contents);
+            else files.Add(path,contents);
         }
         if(!jewel.ContainsKey("merge/list/stackable.lst"))
             throw new InvalidDataException("精灵宝戒内置附魔资料缺少清单。");
+        CheckJewelSkillCards(skills);
         if(!follower.ContainsKey("merge/list/stackable.lst"))
             throw new InvalidDataException("缺少黑鸦之境追随者的战斗资料清单。");
-        return (files,MakeRepair(JewelAttributes,jewel),MakeRepair(JewelCrowEffect,follower));
+        // 仅收录本次解压的原始数组。动态资源一律用新数组替换，不能写回模板。
+        // 字典发布后只读，按引用区分同路径的不同版本，未启用的分支不提前计算。
+        var hashes=new Dictionary<byte[],Lazy<string>>(files.Count,ReferenceEqualityComparer.Instance);
+        foreach(var original in files.Values)
+            hashes.TryAdd(original,new Lazy<string>(()=>Convert.ToHexString(SHA256.HashData(original))));
+        return new TemplateSet(files,MakeRepair(JewelAttributes,jewel),MakeRepair(JewelSkillAttributes,skills),
+            MakeRepair(JewelCrowEffect,follower),hashes);
     }
 
-    private static Repair MakeRepair(string key,Dictionary<string,byte[]> resources)
+    // 四组临时等级共用原有 675 个附魔组。仅在读取嵌入模板时核一次清单。
+    private static void CheckJewelSkillCards(Dictionary<string,byte[]> skills)
     {
-        string digest=RepairDigest(resources.Select(x=>x.Key+"\t"+Convert.ToHexString(SHA256.HashData(x.Value))));
+        const int first=490851475, count=675*4;
+        const string error="精灵宝戒技能附魔清单与资源不符。";
+        if(skills.Count!=count+1 || !skills.TryGetValue("merge/list/stackable.lst",out var list))
+            throw new InvalidDataException(error);
+        using var lines=new StringReader(new UTF8Encoding(false,true).GetString(list).TrimStart('\uFEFF'));
+        for(int id=first;id<first+count;id++)
+        {
+            string path=$"stackable/elfjewel/{id}.stk";
+            if(lines.ReadLine()!=$"{id}\t`{path}`" ||
+               !skills.TryGetValue("pvf/"+path,out var body) || body.Length==0)
+                throw new InvalidDataException(error);
+        }
+        if(lines.ReadLine()!=null)throw new InvalidDataException(error);
+    }
+
+    private static Repair MakeRepair(string key,Dictionary<string,byte[]> resources,
+        Dictionary<byte[],Lazy<string>>? embedded=null)
+    {
+        string DigestOf(byte[] bytes) =>
+            embedded!=null && embedded.TryGetValue(bytes,out var original)
+                ? original.Value : Convert.ToHexString(SHA256.HashData(bytes));
+        string digest=RepairDigest(resources.Select(x=>x.Key+"\t"+DigestOf(x.Value)));
         return new Repair(key,digest,resources);
     }
 
@@ -94,9 +161,16 @@ internal sealed partial class ModManager
             throw new InvalidDataException("启动器内置的活动脚本不完整，已保留当前资料。");
 
         var result=new List<Repair>{templates.CrowEffect};
-        if(includeJewel) result.Add(templates.Jewel);
+        if(includeJewel)
+        {
+            result.Add(templates.Jewel);
+            result.Add(templates.JewelSkills);
+        }
         foreach(var group in files.Where(x=>!x.Key.StartsWith('_'))
-                    .GroupBy(x=>x.Key.Split('/')[0]))
+                    .GroupBy(x=>{
+                        int slash=x.Key.IndexOf('/');
+                        return slash<0 ? x.Key : x.Key[..slash];
+                    }))
         {
             if(!ValidRepairKey(group.Key))throw new InvalidDataException("内置修复目录名无效。");
             var resources=new Dictionary<string,byte[]>(Names);
@@ -106,7 +180,7 @@ internal sealed partial class ModManager
                 string path=pair.Key[(group.Key.Length+1)..];
                 resources.Add(path,pair.Value);
             }
-            result.Add(MakeRepair(group.Key,resources));
+            result.Add(MakeRepair(group.Key,resources,templates.EmbeddedHashes));
         }
         return result.OrderBy(r=>r.Key,StringComparer.Ordinal).ToArray();
     }
@@ -134,7 +208,7 @@ internal sealed partial class ModManager
             if(r.Key!="2646" || !r.Files.ContainsKey(path))return r;
             var files=new Dictionary<string,byte[]>(r.Files,Names);
             files.Remove(path);
-            return MakeRepair(r.Key,files);
+            return MakeRepair(r.Key,files,RepairTemplates.Value.EmbeddedHashes);
         }).ToArray();
     }
 

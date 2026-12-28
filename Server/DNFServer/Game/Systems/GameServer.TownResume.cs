@@ -21,20 +21,20 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
          PrivilegeOnly.TryGetValue((town,area),out region)) &&
         !region.Walkable.Any(b=>x>=b.X && x<=b.X+b.Width && y>=b.Y && y<=b.Y+b.Height);
 
-    internal bool Allowed(CharRow row)
+    internal bool Allowed(CharRow row,int stage=0)
     {
         if(Dir>7 || X<=0 || Y<=0 || !Regions.TryGetValue((Town,Area),out var rule) ||
            row.Level<rule.Level || !rule.Walkable.Any(b=>X>=b.X && X<=b.X+b.Width && Y>=b.Y && Y<=b.Y+b.Height))
             return false;
-        return rule.Quest==0 || QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest);
+        return rule.Quest==0 || QuestCatalog.HasRoad(stage,Town,Area,rule.Quest) || QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest);
     }
 
     // FIX-0010. etc/seriaroom/seriaroomwarpinfo.etc supplies the exit for each
     // remembered public town. Keep 6,20,30,54 clear of the return trigger or
     // an unwalkable point across their map phases. Never reuse street coordinates.
-    internal TownResume? SeriaExit(CharRow row)
+    internal TownResume? SeriaExit(CharRow row,int stage)
     {
-        if (!Allowed(row)) return null;
+        if (!Allowed(row,stage)) return null;
         if (Town is 17 or 60 or 92)
         {
             var done=QuestCatalog.EffectiveCompleted(row);
@@ -67,7 +67,7 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
             92 => new(Town,0,811,180,5),
             _ => null
         };
-        return door!=null && door.Allowed(row) ? door : null;
+        return door!=null && door.Allowed(row,stage) ? door : null;
     }
 
     internal static TownResume? Read(CharRow row)
@@ -85,9 +85,9 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
 
 public sealed partial class CharStore
 {
-    internal CharRow? RememberTown(CharRow expected,TownResume position)
+    internal CharRow? RememberTown(CharRow expected,TownResume position,int stage)
     {
-        if(!position.Allowed(expected) || TownResume.Read(expected)==position)return expected;
+        if(!position.Allowed(expected,stage) || TownResume.Read(expected)==position)return expected;
         var root=JsonNode.Parse(expected.StateJson)!.AsObject();
         root[TownResume.Key]=JsonSerializer.SerializeToNode(position);
         // Commit only if this character still has precisely the state we read.
@@ -101,21 +101,66 @@ public sealed partial class GameServer
         LoginChannelType(s)==22 && s.SpecialRunKind==0 &&
         (!BladeSongRestricted(s) || BladeSongRestrictions.TownAllowed(town));
 
-    // new_Elvengard.map places the default exit around (622,196), inside
-    // the 571,172,210,80 landing zone (native C36 can round down a pixel).
-    // C623 need not report the last step into the doorway. Match the arrival
-    // instead, only on the first departure from an ordinary login room.
-    private void ResolveLoginRoomExit(GameSession s,uint fromTown,uint fromArea,byte[] body)
-    {
-        if (!s.InLoginRoom || fromTown!=38 || fromArea!=1 || s.Town!=38 || s.Area!=0 ||
-            s.X is <570 or >781 || s.Y is <171 or >252 ||
-            body.Length>=20 && BitConverter.ToUInt32(body,16) is not (0 or uint.MaxValue) ||
-            s.Phase!="Town" || s.Selected is not {} row || !CurrentPlayer(s) ||
-            !CharStore.IsTutorialFinished(row) || TownResume.Read(row) is not {} last ||
-            !CanUseTownResume(s,last.Town) || last.SeriaExit(row) is not {} exit) return;
+    // 049021E0 特意排除 38。153 只含与 38 相同的本版文字，无街区或入口。
+    private const uint ElvenSign=153;
+    private static readonly TownResume ElvenExit=new(38,0,622,196,5);
 
-        s.Town=exit.Town; s.Area=exit.Area; s.X=exit.X; s.Y=exit.Y; s.Dir=exit.Dir;
-        _log.Write($"DIAG login-room-exit char={row.Id} town={s.Town}/{s.Area} xy={s.X},{s.Y}");
+    private TownResume SeriaDestination(GameSession s)
+    {
+        if (s.Selected is {} row && CharStore.IsTutorialFinished(row) &&
+            TownResume.Read(row) is {} last && CanUseTownResume(s,last.Town) &&
+            last.SeriaExit(row,AccelerationRoadStage(s,row)) is {} exit) return exit;
+        return ElvenExit;
+    }
+
+    private async Task SendSeriaSignAsync(Stream stream,GameSession s)
+    {
+        if (s.Town!=38 || s.Area!=1 || !CurrentPlayer(s) || !CanUseTownResume(s,38)) return;
+        var exit=SeriaDestination(s);
+        await SendAsync(stream,s,0,1367,BitConverter.GetBytes(exit.Town==38 ? ElvenSign : exit.Town),"seria-sign1367");
+        if(exit.Town!=38)
+            await ActivityTextAsync(stream,s,"赛丽亚房间 · 右上显示房间所在的艾尔文防线。按住↓去门牌所示城镇，右门通往艾尔文防线。");
+    }
+
+    private bool ReadyAtSeria(GameSession s) =>
+        s.Town==38 && s.Area==1 && s.Phase=="Town" && s.BackpackInitSent &&
+        !s.ChannelEntryAreaPending && s.PendingStoryWalk==null && CurrentPlayer(s) &&
+        CanUseTownResume(s,38) && CharStore.IsTutorialFinished(s.Selected!);
+
+    // 持续按下时先发空 C1418，松键才可能补发坐标。03019780 成功包按城镇查 warp 表。
+    private async Task RequestSeriaExitAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if (body.Length!=0 || !ReadyAtSeria(s))
+        {
+            await SendAsync(stream,s,1,1418,Packets.Fail(20),"seria-inactive1418");
+            return;
+        }
+        var exit=SeriaDestination(s);
+        bool duplicate=s.SeriaWarpTown==exit.Town && s.SeriaWarpUntil>Environment.TickCount64;
+        if (duplicate) return;
+        s.SeriaWarpTown=exit.Town;
+        s.SeriaWarpUntil=Environment.TickCount64+2000;
+        await SendAsync(stream,s,1,1418,[1,..BitConverter.GetBytes(exit.Town)],"seria-warp1418");
+        // 38 不在原生 warp 表。回执不会产生 C36，当前请求内完成默认出门。
+        if (exit.Town==38) await ExitSeriaDoorAsync(stream,s);
+    }
+
+    // 只收原房间下门的回送。右门、NPC 和 C745 指定传送保持自己的目的地。
+    private static bool SeriaReply(byte[] body,uint town) =>
+        body.Length==21 && BitConverter.ToUInt32(body,10)==38 && BitConverter.ToUInt16(body,14)==1 &&
+        BitConverter.ToUInt32(body,16) is 0 or uint.MaxValue && body[20]==0 &&
+        BitConverter.ToUInt32(body,0)==town;
+
+    private bool CompleteSeriaWarp(GameSession s,byte[] body)
+    {
+        if (s.SeriaWarpTown==0 || !SeriaReply(body,s.SeriaWarpTown) || !ReadyAtSeria(s)) return false;
+        var exit=SeriaDestination(s);
+        if (exit.Town!=s.SeriaWarpTown || body[4]!=exit.Area) return false;
+        var raw=exit.Town switch
+        {
+            6=>(836,163), 20=>(780,179), 30=>(699,229), 54=>(1026,472), _=>(exit.X,exit.Y)
+        };
+        return BitConverter.ToUInt16(body,5)==raw.Item1 && BitConverter.ToUInt16(body,7)==raw.Item2;
     }
 
     // new_seria_room.map: the bottom portal occupies (363,327,150,40).
@@ -123,39 +168,40 @@ public sealed partial class GameServer
     // y=372. A client can stop on that rim without sending C36 at all.
     private static bool OnSeriaMat(int x,int y) => x is >=363 and <513 && y is >=327 and <=372;
 
-    private bool AtSeriaDoor(GameSession s) =>
-        s.Town==38 && s.Area==1 && s.Phase=="Town" && s.BackpackInitSent &&
-        OnSeriaMat(s.X,s.Y) && !s.ChannelEntryAreaPending &&
-        s.PendingStoryWalk==null && CurrentPlayer(s) && CanUseTownResume(s,38) &&
-        CharStore.IsTutorialFinished(s.Selected!);
+    private bool AtSeriaDoor(GameSession s) => OnSeriaMat(s.X,s.Y) && ReadyAtSeria(s);
 
-    private static bool LateSeriaStep(GameSession s,int x,int y) =>
-        s.SeriaDoorSentUntil!=0 && s.Phase=="Town" && !(s.Town==38 && s.Area==1) &&
-        OnSeriaMat(x,y) && s.SeriaDoorSentUntil>Environment.TickCount64 &&
-        TownResume.OutsideStreet(s.Town,s.Area,x,y);
+    private static bool LateSeriaStep(GameSession s,int x,int y)
+    {
+        long now=Environment.TickCount64;
+        if (s.SeriaDoorSentUntil<=now || s.Phase!="Town" || (s.Town,s.Area)==(38,1)) return false;
+        // 赫顿玛尔主街的地面也覆盖旧地毯坐标。仅在刚刚出门、尚未走出第一步时
+        // 屏蔽重叠点，首个街道移动马上解除。不可行走的房内尾包仍沿用原防重期。
+        if (OnSeriaMat(x,y) && (s.SeriaOverlapUntil>now || TownResume.OutsideStreet(s.Town,s.Area,x,y)))
+            return true;
+        if (x!=s.X || y!=s.Y) s.SeriaOverlapUntil=0;
+        return false;
+    }
 
     // Send the area on the movement that reaches the exit. The normal
     // per-command presence sync will see the new scene on this same frame.
     private async Task ExitSeriaDoorAsync(Stream stream,GameSession s)
     {
-        var row=s.Selected!;
-        var exit=new TownResume(38,0,622,196,5);
-        if (TownResume.Read(row) is {} last && (s.InLoginRoom || s.SeriaEntryTown==last.Town) &&
-            CanUseTownResume(s,last.Town) && last.SeriaExit(row) is {} home) exit=home;
-
+        var exit=SeriaDestination(s);
         _log.Write($"DIAG seria-door from={s.X},{s.Y} target={exit.Town}/{exit.Area} xy={exit.X},{exit.Y}");
         s.Town=exit.Town; s.Area=exit.Area; s.X=exit.X; s.Y=exit.Y; s.Dir=exit.Dir;
-        s.SeriaEntryTown=0;
-        s.SeriaDoorSentUntil=Environment.TickCount64+2000;
+        s.SeriaWarpTown=0;
+        long now=Environment.TickCount64;
+        s.SeriaDoorSentUntil=now+2000;
+        s.SeriaOverlapUntil=now+500;
         RememberPublicTown(s);
         await SendTownAreaAsync(stream,s);
     }
 
     private static bool LateSeriaDoor(GameSession s,byte[] body) =>
-        s.SeriaDoorSentUntil>Environment.TickCount64 && body.Length==21 &&
-        BitConverter.ToUInt32(body,10)==38 && body[14]==1 && BitConverter.ToUInt32(body,16) is 0 or uint.MaxValue &&
-        BitConverter.ToUInt32(body,0)==38 && body[4]==0 &&
-        BitConverter.ToUInt16(body,5) is >=570 and <=781 && BitConverter.ToUInt16(body,7) is >=171 and <=252;
+        s.SeriaDoorSentUntil>Environment.TickCount64 &&
+        (SeriaReply(body,s.Town) && body[4]==s.Area ||
+         SeriaReply(body,38) && body[4]==0 && BitConverter.ToUInt16(body,5) is >=570 and <=781 &&
+         BitConverter.ToUInt16(body,7) is >=171 and <=252);
 
     // Persist on a confirmed transition and when leaving town, not on each movement.
     // The previous area stays available during special channels or an interrupted dungeon.
@@ -166,7 +212,7 @@ public sealed partial class GameServer
            !CanUseTownResume(s,s.Town))return;
         try
         {
-            var saved=_store.RememberTown(row,new(s.Town,s.Area,s.X,s.Y,s.Dir));
+            var saved=_store.RememberTown(row,new(s.Town,s.Area,s.X,s.Y,s.Dir),AccelerationRoadStage(s,row));
             if(saved==null)
             {
                 _log.Write($"DIAG town-resume unchanged char={row.Id} reason=write-conflict");

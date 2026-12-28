@@ -31,17 +31,20 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s) || saved.ActiveRing is not {} ring) return;
         int found=BitOperations.PopCount(JewelAlbum(saved.FoundSets));
         if (!socketed)
-        {
             await ActivityFeedbackAsync(stream,s,$"精灵宝戒 · 已解除，图鉴保留 {found}/35，宝石不返还");
-            return;
+        else
+        {
+            string names=string.Join("、",ring.Gems.Select(id=>FestivalName(FestivalRules.Gems.Single(g=>g.Id==id).Item)));
+            string remaining=ring.Until>0 ? "有效 60 分钟" : $"剩余 {ring.Remaining} 次";
+            await ActivityFeedbackAsync(stream,s,$"精灵宝戒 · {names} 已镶嵌，{remaining}，图鉴 {found}/35");
         }
-        string names=string.Join("、",ring.Gems.Select(id=>FestivalName(FestivalRules.Gems.Single(g=>g.Id==id).Item)));
-        string remaining=ring.Until>0 ? "有效 60 分钟" : $"剩余 {ring.Remaining} 次";
-        await ActivityFeedbackAsync(stream,s,$"精灵宝戒 · {names} 已镶嵌，{remaining}，图鉴 {found}/35");
         var tree=saved.Tree;
-        if (VisibleTogether(4182) && BitOperations.PopCount(JewelAlbum(tree.Sets & saved.FoundSets))==35 &&
-            (tree.ChallengeMask&(1u<<7))==0)
+        if ((tree.ChallengeMask&(1u<<7))!=0 || !VisibleTogether(4182)) return;
+        int counted=BitOperations.PopCount(JewelAlbum(tree.Sets & saved.FoundSets));
+        if (socketed && counted==35)
             await ActivityTextAsync(stream,s,"世界树 · 35 种搭配已集齐，可到挑战任务领取世界树之叶 ×300");
+        else if (counted<found && MissingTreeRecipe03(saved) is {} missing)
+            await ActivityTextAsync(stream,s,$"世界树 · 挑战已计入 {counted}/35。图鉴中尚未计入的搭配可重新镶嵌，例如{missing}。");
     }
 
     // 取自本版物品索引与相应活动奖励表。数量仍取实际成功提交的附件。

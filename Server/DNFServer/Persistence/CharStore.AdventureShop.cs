@@ -40,6 +40,7 @@ public sealed partial class CharStore
             if (!AdventurePurchaseAllowed(team.Level,product.Level,purchased,product.Limit,
                 quantity,cost,team.Points,"骁勇结晶",failure))
                 return null;
+            var started = DateTimeOffset.UtcNow;
             var inventory = GetInventory(row);
             var used = inventory.Select(i => i.Slot).ToHashSet();
             if (!PlaceInBag(row, inventory, product.Item, quantity, out _))
@@ -51,16 +52,17 @@ public sealed partial class CharStore
                 .Select(i => i.Slot).ToArray();
             if (slots.Length != quantity) return null;
             var state = WriteReceivedItems(row, row.StateJson, inventory);
-            if (state == null || state == row.StateJson) return null;
-            var root = JsonNode.Parse(state)!.AsObject();
-            var expires = (root[AdventureExpiry] ??= new JsonObject()).AsObject();
-            long limit = DateTimeOffset.UtcNow.AddDays(product.Days).ToUnixTimeSeconds();
-            foreach (int slot in slots)
-                expires[slot.ToString()] = new JsonArray(product.Item, limit);
+            if (state == null || state == row.StateJson || CrossedBagExpiry(row, started, inventory)) return null;
+            // WriteReceivedItems stamps every new copy once, including copies
+            // replacing an expired voucher in the same slot.
+            if (JsonNode.Parse(state)?[AdventureExpiry] is not JsonObject expires ||
+                slots.Any(slot => expires[slot.ToString()] is not JsonArray { Count: 2 } stamp ||
+                    stamp[0]!.GetValue<long>() != product.Item || stamp[1]!.GetValue<long>() <= 0))
+                return null;
             var ledger = old.Purchases == null ? new Dictionary<int,int>() : new(old.Purchases);
             ledger[product.Item] = purchased + quantity;
             var next = old with { Purchases = ledger, Settled = team.PointUnits, Crystals = team.Points - cost };
-            return CommitTeamAndCharacter(row, next, root.ToJsonString(), row.Level);
+            return CommitTeamAndCharacter(row, next, state, row.Level);
         }
     }
 
@@ -77,8 +79,12 @@ public sealed partial class CharStore
         _ when StoryVolume(item) => 14,
         >=490708182 and <=490708184 => 15,
         490710163 => 30,
+        10004748 => 1, 490709068 => 15, // [usable period] on the portable amplifiers
+        490704541 or 490705633 => 15, // 两种逐件计期的黄金成长胶囊
         _ when AeternaCN.OutfitBox(item) => 30,
-        _ => 0
+        // The 13 valor shop STKs all have [usable period] 7 and [stack
+        // limit] 1. Bag and both cargo views consult this same rule.
+        _ => AdventureRules.Product(item)?.Days ?? 0
     };
 
     internal static bool TimedTicketBox(long item) =>
@@ -98,33 +104,56 @@ public sealed partial class CharStore
 
     private static void StampNewVouchers(JsonObject root, List<(int Slot,long ItemId,long Count)> items)
     {
-        if (!items.Any(p=>VoucherDays(p.ItemId)>0)) return;
-        var old=root["inventory"] as JsonArray;
-        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        static bool AlreadyHeld(JsonArray previousBag, int position, long item)
+        {
+            foreach (var node in previousBag)
+                if (node is JsonArray { Count: >=3 } v &&
+                    v[0] is JsonValue key && key.TryGetValue<int>(out int slot) && slot==position &&
+                    v[1] is JsonValue code && code.TryGetValue<long>(out long id) && id==item)
+                    return true;
+            return false;
+        }
+
+        JsonArray? old=null;
+        long? now=null;
         foreach(var p in items)
         {
             int days=VoucherDays(p.ItemId);
             if(days==0) continue;
+            // Read the original bag and take one timestamp at the first timed item.
+            if (!now.HasValue)
+            {
+                old=root["inventory"] as JsonArray;
+                now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            }
             // An expired copy no longer occupies the slot. A new identical
             // item in that slot must get its own timestamp, even after relog.
-            if(old!=null && old.Any(n=>n is JsonArray {Count:>=3} v &&
-                v[0] is JsonValue key && key.TryGetValue<int>(out int slot) && slot==p.Slot &&
-                v[1] is JsonValue code && code.TryGetValue<long>(out long id) && id==p.ItemId) &&
-                !VoucherExpired(root,p.Slot,p.ItemId,now)) continue;
+            if(old!=null && AlreadyHeld(old,p.Slot,p.ItemId) &&
+                !VoucherExpired(root,p.Slot,p.ItemId,now.Value)) continue;
             if ((root[AdventureExpiry] ??= new JsonObject()) is JsonObject records)
-                records[p.Slot.ToString()]=new JsonArray(p.ItemId,now+86400L*days);
+                records[p.Slot.ToString()]=new JsonArray(p.ItemId,now.Value+86400L*days);
         }
     }
 
     private static void ForgetSpentAdventureItems(JsonObject root, List<(int Slot,long ItemId,long Count)> items)
     {
         if (root[AdventureExpiry] is not JsonObject records) return;
-        foreach (var pair in records.ToArray())
+        List<string>? remove=null;
+        foreach (var pair in records)
         {
             if (!int.TryParse(pair.Key, out int slot) || slot >= 131072 || pair.Value is not JsonArray record) continue;
-            if (!items.Any(i => i.Slot == slot && i.ItemId == record[0]!.GetValue<long>()))
-                records.Remove(pair.Key);
+            bool retained=false;
+            foreach (var item in items)
+            {
+                // Preserve short-circuiting on absent slots, even for malformed records.
+                if (item.Slot != slot || item.ItemId != record[0]!.GetValue<long>()) continue;
+                retained=true;
+                break;
+            }
+            if (!retained) (remove ??= new()).Add(pair.Key);
         }
+        if (remove!=null)
+            foreach (string key in remove) records.Remove(key);
         if (records.Count == 0) root.Remove(AdventureExpiry);
     }
 
@@ -169,12 +198,13 @@ public sealed partial class CharStore
     internal CharRow? UseAdventureGrowth(CharRow row, int slot, ShopItem product)
     {
         if (!AdventureItemUsable(row, slot, product)) return null;
+        var started = DateTimeOffset.UtcNow;
         var inventory = GetInventory(row);
         int index = inventory.FindIndex(i => i.Slot == slot && i.ItemId == product.Item && i.Count == 1);
         if (index < 0 || inventory.Count(i => i.Slot == slot) != 1) return null;
         inventory.RemoveAt(index);
         var state = WithInventory(row.StateJson, inventory);
-        if (state == row.StateJson) return null;
+        if (state == row.StateJson || CrossedBagExpiry(row, started, inventory)) return null;
         if (product.Effect == ShopEffect.QuestExp)
         {
             var root = JsonNode.Parse(state)!.AsObject();

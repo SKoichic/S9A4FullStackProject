@@ -19,8 +19,20 @@ public sealed partial class GameServer {
   }
   return data.ToArray();
  }
- private MoveOutcome MoveMedalItemspace(GameSession s,byte from,ushort source,byte to,ushort target,uint count,uint sourceCode){
-  if(count>1)return MoveFail("medal stack move not permitted");var old=CharStore.GetMedals(s.Selected);var item=from==38?old.FirstOrDefault(i=>i.Slot==source)?.Item??0:CharStore.GetEquipment(s.Selected).FirstOrDefault(i=>i.EquipSlot==32).ItemId;
+ private MoveOutcome MoveMedalItemspace(GameSession s,byte from,ushort source,byte to,ushort target,uint count,uint sourceCode,uint targetCode){
+  var old=CharStore.GetMedals(s.Selected);
+  var item=from==38?old.FirstOrDefault(i=>i.Slot==source)?.Item??0:CharStore.GetEquipment(s.Selected).FirstOrDefault(i=>i.EquipSlot==32).ItemId;
+  if(from==38 && to==38 && (MedalDaphne.GuildGem(item) || MedalDaphne.GuildGem(sourceCode)))
+  {
+   if(!CurrentPlayer(s))return MoveFail("guild gem owner changed");
+   uint dstCode=targetCode==uint.MaxValue?0u:targetCode;
+   var changed=_store.MoveGuildGem(s.Selected,source,sourceCode,target,dstCode,count);
+   if(changed==null)return MoveFail("guild gem slot, item or stack changed");
+   ApplyTicketRow(s,changed);
+   uint moved=dstCode!=0 && dstCode!=sourceCode?0u:count;
+   return new MoveOutcome(true,"",item,moved,target,false,false,new());
+  }
+  if(count>1)return MoveFail("medal stack move not permitted");
   if((ModCatalog.Flag(sourceCode)!=null || ModCatalog.Flag(item)!=null || ModCatalog.HiddenFlag(sourceCode)) &&
      (!CurrentPlayer(s) || item!=sourceCode))return MoveFail("medal selection changed");
   var row=_store.MoveMedal(s.Selected,from==17?(byte)3:from,source,to==17?(byte)3:to,target);if(row==null)return MoveFail("medal target/source invalid");ApplyTicketRow(s,row);
@@ -47,10 +59,23 @@ public sealed partial class GameServer {
   ForestFestival.Offer forest=null;
   string purchaseFailure="",miangReceipt="",landReceipt="",portReceipt="";
   bool elderShop=false;
+  // These counters check and record C21 locally. Only exempt a matching pair:
+  // an unrelated shop must not lose its receipt because of a stray NPC number.
+  static bool LocalReceipt(uint shop,uint npc) => (shop,npc) is
+      (1206 or 1207,20011) or (1208,20013 or 20014) or (EmpireArenaCN.Shop,EmpireArenaCN.Npc);
+  const string replayNotice="这笔购买已经完成，未重复扣款或扣除材料。";
+  bool ownReceipt=body.Length==17 && body[16]==0 &&
+      !LocalReceipt(BitConverter.ToUInt32(body,8),BitConverter.ToUInt32(body,12));
+  if (ownReceipt && CurrentPlayer(s) && GoodsReplay(s,before.Id,21,body))
+  {
+      await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"npc-buy-replay21");
+      await ActivityFeedbackAsync(stream,s,replayNotice);
+      return;
+  }
   if(body.Length==17 && body[16]==0 && BitConverter.ToUInt32(body,0)==3242 &&
      BitConverter.ToUInt32(body,8)==35 && BitConverter.ToUInt32(body,12)==26)
   {
-      if (AtKlonter(s,before)) result=_store.BuyKlonterCrystal(before,BitConverter.ToUInt32(body,4));
+      if (CurrentPlayer(s) && AtKlonter(s,before)) result=_store.BuyKlonterCrystal(before,BitConverter.ToUInt32(body,4));
       if (result==null)
           purchaseFailure="请到克伦特处兑换，每个矛盾的结晶体需要1000个无色小晶块。请检查背包空间和道具锁，材料未扣除。";
   }
@@ -76,12 +101,26 @@ public sealed partial class GameServer {
   }
   else if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
-   if (npc==20013 && shop==1208 && item is 10002616 or 10002610)
+   if (npc==20011 || shop is 1206 or 1207)
+       result=BuyAtYunqing(s,before,npc,shop,item,qty,body,out purchaseFailure);
+   else if (npc is 20013 or 20014 || shop==1208)
    {
-       if (AtWeddingPriest(s)) result=_store.BuyWeddingItem(before,item,qty);
-       if (result==null) purchaseFailure=item==10002616 ?
-           "大司祭 · 每箱 10000 金币，请检查距离、金币和背包空位。未扣金币。" :
-           "大司祭 · 每个心意娃娃需要 5 个未锁定的绝情娃娃，请检查距离和材料栏空位。未扣材料。";
+       if (shop!=1208 || !AtWeddingCounter(s,npc))
+           purchaseFailure="请前往大司祭身旁，礼堂内需有本场资格。";
+       else if (GoodsReplay(s,before.Id,21,body))
+           purchaseFailure="该笔购买已处理，请检查背包。";
+       else
+       {
+           result=_store.BuyWeddingItem(before,item,qty);
+           if (result!=null) GoodsReplay(s,before.Id,21,body,true);
+           else purchaseFailure=item switch
+           {
+               10002616 => "大司祭 · 每箱 10000 金币，请检查金币和背包空位。未扣金币。",
+               10002610 => "大司祭 · 每个心意娃娃需要 5 个未锁定的绝情娃娃，请检查材料栏空位。未扣材料。",
+               10002625 or 10002626 => "大司祭 · 每个礼炮 1000 金币，请检查金币和消耗品栏空位。未扣金币。",
+               _ => "大司祭 · 该物品暂时不能购买，未扣金币或材料。"
+           };
+       }
    }
    else if (LevelShops.InForestShop(npc,shop) && ForestFestival.Find(item) is {} offer)
    {
@@ -95,6 +134,19 @@ public sealed partial class GameServer {
        if(result==null) purchaseFailure=VisibleTogether(WorldTreeStory.PortalEvent)
            ? "伽拉德 · 请核对距离、世界树之叶、等级、限购次数和背包空间。"
            : "伽拉德 · 周年庆城镇与任务未开启，未扣材料。";
+   }
+   else if (npc==EmpireArenaCN.Npc || shop==EmpireArenaCN.Shop)
+   {
+       bool counter=npc==EmpireArenaCN.Npc && shop==EmpireArenaCN.Shop;
+       bool replay=counter && GoodsReplay(s,before.Id,21,body);
+       if(counter && !replay && InEmpireArena(s) &&
+          Math.Abs((long)s.X-153)<=180 && Math.Abs((long)s.Y-253)<=100)
+           result=_store.BuyEmpireArenaItem(before,item,qty);
+       if(result!=null) GoodsReplay(s,before.Id,21,body,true);
+       else if(replay) purchaseFailure=replayNotice;
+       else purchaseFailure=EmpireArenaCN.Goods(item)
+           ? "贝雅特丽齐 · 请核对频道、距离、兑换材料、道具锁、限购次数和背包空间。未扣材料。"
+           : "贝雅特丽齐 · 该商品暂不可兑换，未扣材料。";
    }
    else if (npc==GatheringRonShop.Npc || shop==GatheringRonShop.Id)
    {
@@ -120,6 +172,14 @@ public sealed partial class GameServer {
            ? "土罐活动当前未开启，未扣材料。"
            : $"兑换未成功。请在赛丽亚房间准备{DanjinRewardName((int)CharStore.SeriaDanjinPrice(item))} ×{qty}，检查道具锁和消耗品栏空间。";
    }
+   else if (shop is 400000093 or 400000094 or 400000095)
+   {
+       if (s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s))
+           result=_store.BuyBastetGoods(before,s.Town,s.Area,npc,shop,item,qty,DateTimeOffset.UtcNow);
+       if (result==null) purchaseFailure=Activities.Enabled(2514)
+           ? "每周地下城 · 兑换未成功，请检查商店、未锁定的异空间残片、每周限购和背包空间。"
+           : "每周地下城尚未开启，未扣异空间残片。";
+   }
    else if (shop==400000109)
    {
        if (Activities.Enabled(2535))
@@ -135,26 +195,37 @@ public sealed partial class GameServer {
             (listing.Material!=0 || ModCatalog.Coin(item)!=null))
    {
        if (before.Level>=1 && !IsAnyRaidChannel(s) && s.SpecialRunKind==0 && s.SpecialRunPartyId==0)
-           result=_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty);
+           result=_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty,out _);
        if (result==null)
            purchaseFailure=listing.Material==0 ? "购买失败，请检查金币余额、购买数量和材料栏空位。" :
                listing.Cera>0 ? "兑换失败，请检查未锁定的兑换币、兑换数量和点券余额上限。" :
                "兑换失败，请检查未锁定的兑换币、兑换数量和消耗品栏空位。";
    }
    else result=_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)
-       ??_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty);
+       ??_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty,out purchaseFailure);
   }
   if(result==null){
-      await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");
-      if (purchaseFailure.Length!=0) await ActivityFeedbackAsync(stream,s,purchaseFailure);
+      await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"npc-buy-rejected21");
+      if (CurrentPlayer(s))
+      {
+          if (string.IsNullOrWhiteSpace(purchaseFailure))
+              purchaseFailure=s.Phase!="Town" ? "请在城镇打开商店后购买。" :
+                  body.Length!=17 || body[16]!=0 ? "购买信息不完整，请重新选择商品和数量。" :
+                  "请靠近对应商人，检查材料、购买次数及所选商品。";
+          await ActivityFeedbackAsync(stream,s,purchaseFailure);
+      }
       return;
   }
+  if (ownReceipt) GoodsReplay(s,result.Row.Id,21,body,true);
   ApplyTicketRow(s,result.Row);
   var ack=new List<byte>{1};
   Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);
   Wire.PutU32(ack,(uint)CharStore.GetCera(result.Row));
-  ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count,
-      CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row)).AsSpan(3).ToArray());
+  bool furniture=BitConverter.ToUInt32(body,8)==1206 && BitConverter.ToUInt32(body,12)==20011;
+  var purchaseRow=furniture ? Packets.UpdateItem14(result.Slot,result.Item,result.Count)
+      : Packets.UpdateItem14(result.Slot,result.Item,result.Count,
+          CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row));
+  ack.AddRange(purchaseRow.AsSpan(3).ToArray());
   ack.Add(0);
   await SendAsync(stream,s,1,21,ack.ToArray(),"npc-buy21");
   await SendCraftChangesAsync(stream,s,before);
@@ -169,6 +240,9 @@ public sealed partial class GameServer {
       if (s.AdventureOwner==result.Row.Id) await UpdateAdventureProgressAsync(stream,s);
       await PublishBagReceiptAsync(stream,s,"伽拉德 · 世界树之叶兑换",before,result.Row,item=>FestivalName(item));
   }
+  if (furniture) await SendWeddingFurnitureAsync(stream,s);
+  if (furniture || BitConverter.ToUInt32(body,8)==1207 && BitConverter.ToUInt32(body,12)==20011)
+      await SendWeddingPointsAsync(stream,s,result.Row);
   if (result.Item is 10002616 or 10002610)
   {
       await PublishBagReceiptAsync(stream,s,"大司祭",before,result.Row,sku=>sku==10002616 ? "真爱考验箱" : "心意娃娃");

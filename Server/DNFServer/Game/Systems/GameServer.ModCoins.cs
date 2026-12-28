@@ -148,13 +148,20 @@ public sealed partial class GameServer
                 continue;
             }
             var state=await EnsureAuctionStateAsync();
+            bool mailFailed=false;
             await _auctionLock.WaitAsync();
             try
             {
                 if (!CurrentPlayer(s) || s.Selected!=row || _store.FindCharacter(row.Id)!=row) return;
                 AppendAuctionMail(state,row.Id,row.AccountId,"赛丽亚","地下城掉落","材料栏已满，兑换币已随信送达。",0,0,[(item,1L)]);
             }
+            catch (ImmediateMailSaveException) { mailFailed=true; }
             finally { _auctionLock.Release(); }
+            if (mailFailed)
+            {
+                await ActivityFeedbackAsync(stream,s,"兑换币 ×1 未放入背包，邮件也未能保存，本次未寄出。");
+                continue;
+            }
             await AlarmMailboxAsync(row.Id);
             await ActivityFeedbackAsync(stream,s,"材料栏已满，掉落的兑换币已寄到当前角色邮箱。");
         }

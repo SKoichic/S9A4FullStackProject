@@ -68,28 +68,35 @@ public sealed class GmPipeHost
 
 	public async Task StopAsync()
 	{
-		_stopped.Cancel();
-		if (_loop != null)
+		// 取消回调即使抛错，也要等已受理的命令及回执结束后再释放宿主。
+		using (_stopped)
 		{
-			try
+			AggregateException? cancelError = null;
+			try { _stopped.Cancel(); }
+			catch (AggregateException error) { cancelError = error; }
+			if (_loop != null)
 			{
-				await _loop;
+				try { await _loop; }
+				catch (OperationCanceledException) { }
+				catch (Exception error) when (cancelError != null)
+				{
+					throw new AggregateException(cancelError, error);
+				}
 			}
-			catch (OperationCanceledException)
-			{
-			}
+			if (cancelError != null)
+				System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(cancelError);
 		}
-		_stopped.Dispose();
 	}
 
 	[SupportedOSPlatform("windows")]
 	private NamedPipeServerStream CreatePipe()
 	{
-		SecurityIdentifier securityIdentifier = WindowsIdentity.GetCurrent().User ?? throw new UnauthorizedAccessException("Missing Windows user SID.");
+		using WindowsIdentity current = WindowsIdentity.GetCurrent();
+		SecurityIdentifier securityIdentifier = current.User ?? throw new UnauthorizedAccessException("Missing Windows user SID.");
 		PipeSecurity pipeSecurity = new PipeSecurity();
 		pipeSecurity.SetOwner(securityIdentifier);
 		pipeSecurity.AddAccessRule(new PipeAccessRule(securityIdentifier, PipeAccessRights.FullControl, AccessControlType.Allow));
-		return NamedPipeServerStreamAcl.Create(PipeName(StorePath), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, pipeSecurity);
+		return NamedPipeServerStreamAcl.Create(PipeName(StorePath), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, pipeSecurity);
 	}
 
 	[SupportedOSPlatform("windows")]
@@ -147,15 +154,20 @@ public sealed class GmPipeHost
 
 	private async Task HandleOneAsync(NamedPipeServerStream pipe, CancellationToken ct)
 	{
-		using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-		deadline.CancelAfter(TimeSpan.FromSeconds(15L));
-        byte[] frame = await ReadFrameAsync(pipe, MaxRequestBytes, deadline.Token);
-        GmRequest gmRequest;
-        try { gmRequest = JsonSerializer.Deserialize<GmRequest>(frame, Json) ?? throw new InvalidDataException("Empty GM request."); }
-        finally { CryptographicOperations.ZeroMemory(frame); }
-		if (string.IsNullOrWhiteSpace(gmRequest.Operation))
+		GmRequest gmRequest;
+		// 读帧期限只约束受理前的工作。执行和回执不再占用该定时器及停服注册。
+		using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
 		{
-			throw new InvalidDataException("GM request needs an operation.");
+			deadline.CancelAfter(TimeSpan.FromSeconds(15L));
+			byte[] frame = await ReadFrameAsync(pipe, MaxRequestBytes, deadline.Token);
+			try { gmRequest = JsonSerializer.Deserialize<GmRequest>(frame, Json) ?? throw new InvalidDataException("Empty GM request."); }
+			finally { CryptographicOperations.ZeroMemory(frame); }
+			if (string.IsNullOrWhiteSpace(gmRequest.Operation))
+			{
+				throw new InvalidDataException("GM request needs an operation.");
+			}
+			// 停服或读帧超时时不再接收新操作。一旦开始执行，等其结束并单独限时回执。
+			deadline.Token.ThrowIfCancellationRequested();
 		}
 		GmReply value;
         if (gmRequest.Operation == "solo-profile-login")
@@ -165,7 +177,8 @@ public sealed class GmPipeHost
             catch (Exception ex) { _log.Write("solo-profile verification failed: " + ex.GetType().Name); }
             _log.Write(ok ? "solo-profile verified" : "solo-profile rejected");
             value = new GmReply(ok, new { verified = ok }, ok ? null : "本机存档或启动来源未通过验证。");
-            await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(value, Json), MaxResponseBytes, deadline.Token);
+            using var profileReply = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+			await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(value, Json), MaxResponseBytes, profileReply.Token);
             return;
         }
 		try
@@ -179,8 +192,8 @@ public sealed class GmPipeHost
 			_log.Write("gm " + gmRequest.Operation + " error=" + ex.Message);
 			value = new GmReply(Success: false, null, ex.Message);
 		}
-		deadline.CancelAfter(TimeSpan.FromSeconds(15L));
-		await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(value, Json), 8388608, deadline.Token);
+		using var replyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(value, Json), MaxResponseBytes, replyTimeout.Token);
 	}
 
 	private static async Task<byte[]> ReadFrameAsync(Stream stream, int maxBytes, CancellationToken ct)

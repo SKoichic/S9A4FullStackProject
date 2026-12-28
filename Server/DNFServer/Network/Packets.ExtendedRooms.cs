@@ -11,8 +11,11 @@ public static partial class Packets {
   }
   using var input=asm.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  LoadGuildDungeonRooms(map);
   LoadWatcherRooms(map);
   LoadRevelationRooms(map);
+  LoadWeeklyRiftRooms(map);
+  LoadTimeRiftRooms(map);
   LoadHopeRooms(map);
   LoadStormRooms(map);
   LoadKurunRooms(map);
@@ -24,16 +27,22 @@ public static partial class Packets {
   LoadPalaceAndMineRooms(map);
   LoadSanctuaryRooms(map);
   LoadGatheringRooms(map);
+  LoadEmpireArenaRooms(map);
   LoadDarkRooms(map);
   LoadAbaddonRooms(map);
   LoadNeoRooms(map);
+  LoadWeddingRoom(map);
+  LoadHeavenTrialRooms(map);
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
  public static uint WisdomRewardActor(uint map)=>ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Phases!=null?(uint)r.Phases.FirstOrDefault(p=>p.Value==8).Key:0u;
  public static ushort WisdomPhase(uint map,ushort actor)=>ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Phases!=null&&r.Phases.TryGetValue(actor,out int phase)?(ushort)phase:(ushort)0;
- public static uint NativeMonsterTeam(uint map,ushort actor)=>LostLandCN.Team(map,actor) is {} team?team:TutorialCatalog.Map(map) is {} tr?tr.Teams.GetValueOrDefault(actor):ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Teams!=null?r.Teams.GetValueOrDefault(actor):WisdomPhase(map,actor)!=0?100u:0u;
+ public static uint NativeMonsterTeam(uint map,ushort actor)=>GoldenDreamCN.Team(map,actor) is {} golden ? golden : LostLandCN.Team(map,actor) is {} team?team:TutorialCatalog.Map(map) is {} tr?tr.Teams.GetValueOrDefault(actor):ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Teams!=null?r.Teams.GetValueOrDefault(actor):WisdomPhase(map,actor)!=0?100u:0u;
  public static bool IsWisdomBossMap(uint map)=>map is 100000222u or 100000491u or 100000492u or 100000493u;
+ // 挑战 250 只认彩虹柱三阶段领主。N29 和 C39 都以本场柱色、房间和演员阶段判定。
+ internal static uint WisdomMonsterCode(uint map,byte pillar,ushort phase,uint original)=>
+     pillar==6 && phase==3 && original==109010632 && IsWisdomBossMap(map) ? 109010633u : original;
  public static bool IsExtendedQuestMap(uint map)=>ExtendedQuestRooms.Value.ContainsKey(map);
  private static uint? PlacementIndex(uint map, ushort actor) {
   if (TutorialCatalog.Map(map) is {} tutorial && tutorial.Indexes.TryGetValue(actor,out uint tutorialIndex)) return tutorialIndex;
@@ -41,5 +50,18 @@ public static partial class Packets {
       && room.Indexes.TryGetValue(actor, out uint index) ? index : null;
  }
  public static int ClearedEnemyCount(uint map,HashSet<uint> killed)=>TutorialCatalog.Map(map) is {} tr && !(map>=53127&&map<=53130)?tr.Enemies.Count(a=>killed.Contains((uint)a)):ExtendedQuestRooms.Value.TryGetValue(map,out var room)?room.Enemies.Count(a=>killed.Contains((uint)a)):killed.Count;
- public static bool IsExtendedFriend(uint map,uint actor)=>LostLandCN.Team(map,actor) is {} team?team==0:TutorialCatalog.Map(map) is {} tr && !(map>=53127&&map<=53130)?!tr.Enemies.Contains((int)actor):ExtendedQuestRooms.Value.TryGetValue(map,out var room)&&room.Monsters.Any(m=>m[0]==actor)&&!room.Enemies.Contains((int)actor);
+ public static bool IsExtendedFriend(uint map,uint actor)
+ {
+  if (GoldenDreamCN.Friend(map,actor)) return true;
+  if (LostLandCN.Team(map,actor) is {} team) return team==0;
+  if (TutorialCatalog.Map(map) is {} tr && !(map>=53127 && map<=53130))
+   return !tr.Enemies.Contains((int)actor);
+  // N29 对房间每个角色调用。多数是敌人，先在连续的编号数组中排除，避免重复遍历摆放表。
+  // 不推断未知编号是友军，也不跨房间留存动态阵营或摆放信息。
+  if (!ExtendedQuestRooms.Value.TryGetValue(map,out var room) ||
+      room.Enemies.AsSpan().Contains((int)actor)) return false;
+  foreach (var placement in room.Monsters)
+   if (placement[0]==actor) return true;
+  return false;
+ }
 }

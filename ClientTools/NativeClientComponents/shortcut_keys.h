@@ -7,20 +7,21 @@ struct Binding {
         return key == b.key && mods == b.mods && enabled == b.enabled;
     }
 };
-enum { OpenPanel, Pickup, Sell, Disjoint, MoveLeft, MoveRight, MoveUp, MoveDown, keyCount };
+enum { OpenPanel, Pickup, Sell, Disjoint, MoveLeft, MoveRight, MoveUp, MoveDown, ClearRoom, keyCount };
 enum { CtrlKey = 1, AltKey = 2, ShiftKey = 4 };
-constexpr const char* actions[] = {"settings","pickup","sell","disjoint","left","right","up","down"};
+constexpr const char* actions[] = {"settings","pickup","sell","disjoint","left","right","up","down","clearroom"};
 constexpr const wchar_t* labels[] = {
-    L"打开内辅", L"一键拾取", L"一键出售", L"一键分解", L"向左顺图", L"向右顺图", L"向上顺图", L"向下顺图"
+    L"系统菜单", L"一键拾取", L"一键出售", L"一键分解", L"向左顺图", L"向右顺图", L"向上顺图", L"向下顺图", L"一键清图"
 };
 using KeySet = std::array<Binding, keyCount>;
 constexpr KeySet defaults{{
     { VK_HOME, 0, true }, { VK_F5, CtrlKey, true }, { VK_F7, CtrlKey, true },
     { VK_F8, CtrlKey, true },
     { VK_LEFT, AltKey, true }, { VK_RIGHT, AltKey, true },
-    { VK_UP, AltKey, true }, { VK_DOWN, AltKey, true }
+    { VK_UP, AltKey, true }, { VK_DOWN, AltKey, true },
+    { VK_F6, CtrlKey, true }
 }};
-constexpr Binding recovery{VK_HOME, CtrlKey | ShiftKey, true};
+constexpr Binding reservedLegacyKey{VK_HOME, CtrlKey | ShiftKey, true};
 KeySet keys = defaults;
 bool keyFileError = false;
 bool held[keyCount + 1]{};
@@ -56,7 +57,7 @@ std::wstring Combo(const Binding& key)
 bool Allowed(const Binding& b)
 {
     if (b.mods < 0 || b.mods > 7 || KeyLabel(b.key).empty()) return false;
-    if (b.mods == recovery.mods && b.key == recovery.key) return false;
+    if (b.mods == reservedLegacyKey.mods && b.key == reservedLegacyKey.key) return false;
     if ((b.mods & AltKey) && (b.key == VK_F4 || b.key == VK_TAB || b.key == VK_SPACE ||
         b.key == VK_RETURN || (b.key == VK_DELETE && (b.mods & CtrlKey)))) return false;
     return true;
@@ -64,9 +65,29 @@ bool Allowed(const Binding& b)
 
 int Conflict(const KeySet& set, int index, const Binding& binding)
 {
-    if (binding.enabled) for (int i = 0; i < keyCount; ++i)
+    if (index != OpenPanel && binding.enabled) for (int i = Pickup; i < keyCount; ++i)
         if (i != index && set[i] == binding) return i;
     return -1;
+}
+
+// A retired panel shortcut may be reused explicitly, but never activate a
+// newly introduced action on it just by reading a v2/v3 file.
+void AddMissingAction(KeySet& set, int index)
+{
+    auto& b = set[index];
+    b = defaults[index];
+    if (set[OpenPanel] == b || Conflict(set, index, b) >= 0) b.enabled = false;
+}
+
+// Keep the otherwise unused settings line readable by earlier v4 builds.
+Binding PanelForSave(const KeySet& set)
+{
+    auto freeKey = [&](Binding b) { return std::find(set.begin()+Pickup,set.end(),b)==set.end(); };
+    if (freeKey(set[OpenPanel])) return set[OpenPanel];
+    if (freeKey(defaults[OpenPanel])) return defaults[OpenPanel];
+    for (int key=VK_F13;key<=VK_F24;++key)
+        if (freeKey({key,0,true})) return {key,0,true};
+    return {}; // invalid, reject the write
 }
 
 std::wstring KeyFile()
@@ -100,6 +121,7 @@ bool LoadKeys()
         return true;
     };
     auto integer = [&](int& out) {
+        if (p == end || *p < '0' || *p > '9') return false;
         auto result = std::from_chars(p, end, out);
         if (result.ec != std::errc()) return false;
         p = result.ptr;
@@ -107,25 +129,22 @@ bool LoadKeys()
     };
     auto newline = [&]() { return consume("\r\n") || consume("\n"); };
     if (!consume("[Hotkeys]") || !newline()) return false;
-    bool previousFormat = consume("version=2");
-    if ((!previousFormat && !consume("version=3")) || !newline()) return false;
+    int version = consume("version=2") ? 2 : consume("version=3") ? 3 : consume("version=4") ? 4 : 0;
+    if (!version || !newline()) return false;
     KeySet loaded{};
     for (int i = 0; i < keyCount; ++i) {
-        if (previousFormat && i == Disjoint) continue;
+        if ((version == 2 && i == Disjoint) || (version < 4 && i == ClearRoom)) continue;
         auto& b = loaded[i];
-        int enabled = 0;
         if (!consume(actions[i]) || !consume("=") || !integer(b.key) || !consume(",") ||
-            !integer(b.mods) || !consume(",") || !integer(enabled) || !newline() ||
-            enabled < 0 || enabled > 1 || !Allowed(b)) return false;
-        b.enabled = enabled == 1;
+            !integer(b.mods) || !consume(",") || p == end || (*p!='0' && *p!='1')) return false;
+        b.enabled = *p++ == '1';
+        if (!newline() || !Allowed(b)) return false;
         if ((i == OpenPanel && !b.enabled) || Conflict(loaded, i, b) >= 0) return false;
+        if (version < 4 && i != OpenPanel && loaded[OpenPanel] == b) return false;
     }
     if (p != end) return false;
-    if (previousFormat) {
-        // Preserve the existing 0.2 assignment, even if it already uses Ctrl+F8.
-        loaded[Disjoint] = defaults[Disjoint];
-        if (Conflict(loaded, Disjoint, loaded[Disjoint]) >= 0) loaded[Disjoint].enabled = false;
-    }
+    if (version == 2) AddMissingAction(loaded, Disjoint);
+    if (version < 4) AddMissingAction(loaded, ClearRoom);
     keys = loaded;
     return true;
 }
@@ -134,16 +153,23 @@ bool SaveKeys(const KeySet& next)
 {
     auto path = KeyFile();
     if (path.empty()) return false;
-    std::string text = "[Hotkeys]\r\nversion=3\r\n";
+    std::string text = "[Hotkeys]\r\nversion=4\r\n";
     for (int i = 0; i < keyCount; ++i) {
-        const auto& b = next[i];
+        const auto b = i == OpenPanel ? PanelForSave(next) : next[i];
         if (!Allowed(b) || (i == OpenPanel && !b.enabled) || Conflict(next, i, b) >= 0) return false;
         text += std::string(actions[i]) + "=" + std::to_string(b.key) + "," + std::to_string(b.mods)
             + "," + (b.enabled ? "1" : "0") + "\r\n";
     }
+    // A prior process can leave its staging file behind and Windows can
+    // reuse its PID. Never overwrite or delete a stale staging file.
     auto temp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS) {
+        temp = path + L"." + std::to_wstring(GetTickCount64()) + L".tmp";
+        file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
     if (file == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     bool ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size()
@@ -156,7 +182,7 @@ bool SaveKeys(const KeySet& next)
 }
 
 // Use main-key edges. Holding a key while changing modifier, panel or window
-// must not execute an action. The recovery chord never dispatches gameplay.
+// must not execute an action. Index zero stays on disk for v2-v4 compatibility only.
 int ReadShortcut(HWND window)
 {
     const bool fresh = previous != window;
@@ -164,12 +190,12 @@ int ReadShortcut(HWND window)
     int mods = (Down(VK_CONTROL) ? CtrlKey : 0) | (Down(VK_MENU) ? AltKey : 0)
         | (Down(VK_SHIFT) ? ShiftKey : 0);
     int count = 0, action = -1;
-    for (int i = 0; i <= keyCount; ++i) {
-        const Binding& b = i == keyCount ? recovery : keys[i];
+    for (int i = Pickup; i < keyCount; ++i) {
+        const Binding& b = keys[i];
         bool down = Down(b.key);
         if (b.enabled && down && b.mods == mods) {
             ++count;
-            if (!held[i]) action = i == keyCount ? OpenPanel : i;
+            if (!held[i]) action = i;
         }
         held[i] = down;
     }

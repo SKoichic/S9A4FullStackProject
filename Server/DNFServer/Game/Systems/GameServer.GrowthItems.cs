@@ -55,12 +55,18 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    private static bool GrowthSupply(long id) => id is 490025819 or PassItems.Expansion ||
-        PassItems.CargoStage(id)>0 || FatiguePotions.Handles(id) || id is 490007908 or 490007910;
+    private static bool GrowthSupply(long id) => id is 2660298 or 490025819 or PassItems.Expansion ||
+        PassItems.CargoStage(id)>0 || FatiguePotions.Handles(id) || CharStore.RestGuardMinutes(id)>0;
 
-    private static bool SupplyAllowed(GameSession s,long item) =>
-        (item is <490007908 or >490007911 || s.Perks.HasRoom) &&
-        (s.Phase=="Town" || (s.Phase=="Dungeon" && item is 490007908 or 490007910));
+    // C507 does not pass through C44's event gate. Check both before consumption.
+    private bool SupplyAllowed(GameSession s,long item) => item switch
+    {
+        490022075 => s.Phase=="Town" && VisibleTogether(2557) &&
+            s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s),
+        490025084 or 490026175 => s.Phase=="Town" && SupplyAvailable(s,item),
+        _ => (item is <490007908 or >490007912 || s.Perks.HasRoom) &&
+            (s.Phase=="Town" || (s.Phase=="Dungeon" && CharStore.RestGuardMinutes(item)>0))
+    };
 
     private async Task<bool> HandleGrowthItemActionAsync(Stream stream,GameSession s,byte[] body)
     {
@@ -69,7 +75,8 @@ public sealed partial class GameServer
         long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId;
         if(!GrowthSupply(source))return false;
         uint action=BitConverter.ToUInt32(body,7);
-        bool valid=CurrentPlayer(s) && SupplyAllowed(s,source) && (!GiftCatalog.GrowthItem(source) || BladeSongOpen()) &&
+        bool valid=CurrentPlayer(s) && !GoodsReplay(s,s.Selected.Id,507,body) &&
+            SupplyAllowed(s,source) && (!GiftCatalog.GrowthItem(source) || BladeSongOpen()) &&
             (source!=PassItems.Expansion || s.SpecialRunKind==0 && s.SpecialRunPartyId==0) && body[2]==0 && BitConverter.ToUInt32(body,3)==0 &&
             BitConverter.ToUInt32(body,11)==0 && BitConverter.ToUInt32(body,15)==0;
         var saved=valid ? _store.ConsumeGrowthSupply(s.Selected,slot,source) : null;
@@ -79,6 +86,7 @@ public sealed partial class GameServer
             await ExplainCargoToolFailureAsync(stream,s,source);
             return true;
         }
+        GoodsReplay(s,saved.Id,507,body,true);
         ApplyTicketRow(s,saved);
         var ack=new byte[8];
         ack[0]=1;
@@ -94,6 +102,25 @@ public sealed partial class GameServer
         if(body.Length<15 || s.Selected==null || body[2]!=0)return false;
         ushort slot=BitConverter.ToUInt16(body,0);
         long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId;
+        if(CharStore.IsShopOwl(source))
+        {
+            // owl_unlimited and owl_new_unlimited use C44 for their native effect.
+            // Both are permanent. Reuse the original slot, never run bag removal.
+            var row=s.Selected;
+            long now=Environment.TickCount64;
+            bool place=s.Phase=="Town" && !(s.Town==38 && s.Area==1) ||
+                s.Phase=="Dungeon" && s.DungeonId!=0 && !s.PlayerDead && !s.SettlementStarted;
+            if(!CurrentPlayer(s) || !place || row.Level<1 ||
+                !CharStore.AllowedBagPosition(row,source,slot) || CharStore.LockedInBag(row,slot) ||
+                s.PotionReadyAt.TryGetValue(70,out long ready) && ready>now)
+            {
+                await SendAsync(stream,s,1,44,Packets.Fail(20),"permanent-owl-denied44");
+                return true;
+            }
+            s.PotionReadyAt[70]=now+3000;
+            await SendGrowthUseAckAsync(stream,s,slot,source,body);
+            return true;
+        }
         if(GiftCatalog.GrowthItem(source) && !BladeSongOpen())
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"growth-disabled44");
@@ -112,7 +139,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,44,Packets.Fail(20),"growth-nonconsumable44");
             return true;
         }
-        var saved=CurrentPlayer(s) && SupplyAllowed(s,source) &&
+        var saved=CurrentPlayer(s) && !GoodsReplay(s,s.Selected.Id,44,body) && SupplyAllowed(s,source) &&
             (source!=PassItems.Expansion || s.SpecialRunKind==0 && s.SpecialRunPartyId==0)
             ? _store.ConsumeGrowthSupply(s.Selected,slot,source) : null;
         if(saved==null)
@@ -121,6 +148,7 @@ public sealed partial class GameServer
             await ExplainCargoToolFailureAsync(stream,s,source);
             return true;
         }
+        GoodsReplay(s,saved.Id,44,body,true);
         ApplyTicketRow(s,saved);
         await SendGrowthUseAckAsync(stream,s,slot,source,body);
         await SendGrowthSupplyAsync(stream,s,slot,source);
@@ -142,7 +170,7 @@ public sealed partial class GameServer
         var row=s.Selected;
         var next=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot);
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.Count==0?uint.MaxValue:next.ItemId,next.Count),"growth-consumed14");
-        if(source is 490025819 or PassItems.Expansion)
+        if(source is 2660298 or 490025819 or PassItems.Expansion)
             await SendAsync(stream,s,0,66,Packets.InventoryExpanded66(CharStore.GetExpansionExtraSlots(row)),"growth-inventory66");
         else if(PassItems.CargoStage(source)>0)
         {
@@ -151,7 +179,7 @@ public sealed partial class GameServer
         }
         else if(FatiguePotions.Handles(source))
             await SendAsync(stream,s,0,36,FatiguePacketFor(s),"growth-fatigue36");
-        else if(source is 490007908 or 490007910)
+        else if(CharStore.RestGuardMinutes(source)>0)
         {
             RestFor(s,row).Reset(0,false);
             await SendAsync(stream,s,0,4,new byte[]{100},"pcroom-stamina4");

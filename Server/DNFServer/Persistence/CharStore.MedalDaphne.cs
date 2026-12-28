@@ -22,6 +22,9 @@ public static class MedalDaphne {
  public static bool IsMedal(long item) => Data.Value.Flags.ContainsKey(item) || Data.Value.Gems.ContainsKey(item);
  public static bool IsGuardianGem(long item) => item is >= 90001 and <= 90123 && item % 10 is >= 1 and <= 3;
  public static bool Dedicated(long item)=>IsMedal(item)||IsGuardianGem(item);
+ // 1.2 勋章守护珠：13 类各 4 档，单格上限 1000。
+ internal const int GuildGemLimit=1000;
+ internal static bool GuildGem(long item)=>item is >=90000 and <=90123 && item%10<=3;
 }
 public sealed partial class CharStore {
  public sealed record MedalItem(int Slot,long Item,long Count,string Gems="",int Upgrade=0);
@@ -85,6 +88,30 @@ public sealed partial class CharStore {
  }
  private static bool UniqueMedalSlots(List<MedalItem> bag) =>
   bag.Select(x=>x.Slot).Distinct().Count()==bag.Count;
+ // C19 守护珠移动：1.2 协议（source/target 56..111，零数量整格对调）。
+ internal CharRow? MoveGuildGem(CharRow row,ushort source,uint srcCode,ushort target,uint dstCode,uint count)
+ {
+  if(source is <56 or >=112 || target is <56 or >=112 || source==target ||
+     !MedalDaphne.GuildGem(srcCode) || count>MedalDaphne.GuildGemLimit)return null;
+  var bag=GetMedals(row);
+  if(!UniqueMedalSlots(bag))return null;
+  var src=bag.FirstOrDefault(m=>m.Slot==source);
+  var dst=bag.FirstOrDefault(m=>m.Slot==target);
+  if(src==null || src.Item!=srcCode || src.Count is <1 or >MedalDaphne.GuildGemLimit ||
+     count>src.Count || src.Gems!="" || src.Upgrade!=0 || (dst?.Item??0)!=dstCode)return null;
+  if(count==0 || dst!=null && dst.Item!=src.Item)
+  {
+   if(count!=0 && (count!=src.Count || count>1 && !MedalDaphne.GuildGem(dstCode)))return null;
+   return MoveMedal(row,38,source,38,target);
+  }
+  if(dst!=null && (dst.Count<1 || dst.Count>MedalDaphne.GuildGemLimit-count ||
+     dst.Gems!="" || dst.Upgrade!=0))return null;
+  bag.Remove(src);
+  if(src.Count>count)bag.Add(src with {Count=src.Count-count});
+  if(dst!=null)bag.Remove(dst);
+  bag.Add(src with {Slot=target,Count=(dst?.Count??0)+count});
+  return CommitCharacterState(row,WithMedals(row.StateJson,bag));
+ }
  public CharRow? MoveMedal(CharRow row,byte from,ushort source,byte to,ushort target){
   var bag=GetMedals(row);var eq=GetEquipment(row).ToList();var states=GetCraftState(row);var worn=eq.FirstOrDefault(e=>e.EquipSlot==32);
   // A same-cell move used to insert both ends of the swap as copies.

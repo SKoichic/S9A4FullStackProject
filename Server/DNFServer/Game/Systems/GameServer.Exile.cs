@@ -12,6 +12,30 @@ namespace FreshRoot;
 // 次数/疲劳在 Start 时一次性扣 (PlanExileRun): 日 1 / 周 2 / 30 疲劳.
 public sealed partial class GameServer
 {
+    // CN100 流放者的 15 张战役图，以及魔界的四座普通分区。王座有独立移动，
+    // 隐藏实验室不在分区表内。各分区都是直路或单拐角，相邻两格间均有门。
+    private static bool UsesWeeklyRoomDoors(GameSession s)
+    {
+        if (s.SpecialRunKind == 7) return ExileRun.IsExileDungeon(s.DungeonId);
+        if (s.SpecialRunKind != 5 || s.Evildom is not {} war) return false;
+        uint throne = SpecialDungeons.Entry(5, war.Mode);
+        return throne != 0 && s.DungeonId > throne && s.DungeonId <= throne + 4;
+    }
+
+    private bool CanMoveWeeklyRoom(GameSession s, byte[] body)
+    {
+        if (body.Length < 2 || s.SpecialRunPartyId == 0 || s.SpecialRunPartyId != s.PartyId ||
+            SpecialDungeons.Find(s.DungeonId) is not {} layout) return false;
+        var source = layout.Rooms.FirstOrDefault(r => r.Id == s.MapId);
+        var target = SpecialRoomAt(s, body[0], body[1]);
+        if (source == null || target.Index < 0 ||
+            !layout.Rooms.Any(r => r.Id == target.MapId && r.X == body[0] && r.Y == body[1]))
+            return false;
+        // 重发同格仍由原有路径应答。换房只核当前图实际敌人，忽略友军和无关物件。
+        return target.MapId == s.MapId ||
+            (Math.Abs(source.X - body[0]) + Math.Abs(source.Y - body[1]) == 1 && RoomClearedFor(s));
+    }
+
     // noti 1947 (3 字节): [日已用, 周已用, 周 Boss 奖励已用].
     public static byte[] ExileCounts1947(CharRow row, DateTimeOffset now)
     {
@@ -38,6 +62,19 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1948, s.Exile.ProgressPacket(DateTimeOffset.UtcNow), "exile-progress1948");
     }
 
+    // All 15 maps use a single straight path. On the last map the
+    // entrance is (0,1), below the boss, even if the boss is listed first.
+    private bool CanMoveExile(GameSession s,uint next)
+    {
+        var layout=SpecialDungeons.Find(s.DungeonId);
+        if (layout==null || next==0 || s.SpecialPeerReadyMap!=s.MapId ||
+            (s.SpecialRunMembers==1 && s.PlayerDead)) return false;
+        var here=layout.Rooms.FirstOrDefault(r=>r.Id==s.MapId);
+        var target=layout.Rooms.FirstOrDefault(r=>r.Id==next);
+        return here!=null && target!=null &&
+            Math.Abs(here.X-target.X)+Math.Abs(here.Y-target.Y)==1 && RoomClearedFor(s);
+    }
+
     private async Task StartExileAsync(Stream stream, GameSession s, string remote, byte[] body)
     {
         await _partyGate.WaitAsync();
@@ -49,18 +86,36 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,1816,Packets.Fail(20),"exile-start-invalid-state1816");
                 return;
             }
-            // Prior finished cards live on the character, not on the party.
-            if (s.Exile != null)
+            // A start can arrive before the idle timer notices expiry. Replay
+            // only the live, paid operation and restore its map selection.
+            var previous=s.Exile;
+            previous?.Advance(now);
+            // C13 may have detached an expired party. Drop only that stale
+            // binding. PlanExileRun still owns the original charge and retry.
+            if (previous is {Phase:ExileRun.PhaseFailed} && s.SpecialRunKind==7 &&
+                s.SpecialRunPartyId!=s.PartyId && !s.SettlementStarted)
             {
-                if (!s.Exile.IsTerminal)
+                previous=s.Exile=null;
+                s.SpecialRunPartyId=0;
+                s.SpecialRunKind=0;
+                s.SpecialRunMembers=0;
+            }
+            if (previous != null)
+            {
+                if (s.SpecialRunKind!=7 || s.PartyId==0 || s.SpecialRunPartyId!=s.PartyId ||
+                    SpecialPartyKind(s)!=7 || !CharStore.ExilePaid(s.Selected,previous))
                 {
-                    await SendAsync(stream, s, 1, 1816, new byte[] { 1 }, "exile-start-replay1816");
-                    _log.Write($"DIAG exile-start-replay id={s.Selected?.Id} phase={s.Exile.Phase}");
+                    await SendAsync(stream,s,1,1816,Packets.Fail(20),"exile-start-stale1816");
                     return;
                 }
-                _log.Write($"DIAG exile-start-release-terminal id={s.Selected?.Id} phase={s.Exile.Phase}");
-                s.Exile = null;
-                s.SpecialRunPartyId = 0; s.SpecialRunKind = 0; s.SpecialRunMembers = 0;
+                if (!previous.IsTerminal)
+                {
+                    await SendAsync(stream, s, 1, 1816, new byte[] { 1 }, "exile-start-replay1816");
+                    await SendExileCounts1947Async(stream,s);
+                    await SendExileProgressAsync(stream,s);
+                    _log.Write($"DIAG exile-start-replay id={s.Selected?.Id} phase={previous.Phase}");
+                    return;
+                }
             }
             if (s.Selected == null || s.Account == null)
             {
@@ -73,7 +128,14 @@ public sealed partial class GameServer
             GameSession[] party = solo ? [s] : SpecialMembers(s);
             bool leader = party.Length > 0 && party[0] == s;
             // 全员同频道 (kind 7) + 城镇状态 + 在夏特利等候区 (Town 93, Area 0/1/2) + 无进行中副本.
-            bool waiting = party.Length > 0 && party.All(p => p.Phase == "Town" && p.Town == 93 && p.Area is 0 or 1 or 2 && p.SpecialRunPartyId == 0 && p.GamePort == s.GamePort);
+            // Replace a terminal run only on successful admission. A denied
+            // restart must leave the old party eligible for its normal exit.
+            bool waiting = party.Length > 0 && party.All(p => p.Phase == "Town" && p.Town == 93 &&
+                p.Area is 0 or 1 or 2 && p.GamePort == s.GamePort &&
+                (previous == null
+                    ? p.SpecialRunPartyId==0 && p.SpecialRunKind==0 && p.Exile==null
+                    : p.SpecialRunPartyId==s.PartyId && p.SpecialRunKind==7 && ReferenceEquals(p.Exile,previous) &&
+                      p.SpecialRunMembers==party.Length && !p.SettlementStarted && CharStore.ExilePaid(p.Selected,previous)));
             ushort mode = solo ? ExileRun.ModeSolo : s.SpecialPartyMode;
             // The regular route can also be led by one character.
             bool sizeOk = mode == ExileRun.ModeNormal ? party.Length is >= 1 and <= 4 : party.Length == 1;
@@ -99,6 +161,10 @@ public sealed partial class GameServer
             }
             if (solo)
             {
+#if CN100_SHORTCUTS
+                // 入场已提交。原生单人队可能复用本地队号，先撤下旧名单再建队。
+                await WithdrawCompanionForTransitionAsync(s);
+#endif
                 s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
                 _parties.SetCapacity(s.PartyId, 1);
             }
@@ -131,25 +197,54 @@ public sealed partial class GameServer
     // 500ms 周期轮询: 倒计时结束 (Countdown->Active) 或超时 (Failed) 自动向全队推送 noti 1948.
     private async Task MaybePublishExileAsync(GameSession s, DateTimeOffset now)
     {
-        if (s.SpecialRunKind==0) { await MaybeDeliverWeeklyRetryAsync(s,now); return; }
-        if (s.SpecialRunKind != 7 || s.Exile == null || s.Selected == null) return;
-        var run = s.Exile;
+        if (s.Phase=="Town" && s.Selected?.StateJson.Contains(CharStore.FailedRaidMail,StringComparison.Ordinal)==true)
+            await DeliverFailedRaidMailAsync(s,now);
+        if (s.SpecialRunKind is not (0 or 7)) return;
+        // 空闲轮询没有客户端命令上下文。普通城镇没有待领回执时不额外排队。
+        bool owns = !_testCommandContext.Value;
+        if (owns && s.SpecialRunKind==0 && (s.Phase!="Town" || s.Selected is not {} row ||
+            !row.StateJson.Contains(CharStore.WeeklyRetries,StringComparison.Ordinal))) return;
+        if (owns) { await _testCommandGate.WaitAsync(); _testCommandContext.Value=true; }
+        try
+        {
+            if (s.Closing || !CurrentPlayer(s)) return;
+            if (s.SpecialRunKind==0) { await MaybeDeliverWeeklyRetryAsync(s,now); return; }
+            if (s.SpecialRunKind!=7 || s.Exile is not {} run) return;
+            await PublishExilePhaseLockedAsync(s,run,now);
+        }
+        finally
+        {
+            if (owns) { _testCommandContext.Value=false; _testCommandGate.Release(); }
+        }
+    }
+
+    private async Task PublishExilePhaseLockedAsync(GameSession s, ExileRun run, DateTimeOffset now)
+    {
         run.Advance(now);
+        if (s.SpecialRunMembers==1 && s.Phase=="Dungeon" && s.MapId!=0 && s.SpecialPeerReadyMap==s.MapId &&
+            run.Phase==ExileRun.PhaseActive && run.ActiveDungeon==s.DungeonId && !s.SettlementStarted &&
+            !run.BattleTimeoutShown && !run.BattleInTime(now) && s.Stream is {} target)
+        {
+            run.BattleTimeoutShown=true;
+            await ActivityTextAsync(target,s,"流放者山脉 · 本图已超时。请撤退到等候区，在剩余战役时间内重新挑战。");
+        }
         if (run.LastPublishedPhase == run.Phase) return;
         run.LastPublishedPhase = run.Phase;
         _log.Write($"DIAG exile-phase-advance party={s.PartyId} phase={run.Phase}");
         foreach (var member in SpecialMembers(s))
-            await SendExileProgressAsync(member.Stream, member);
+            if (!member.Closing && member.SpecialRunKind==7 && ReferenceEquals(member.Exile,run) &&
+                member.Stream is {} stream)
+                await SendExileProgressAsync(stream, member);
     }
 
     // op39 Boss 房清完时调用 (GameServer.cs Boss-clear 分支): 标记本图已清,
     // 按解锁链放开下一图; 清掉最终图则战役 Completed. 全员广播 1948.
-    private async Task MarkExileClearAsync(GameSession s)
+    private async Task<bool> MarkExileClearAsync(GameSession s,DateTimeOffset hitAt)
     {
         if (s.SpecialRunKind!=7 || s.Exile==null || !CurrentPlayer(s) ||
-            !CharStore.ExilePaid(s.Selected,s.Exile) || !ExileRun.BossDefeated(s))return;
+            !CharStore.ExilePaid(s.Selected,s.Exile) || !ExileRun.BossDefeated(s))return false;
         var run = s.Exile;
-        run.Advance(DateTimeOffset.UtcNow);
+        run.Advance(hitAt);
         bool first=!run.IsCleared(s.DungeonId);
         if (first && run.Phase==ExileRun.PhaseActive && run.ActiveDungeon==s.DungeonId &&
             run.FindMap(s.DungeonId)?.Status==ExileRun.StatusAvailable)
@@ -162,19 +257,22 @@ public sealed partial class GameServer
         }
         // All members need their own confirmed boss record. The first
         // member to arrive has already finished the shared map.
+        if(!run.IsCleared(s.DungeonId))return false;
+        s.SettlementStarted=true;
         ReserveCompletedStage(s);
-        if(first && run.IsCleared(s.DungeonId))
+        if(first)
             foreach (var member in SpecialMembers(s))
                 await SendExileProgressAsync(member.Stream, member);
+        return true;
     }
 
     // Only the final map of the active paid route drops exile runes.
-    private async Task<bool> SendExileBossDropsAsync(Stream stream, GameSession s, ushort actor,bool modEnemy)
+    private async Task<bool> SendExileBossDropsAsync(Stream stream, GameSession s, ushort actor,bool modEnemy,DateTimeOffset hitAt)
     {
         if (s.SpecialRunKind!=7 || !CurrentPlayer(s) || s.Exile is not { } run ||
             s.DungeonId!=run.ExtinctionDungeonId || !CharStore.ExilePaid(s.Selected,run) ||
             SpecialDungeons.Find(s.DungeonId)?.Boss!=s.MapId || !Packets.IsRoomBossActor(s.MapId,actor) ||
-            DateTimeOffset.UtcNow>=run.ExpiresAt ||
+            !run.BattleInTime(hitAt) ||
             !(run.Phase==ExileRun.PhaseActive && run.ActiveDungeon==s.DungeonId ||
               run.Phase==ExileRun.PhaseCompleted && run.IsCleared(s.DungeonId)))
             return false;

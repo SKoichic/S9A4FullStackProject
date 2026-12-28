@@ -123,8 +123,13 @@ internal sealed partial class RaidAdmission
         if (Paid==0)
         {
             long item=Prices.Single(p=>(p.Paths & paths)!=0).Item;
-            receipt=store.PayRaidTickets(rows,item,now);
+            if (paths==RaidPath.PreyNormal)
+                receipt=store.PayRaidTickets(rows,item,now,legacyPrey:true);
+            else
+                receipt=store.PayRaidTickets(rows,item,now);
             if (receipt==null) return false;
+            if (receipt.Slots.Length==1 && receipt.Slots[0]>=3)
+                SoloDebitTicks=now.UtcTicks;
             Paid=item;
         }
         Paths=paths;
@@ -138,7 +143,15 @@ public sealed partial class CharStore
         root["sirocco_hard_clear_week"] is JsonValue stamp &&
         stamp.TryGetValue<string>(out var week) && week==PreyWeek(now);
 
-    internal static string? PlanRaidTicket(CharRow row,long item,DateTimeOffset now,out int slot)
+    private static void ChargePreyEntry(JsonObject root,DungeonCounts counts,bool legacyPrey)
+    {
+        root["prey_daily"]=counts.PreyDaily+1;
+        // Only the older special 400000032..46 route pays per admission.
+        // ReserveLegacyCard keeps this admission charge and only saves the draw.
+        if (legacyPrey) root["prey_weekly"]=counts.PreyWeekly+1;
+    }
+
+    internal static string? PlanRaidTicket(CharRow row,long item,DateTimeOffset now,out int slot,bool legacyPrey=false)
     {
         slot=-1;
         if (!RaidTicket(item)) return null;
@@ -150,9 +163,8 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(state)!.AsObject();
         if (kind==9)
         {
-            if (counts.PreyDaily>=PreyRun.DailyEntryCap || counts.PreyWeekly>=PreyRun.WeeklyEntryCap) return null;
-            root["prey_daily"]=counts.PreyDaily+1;
-            root["prey_weekly"]=counts.PreyWeekly+1;
+            if (counts.PreyDaily>=PreyRun.DailyEntryCap || counts.PreyWeekly>=PreyRun.WeeklyClearCap) return null;
+            ChargePreyEntry(root,counts,legacyPrey);
         }
         else if (kind==12)
         {
@@ -180,22 +192,25 @@ public sealed partial class CharStore
             !ConsumeCraft(bag,ticket.Slot,item,1)) return null;
         slot=ticket.Slot;
         if (ticket.Count==1 && !ClearBagPosition(root,row,slot,false)) return null;
-        string next=WithInventory(root.ToJsonString(),bag);
+        if (WriteDebitedInventory(row,root,bag,now) is not {} next) return null;
         var saved=row with {StateJson=next};
         return GetInventory(saved).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)) ? next : null;
     }
 
-    internal RaidAdmission.Receipt? PayRaidTickets(CharRow[] rows,long item,DateTimeOffset now)
+    internal RaidAdmission.Receipt? PayRaidTickets(CharRow[] rows,long item,DateTimeOffset now,bool legacyPrey=false)
     {
+        if (legacyPrey && item!=PreyRun.EntryCostItem) return null;
         if (rows.Length==0 || rows.Select(r=>r.Id).Distinct().Count()!=rows.Length) return null;
         var slots=new int[rows.Length];
         var plans=new string[rows.Length];
         for (int i=0;i<rows.Length;i++)
         {
-            var next=PlanRaidTicket(rows[i],item,now,out slots[i]);
+            var next=PlanRaidTicket(rows[i],item,now,out slots[i],legacyPrey);
             if (next==null) return null;
             plans[i]=next;
         }
+        // Admission and daily limits belong to the same server day for the whole roster.
+        if (FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow)) return null;
         var result=CommitSpecialParty(rows,plans);
         return result==null ? null : new(result,slots,item);
     }

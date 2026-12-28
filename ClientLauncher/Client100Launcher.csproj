@@ -29,7 +29,7 @@
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.ModRuntime.zip" LogicalName="CN100.ModRuntime.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.Repairs.zip" LogicalName="CN100.Repairs.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
     <EmbeddedResource Include="$(ModBuildRoot)\CN100.Items.gz" LogicalName="CN100.Items.gz" Condition="'$(DesignTimeBuild)' != 'true'" />
-    <Content Include="UI\**\*" Exclude="UI\FrameworkSettings.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="界面\**\*" Exclude="界面\框架设置.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- WebView2 的 NuGet 包还添加了 WPF 引用，本窗口只用 WinForms。 -->

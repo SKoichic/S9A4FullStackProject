@@ -33,7 +33,7 @@ internal static class WeaponCraftCN
 
     private static bool Allowed(CharRow row,long item,int rule)
     {
-        if (RemodelCN.Group(item)!=0) return false;
+        if (RemodelCN.Group(item)!=0 || ImportedWeaponsCN.Rows.ContainsKey(item)) return false;
         if (EquipmentMetadata.WornSlot(item)!=11)
             return !Armor.Value.TryGetValue(item,out var other) || (other[1]&(1<<(rule-2)))==0;
         return !Data.Value.TryGetValue(item,out var meta) || (meta[rule]>=0 && row.Level>=meta[rule]);
@@ -41,6 +41,7 @@ internal static class WeaponCraftCN
     internal static bool AllowUpgrade(CharRow row,long item) => Allowed(row,item,2);
     internal static bool AllowAmp(CharRow row,long item) => Allowed(row,item,3);
     internal static bool AllowEnchant(long item) =>
+        (!ImportedWeaponsCN.Rows.TryGetValue(item,out var child) || !child.NoEnchant) &&
         (!Data.Value.TryGetValue(item,out var meta) || meta[4]==0) &&
         (!Armor.Value.TryGetValue(item,out var other) || (other[1]&4)==0);
 
@@ -53,7 +54,7 @@ internal static class WeaponCraftCN
     }
 
     internal const long Energy=3326;
-    internal static bool Furnace(long item) => item is 490021327 or 490022563 or 490023513 or 490025668 or 490025777 or
+    internal static bool Furnace(long item) => item is 490014380 or 490021327 or 490022563 or 490023513 or 490025668 or 490025777 or
         490026229 or 490026299 or 490710295 or 490710908;
 
     // CN100 etc/upgrade_separate.etc [table], third and fourth fields.

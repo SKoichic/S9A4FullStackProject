@@ -14,16 +14,19 @@ public sealed partial class CharStore
         total = 0;
         detail = "";
         if (lines.Count == 0) return false;
+        var started = System.DateTimeOffset.UtcNow;
         var bag = GetInventory(row);
         var seen = new HashSet<int>();
         var root = JsonNode.Parse(state)!.AsObject();
         var sold = new List<string>();
         var gold = GetGold(row);
+        // Fusion is checked against the original row, never against a partially sold bag.
+        Dictionary<int,CraftState>? craft = null;
         foreach (var (list, slot, count) in lines)
         {
             if (list != 0 || slot < 3 || count == 0 || !seen.Add(slot) ||
-                LockedForCraft(root,slot) || bag.Count(i=>i.Slot==slot)!=1) return false;
-            int index = bag.FindIndex(x => x.Slot == slot);
+                LockedForCraft(root,slot)) return false;
+            int index = FindUniqueBagSlot(bag,slot);
             if (index < 0) return false;
             var item = bag[index];
             // Only the trading system may credit time stones. Also blocks shortcut sales.
@@ -35,7 +38,7 @@ public sealed partial class CharStore
             int soulPrice=fixedSlot is >=369 and <=373 && slot==fixedSlot
                 ? ModCatalog.Data.SoulSales?.GetValueOrDefault(item.ItemId) ?? 0 : 0;
             if (item.Count < count || AdventureRules.Product(item.ItemId) != null ||
-                slot is >=9 and <=64 && GetCraftState(row).GetValueOrDefault(slot)?.Fusion!=null ||
+                slot is >=9 and <=64 && (craft ??= GetCraftState(row)).GetValueOrDefault(slot)?.Fusion!=null ||
                 slot is >= 177 and <= 232 ||
                 fixedSlot >= 0 && soulPrice<=0 && !LegacyGoldCube(item.ItemId,slot)) return false;
             int category = CategoryRange(item.ItemId).Start;
@@ -48,9 +51,32 @@ public sealed partial class CharStore
                 // CN100 固定晶块仍在前面的槽位保护中。仅收录本版有明确 [value] 的物品。
                 3038 or 3039 or 3040 or 3041 => 500 * 200 / 1000,
                 3042 => 400 * 200 / 1000,
-                3047 or 3166 or 3167 => 10 * 200 / 1000,
+                3047 or 3166 or 3167 or 3206 or 10099776 => 10 * 200 / 1000,
+                // Only a non-fixed gold cube already admitted above can reach this price.
+                GoldCube => 400 / 5,
+                3299 => 7_500 / 5,
+                3300 => 750 / 5,
+                2680313 or 2680314 or (>=2680318 and <=2680324) or 2680328 or 2680329 or 2680330 => 5 / 5,
+                // Sirocco spoils and Night Molt. Price each unit before multiplying the stack.
+                10316275 => 1_250_000 / 5,
+                10316276 => 2_500_000 / 5,
+                10316277 => 5_000_000 / 5,
+                10317908 => 500_000 / 5,
                 3175 or 3161 or 3162 or 3163 or 3164 or 10000224 => 5 * 200 / 1000,
-                10160931 or 10312870 => 0,
+                // CN100 common consumables and the socket opener.
+                1004 => 5 / 5,
+                1006 or 1007 or (>=1020 and <=1023) => 200 / 5,
+                1016 or 1026 or 1029 or 2680806 or 2680807 => 320 / 5,
+                1017 or 1018 => 400 / 5,
+                1024 or 1027 or 1028 or 1030 => 800 / 5,
+                2749124 => 40_000 / 5,
+                // Story books differ by original value, not by their 14-day lifetime.
+                (>=10149044 and <=10149054) or (>=10149056 and <=10149060) or 10149062 or 10149074 or
+                    10149078 or 10149083 or (>=10162995 and <=10162998) or 10317368 => 75_000 / 5,
+                10149055 or 10149061 or (>=10149067 and <=10149073) or (>=10149075 and <=10149077) or
+                    10149079 or (>=10149084 and <=10149088) or (>=10160467 and <=10160469) => 150_000 / 5,
+                (>=10149063 and <=10149066) or (>=10149080 and <=10149082) => 250_000 / 5,
+                10160931 or 10163136 or 10312870 => 0,
                 10159421 => 20_000 * 200 / 1000,
                 10159425 => 5_000_000 * 200 / 1000,
                 // CN100 STK 10319585..88. Divide first to stay within Int32.
@@ -75,8 +101,15 @@ public sealed partial class CharStore
                     state = WithoutChangeAbility(WithoutDurability(WithoutUnsealed(state, slot), slot), slot);
             }
         }
+        // Both writers return their input on error. Never credit a failed
+        // removal, or publish a reduced bag when the wallet write failed.
+        string written = WithInventory(state, bag);
+        if (ReferenceEquals(written, state) || CrossedBagExpiry(row, started, bag)) return false;
+        string debited = ForgetMissingCraft(written, bag);
+        string credited = WithGold(debited, gold + (int)total);
+        if (ReferenceEquals(credited, debited)) return false;
         detail = string.Join(",", sold);
-        state = WithGold(ForgetMissingCraft(WithInventory(state, bag), bag), gold + (int)total);
+        state = credited;
         return true;
     }
 

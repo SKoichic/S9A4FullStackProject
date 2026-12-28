@@ -57,7 +57,8 @@ public sealed partial class CharStore
             if (MayRewardsCN.PandaOutfit(selected.ItemId))
             { error="胖萌熊猫装扮和美味竹子武器装扮不能合成。";return null; }
             if (slot<0 || slot>last || selected.ItemId!=items[i] || selected.Count!=1 ||
-                ForestAvatarCards.Source(toolItem,row.Job,selected.ItemId) is not {} entry ||
+                (ForestAvatarCards.Source(toolItem,row.Job,selected.ItemId) ??
+                    (tool.Need>1 ? AvatarServices.Material(row.Job,selected.ItemId) : null)) is not {} entry ||
                 selected.Ability is <0 or >ushort.MaxValue) return null;
             if (AvatarCraftLocked(root,slot))
             { error="选中的装扮已锁定。";return null; }
@@ -153,14 +154,16 @@ public sealed partial class CharStore
         if (next==null) return null;
         string state=WithAvatarInventory(PersistAvatarCapacity(next,last),avatars);
         state=WriteTints(state,tints);
-        if (toolItem is 490026190 or 490026300 && SkillSwitchCN.Has(row))
+        if (tool.Need==1 && part is >=0 and <8 && SkillSwitchCN.Has(row) &&
+            AvatarWornSlot(first.Item.ItemId)==part &&
+            AvatarOptionRules.CanWear(row,first.Item.ItemId,first.Item.Ability))
         {
             var registration=SkillSwitchCN.Read(row);
             if (registration==null)
             { error="BUFF 强化登记已变化，请重新打开窗口。";return null; }
             // Only retarget this precise registered appearance. A stale
             // reference to a different occupant of the slot is not a match.
-            bool Matches(SkillSwitchCN.Part p)=>p.List==1 && p.Slot==first.Item.Slot &&
+            bool Matches(SkillSwitchCN.Part p)=>p.Target==part && p.List==1 && p.Slot==first.Item.Slot &&
                 p.Item==first.Item.ItemId && p.Mark==first.Item.PurchasedAt &&
                 p.Period==first.Item.Period && p.Ability==first.Item.Ability;
             if (registration.Parts.Any(Matches))

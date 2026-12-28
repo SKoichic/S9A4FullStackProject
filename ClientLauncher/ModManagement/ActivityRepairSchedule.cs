@@ -12,6 +12,7 @@ internal sealed partial class ModManager
     private sealed record RepairEvent03(ushort Id, bool Enabled);
     private sealed record RepairCalendar03(bool MasterEnabled, RepairEvent03[]? Events);
     private static readonly UTF8Encoding ScriptUtf803=new(false,true);
+    private static readonly JsonSerializerOptions CalendarOptions03=new() { PropertyNameCaseInsensitive=true };
 
     // 仅处理内置模板副本。GM 开关控制入口，无需每次启动续期。
     partial void ConfigureActivityRepairs(Dictionary<string,byte[]> files,ref bool includeJewel)
@@ -22,7 +23,7 @@ internal sealed partial class ModManager
         try
         {
             calendar=JsonSerializer.Deserialize<RepairCalendar03>(File.ReadAllBytes(file),
-                new JsonSerializerOptions { PropertyNameCaseInsensitive=true });
+                CalendarOptions03);
         }
         catch (FileNotFoundException) { return; }
         catch (DirectoryNotFoundException) { return; }
@@ -43,6 +44,15 @@ internal sealed partial class ModManager
             }
         }
 
+        // 每轮仅拆分一次原始变体目录，以下循环保留指定的活动顺序及组内顺序。
+        // 新增的目标路径都不在 _variants 下，不会产生新的来源。
+        const string variantsRoot="_variants/";
+        var variants=files.Keys.Where(k=>k.StartsWith(variantsRoot,StringComparison.Ordinal))
+            .ToLookup(k=>{
+                int slash=k.IndexOf('/',variantsRoot.Length);
+                return slash<0 ? string.Empty : k[variantsRoot.Length..slash];
+            },StringComparer.Ordinal);
+
         // 合并同一件物品时只保留一份脚本，各活动独立的文字行仍按各自清单合入。
         foreach (string folder in new[]{"143","2637","2646","427","2520","601","313","2347","2365",
             "joust-lancelot","4171","destiny-guidance","2370","2208","2557","anniv-seal",
@@ -53,7 +63,7 @@ internal sealed partial class ModManager
             // 2631 的入口、四份表、使用与兑换分别由 GM 开关控制。
             if(folder=="dark-world" && !Enabled(2552))continue;
             string prefix="_variants/"+folder+"/";
-            foreach (string key in files.Keys.Where(k=>k.StartsWith(prefix,StringComparison.Ordinal)).ToArray())
+            foreach (string key in variants[folder])
             {
                 var part=key[prefix.Length..];
                 if (!part.StartsWith("pvf/",StringComparison.Ordinal) && part!="merge/string/stackable.chn.str")
@@ -105,12 +115,13 @@ internal sealed partial class ModManager
             int opening=gateText.IndexOf("[NPC]",StringComparison.Ordinal);
             int closing=gateText.IndexOf("[/NPC]",StringComparison.Ordinal);
             if (opening<0 || closing<=opening) throw new InvalidDataException("赛丽亚旅馆缺少 NPC 段。");
+            string existingNpcs=gateText[opening..closing];
             var additions=new StringBuilder();
             void Merchant(ushort id,int npc,int x,int y,string facing)
             {
                 if (!Enabled(id)) return;
                 string code=npc.ToString(CultureInfo.InvariantCulture);
-                if (gateText[opening..closing].Contains(code+"\t",StringComparison.Ordinal)) return;
+                if (existingNpcs.Contains(code+"\t",StringComparison.Ordinal)) return;
                 additions.Append(code).Append("\t`[").Append(facing).Append("]`").Append(nl)
                     .Append(x.ToString(CultureInfo.InvariantCulture)).Append('\t')
                     .Append(y.ToString(CultureInfo.InvariantCulture)).Append("\t0\t").Append(nl);
@@ -153,10 +164,11 @@ internal sealed partial class ModManager
     {
         const string timestamp=@"20\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}";
         const string until="2038-01-19 11:14:07";
-        string script;
+        string decoded,script;
         if (part.EndsWith(".stk",StringComparison.Ordinal))
         {
-            script=Regex.Replace(ScriptUtf803.GetString(original),
+            decoded=ScriptUtf803.GetString(original);
+            script=Regex.Replace(decoded,
                 @"(?m)^[ \t]*\[(?:expiration date|usable datetime|usable period)\][ \t]*\r?\n[ \t]*\u0060"+
                 timestamp+@"\u0060[ \t]*(?:\r?\n|$)","");
             // 选角背景有独立动作字段，需与 N 包的 int.MaxValue 一致。
@@ -166,17 +178,20 @@ internal sealed partial class ModManager
         else if (part.EndsWith(".evt",StringComparison.Ordinal))
         {
             // UI 要求活动起止成对存在。这里填可表示的显示范围，服务端不据此开关。
-            script=Regex.Replace(ScriptUtf803.GetString(original),
+            decoded=ScriptUtf803.GetString(original);
+            script=Regex.Replace(decoded,
                 @"(?m)^([ \t]*\u0060)"+timestamp+@"(\u0060[ \t]*\r?\n[ \t]*\u0060)"+timestamp+@"(\u0060[ \t]*\r?$)",
                 m=>m.Groups[1].Value+"2000-01-01 06:00:00"+m.Groups[2].Value+until+m.Groups[3].Value);
         }
         else if (part=="merge/string/stackable.chn.str")
         {
             const string date=@"20\d{2}年\d{1,2}月\d{1,2}日(?:凌晨6点)?";
-            script=Regex.Replace(ScriptUtf803.GetString(original),@"将于"+date+"删除","不随活动结束删除");
+            decoded=ScriptUtf803.GetString(original);
+            script=Regex.Replace(decoded,@"将于"+date+"删除","不随活动结束删除");
             script=Regex.Replace(script,@"可以使用至"+date,"可在活动开启时使用");
         }
         else return original;
-        return ScriptUtf803.GetBytes(script);
+        // 严格 UTF-8 解码成功且内容未变，可沿用只读原件。改期后的字节仍逐次生成。
+        return string.Equals(script,decoded,StringComparison.Ordinal) ? original : ScriptUtf803.GetBytes(script);
     }
 }

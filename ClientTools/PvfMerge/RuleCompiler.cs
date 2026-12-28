@@ -67,6 +67,8 @@ public static partial class ModArchiveAdapter
             }
         }
         // 精灵宝戒仅在进图时借用附魔表。它们参与资源合并，但不属于可开出的物品。
+        // 旧礼包沿用本版已有物种。蛋和成宠由 FreshRoot 原生孵化表配对。
+        var restoredPets=new HashSet<int>();
         var battleOnly=new HashSet<int>();
         Dictionary<int,string> Added(string category)
         {
@@ -81,6 +83,14 @@ public static partial class ModArchiveAdapter
                 string path=row.Groups[2].Value.Replace('\\','/');
                 if(!edits.TryGetValue(path,out var value) && !edits.TryGetValue(category+"/"+path,out value))continue;
                 if(value.Count!=1||value[0].Part.Merge)throw new InvalidDataException(where+" 物品脚本不唯一。");
+                // 清单已汇成最终行，表头只保留末个增量的来源。按该行路径及实际生效的脚本识别。
+                if(category=="equipment" && id>=63222 && id<=63227 &&
+                   value[0].Part.RepairKey=="fixed-package-v1")
+                {
+                    if(path!=$"equipment/creature/{id}.equ" || value[0].Part.Target!=path)
+                        throw new InvalidDataException($"旧礼包宠物 {id} 的最终编号表与脚本路径不符。");
+                    restoredPets.Add(id);
+                }
                 if(category=="equipment" && SanctuaryRelease.Types.ContainsKey(id))
                 {
                     var source=value[0].Part;
@@ -179,6 +189,14 @@ public static partial class ModArchiveAdapter
             if(kind=="[creature]")
             {
                 int pet=Number(text,"creature species",0);
+                if(restoredPets.Contains(id))
+                {
+                    int expected=id switch { 63222 or 63223=>182, 63224 or 63225=>180, _=>181 };
+                    if(pet!=expected || !species.Contains(pet))
+                        throw new InvalidDataException($"旧礼包宠物 {id} 缺少本版对应物种 {expected}。");
+                    // 不写入通用宠物规则，避免把蛋当作不可孵化的普通成宠。
+                    continue;
+                }
                 if(!creatures.TryGetValue(pet,out var script))
                     throw new InvalidDataException($"宠物 {id} 缺少新物种 {pet} 的 creature.lst 登记或 .cre 脚本。");
                 int first=Number(script,"start level",1),last=Number(script,"max level",first);

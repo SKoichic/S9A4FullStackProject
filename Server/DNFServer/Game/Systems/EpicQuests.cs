@@ -43,6 +43,10 @@ public static partial class EpicQuests
         // The two targets advance only from a committed run, never from C39 alone.
         hunts.TryAdd(Ekern.Daily,new(Ekern.Daily,
             [new(5097,53764,3,Kind:3),new(5098,107001865,1,BossOnly:true)]));
+        // 原三张深渊任务，种类 2 为敌对 APC。80 的本版领主为任务版本汀克。
+        hunts.TryAdd(2603, new(2603, [new(44,61704,1,2)]));
+        hunts.TryAdd(2610, new(2610, [new(50,1072,1,2),new(51,1077,1,2),new(140,5310,1,2,Kind:2)]));
+        hunts.TryAdd(2613, new(2613, [new(80,66315,1,2,BossOnly:true),new(81,61112,1,2),new(82,61710,1,2)]));
         return hunts;
     });
     private static readonly Lazy<Dictionary<uint, QuestClearDef>> QuestClearMap = new(() => Data.Value.QuestClears.ToDictionary(q => q.Quest));
@@ -142,18 +146,29 @@ public static partial class EpicQuests
     public static int[] GetHuntCounts(CharRow? row, uint quest)
     {
         if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return Array.Empty<int>();
+        return ReadHuntCounts(row, def, out _);
+    }
+
+    // The first changed quest can write to its own successfully parsed snapshot.
+    // Each quest still starts from the original row, even for repeated accepted IDs.
+    internal static int[] ReadHuntCounts(CharRow row, HuntDef def, out JsonObject? snapshot)
+    {
+        snapshot = null;
+        uint quest = def.Quest;
         var counts = new int[def.Targets.Length];
         // Keep progress from saves that tracked only the Ghostblade quest.
         if (quest == 5154 && counts.Length == 1 && CharStore.GhostHuntReady(row))
             counts[0] = def.Targets[0].Count;
         try
         {
-            var arr = JsonNode.Parse(row.StateJson)?["epic_hunt_counts"]?[quest.ToString()] as JsonArray;
+            var root = JsonNode.Parse(row.StateJson);
+            var arr = root?["epic_hunt_counts"]?[quest.ToString()] as JsonArray;
             if (arr != null)
             {
                 for (int i = 0; i < counts.Length && i < arr.Count; i++)
                     counts[i] = Math.Max(counts[i], arr[i]?.GetValue<int>() ?? 0);
             }
+            snapshot = root as JsonObject;
         }
         catch { }
         return counts;
@@ -162,7 +177,7 @@ public static partial class EpicQuests
     public static uint HuntRemaining(CharRow? row, uint quest)
     {
         if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return 1u;
-        var counts = GetHuntCounts(row, quest);
+        var counts = ReadHuntCounts(row, def, out _);
         long rem = 0;
         for (int i = 0; i < def.Targets.Length; i++)
             rem += Math.Max(0, def.Targets[i].Count - counts[i]);
@@ -190,6 +205,7 @@ public sealed partial class CharStore
         foreach (uint qid in accepted)
         {
             if (qid==Ekern.Daily) continue;
+            if (qid is 2603 or 2610 or 2613 && !QuestCatalog.RestoredEligible(expected,qid)) continue;
             if (onlyQuest != 0 && onlyQuest != qid) continue;
             var def = EpicQuests.GetHunt(qid);
             if (def == null) continue;
@@ -200,19 +216,20 @@ public sealed partial class CharStore
             if (!QuestCatalog.CharacterEligible(expected, qid)) continue;
 
             int[]? counts = null;
+            JsonObject? snapshot = null;
             bool questChanged = false;
             for (int i = 0; i < def.Targets.Length; i++)
             {
                 var t = def.Targets[i];
                 if (!EpicQuests.MatchesTarget(t, dungeonId, difficulty, monsterCode, kind, boss)) continue;
-                counts ??= EpicQuests.GetHuntCounts(expected, qid);
+                counts ??= EpicQuests.ReadHuntCounts(expected, def, out snapshot);
                 if (counts[i] >= t.Count) continue;
                 counts[i]++;
                 questChanged = true;
             }
             if (questChanged)
             {
-                root ??= JsonNode.Parse(expected.StateJson)!.AsObject();
+                root ??= snapshot ?? JsonNode.Parse(expected.StateJson)!.AsObject();
                 if (huntsObj == null)
                 {
                     huntsObj = root["epic_hunt_counts"] as JsonObject;

@@ -35,6 +35,8 @@ public sealed partial class GameServer
             return;
         }
         if (before == null || !s.Authed || s.Account != before.AccountId ||
+            (QuestCatalog.JoannQuest(id) && !AtJoann(s)) ||
+            (id is 2603 or 2610 or 2613 && (!CurrentPlayer(s) || s.Phase!="Town")) ||
             (DestinyCN.Quest(id) && !DestinyConversation(s,id)) ||
             (Sanctuary.Quest(id) && !SanctuaryConversation(s,id)) ||
             ((ExpertJobs.Route(id) != null || PetProgress.Steps.ContainsKey(id)) && (s.Phase != "Town" || !CurrentPlayer(s))) ||
@@ -50,10 +52,20 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"请确认已接任务，回到赫顿玛尔广场大司祭旁交付。");
             return;
         }
-        var result = _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out int missing);
+        bool fragments = id==3458 && s.AcceptedQuests.Contains(3473u);
+        if (fragments && (!CurrentPlayer(s) || s.Phase!="Town" || s.Town!=38 || s.Area!=1))
+        {
+            await SendAsync(stream,s,1,34,Packets.Fail(7),"albert-location34");
+            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"阿尔伯特的请求 · 请回赛丽亚房间向赛丽亚交付 3 个碎片。");
+            return;
+        }
+        int missing;
+        var result = fragments ? _store.FinishAlbertWithFragments(before,choice,out missing)
+            : _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out missing);
         if (result == null)
         {
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-finish-rejected34");
+            if (fragments) await ActivityFeedbackAsync(stream,s,"阿尔伯特的请求 · 请检查 3 个碎片能否交付和背包剩余空间，进度已保留。");
             if (missing > 0 && id is 3145 or 3146 or 3149 or 3150 or 3151 or 3169 or 3170)
                 await ActivityFeedbackAsync(stream, s, $"装备栏还差 {missing} 格。任务进度已保留，腾出空位后可再次交付。");
             if (SoulTournament.Lesson(id))
@@ -89,6 +101,9 @@ public sealed partial class GameServer
             if (id is >=8753 and <=8776 && s.AcceptedQuests.Contains(id) &&
                 CharStore.QuestRemaining(before,id)==0)
                 await ActivityFeedbackAsync(stream,s,"巨龙的秘宝 · 任务奖励未能保存。请检查消耗品栏空位和道具锁后重新交付。");
+            if (CurrentPlayer(s) && s.Selected==before && s.AcceptedQuests.Contains(id) &&
+                DailyCollectionHint(before,id) is {} hint)
+                await ActivityFeedbackAsync(stream,s,hint);
             await ExplainStoryCostAsync(stream,s,id);
             return;
         }
@@ -123,8 +138,8 @@ public sealed partial class GameServer
 
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "quest-finish34");
         if (learned) await SendAsync(stream, s, 0, 205, ExpertJobs.Details(row), "expert-learn205");
-        await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row), "quest-finish561");
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(row), "quest-finish342", compressed:true);
+        await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
+            "quest-finish561", "quest-finish342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)), "quest-next21");
         if (id is 12121 or 12122 or 12143) await ExplainLateStoryAsync(stream,s,row,id);
         if (WorldTreeStory.Handles(id) && !_store.PostgresUp && CurrentPlayer(s) && s.Selected?.Id==row.Id)
@@ -175,6 +190,8 @@ public sealed partial class GameServer
         if (id is 20737 or 20738)
             await PublishBagReceiptAsync(stream,s,"大司祭",before,row,
                 item=>item==10002616 ? "真爱考验箱" : item==10002901 ? "心意通" : FestivalName(item));
+        if (id==20738)
+            await ActivityFeedbackAsync(stream,s,"大司祭 · 两项考验已完成，心意通须结婚后使用。请在我身旁用普通聊天输入“婚礼指引”，查看同账号订婚和婚礼步骤。");
         if (id is 20743 or 20737)
             await ActivityTextAsync(stream,s,"大司祭 · 30 级起可在我旁边用普通聊天输入“考验接取”，达成后输入“考验交付”。");
         if (Sanctuary.Quest(id)) await PublishSanctuaryDoorsAsync(stream,s);
@@ -198,19 +215,68 @@ public sealed partial class GameServer
         _log.Write($"DIAG quest-finish id={row.Id} quest={id} level={before.Level}->{row.Level} exp={result.Experience} goldDelta={CharStore.GetGold(row) - CharStore.GetGold(before)}");
     }
 
+    // Daily [seeking] drops include locked stacks in their cap. C34 can
+    // only debit unlocked items, so an apparently full counter can be short.
+    private static string DailyCollectionHint(CharRow row,uint id)
+    {
+        if (id is not (2683 or 2901 or 2902 or 4099 or 4100 or 4111 or 4112 or
+                6053 or 6056 or 6059 or 8557 or 8714 or 10019) ||
+            !EpicQuests.IsDaily(id) || !CharStore.GetAcceptedQuests(row).Contains(id) ||
+            CharStore.GetCompletedQuests(row).Contains(id) || !QuestCatalog.CharacterEligible(row,id) ||
+            !QuestCatalog.RequirementsMet(row,id) || QuestCollectionDrops.Get(id) is not {} goal) return null;
+
+        // Names from stackable.chn.str, keyed by the actual requirement.
+        static string Name(long item) => item switch
+        {
+            3323 => "华丽的曲玉", 3329 => "普通的曲玉", 4730 => "紫色念气", 4731 => "金色念气",
+            10093920 => "艾格尼丝的精髓", 10093922 => "内尔贝的精髓", 10093923 => "厄伽勒的精髓",
+            10093973 => "玛特伽的精髓", 10094602 => "未精炼的念气结晶", 10157840 => "安徒恩的真皮",
+            10159407 => "机械王座的精髓", 10159408 => "超越之诺尔妮的时空石",
+            10159409 => "格拉古尔的时空石", 10159410 => "多米娜·海伊莉的时空石",
+            10159411 => "苏尔法娜的时空石", 10159412 => "蓝色魔女的时空石",
+            10306388 => "佧修派魔法球", 10306389 => "佧修派的机密文件", 10306390 => "誓卫者的戒指",
+            490014160 => "未解之力碎片", _ => null
+        };
+        var bag=CharStore.GetInventory(row);
+        var missing=new List<string>();
+        foreach (var (item,required) in QuestCollectionDrops.Required(goal))
+        {
+            if (Name(item) is not {} name || required<=0) return null;
+            long usable=QuestCollectionDrops.Held(row,item);
+            if (usable>=required) continue;
+            long locked=bag.Where(i=>i.ItemId==item).Sum(i=>i.Count)-usable;
+            missing.Add($"{name} ×{required-usable}"+(locked>0 ? $"（背包中有 {locked} 个已锁定）" : ""));
+        }
+        if (missing.Count>0) return "日常交付 · 还需未锁定的"+string.Join("、",missing)+"。";
+        return CharStore.QuestRemaining(row,id)==0
+            ? "日常交付 · 材料已齐，交付未完成。请检查背包空位和道具锁后重试。" : null;
+    }
+
     private async Task SendQuestInventoryChangesAsync(Stream stream, GameSession s, CharRow before, CharRow row)
     {
         var old = CharStore.GetInventory(before);
         var next = CharStore.GetInventory(row);
-        var durability = CharStore.GetDurability(row);
-        var unsealed = CharStore.GetUnsealed(row);
-        // Costs and rewards can occupy the same slot. Publish just the final value.
-        foreach (int slot in old.Select(i => i.Slot).Union(next.Select(i => i.Slot)).Order())
+        // 只对本次已读出的两份背包做差。相同槽位仍取第一条，扣费后又获奖只发最终值。
+        static Dictionary<int,(int Slot,long ItemId,long Count)> FirstBySlot(
+            List<(int Slot,long ItemId,long Count)> inventory)
         {
-            var item = next.FirstOrDefault(i => i.Slot == slot);
-            if (old.FirstOrDefault(i => i.Slot == slot) == item) continue;
-            long value = item.ItemId > 0 ? item.ItemId : uint.MaxValue;
-            await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, value, item.Count, unsealed, durability), "quest-inventory14");
+            var index = new Dictionary<int,(int Slot,long ItemId,long Count)>(inventory.Count);
+            foreach (var item in inventory) index.TryAdd(item.Slot, item);
+            return index;
+        }
+        if (!old.SequenceEqual(next))
+        {
+            var previous = FirstBySlot(old);
+            var current = FirstBySlot(next);
+            var durability = CharStore.GetDurability(row);
+            var unsealed = CharStore.GetUnsealed(row);
+            foreach (int slot in previous.Keys.Union(current.Keys).Order())
+            {
+                var item = current.GetValueOrDefault(slot);
+                if (previous.GetValueOrDefault(slot) == item) continue;
+                long value = item.ItemId > 0 ? item.ItemId : uint.MaxValue;
+                await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, value, item.Count, unsealed, durability), "quest-inventory14");
+            }
         }
         int gold = CharStore.GetGold(row);
         if (gold != CharStore.GetGold(before))

@@ -37,10 +37,16 @@ public sealed partial class CharStore
         var bag=GetInventory(before);
         if(bag.Count(i=>i.Slot==slot)!=1) return null;
         var drawing=bag.First(i=>i.Slot==slot);
+        if(EmpireArenaRecipes.Find(drawing.ItemId) is {} arena)
+            return AssembleArenaArmor(before,slot,arena,out reason);
+        if(ArenaWeavingCN.Find(drawing.ItemId) is {} weaving)
+            return AssembleWeaving(before,slot,weaving,out reason);
         if(OculusDrawingCN.Find(drawing.ItemId) is {} plan)
             return AssembleOculusDrawing(before,slot,drawing.ItemId,plan,out reason);
         if(SiroccoDrawingCN.Find(drawing.ItemId) is {} challenge)
             return AssembleSiroccoDrawing(before,slot,drawing.ItemId,challenge,out reason);
+        if(LegacyArmorCN.Find(drawing.ItemId) is {} legacyArmor)
+            return AssembleLegacyArmor(before,slot,legacyArmor,out reason);
         if(LostLandCN.Drawing(drawing.ItemId) is not {} recipe ||
             !AllowedBagPosition(before,drawing.ItemId,slot) || LockedInBag(before,slot)) return null;
         var costs=new List<(uint Reason,int Slot,long TemplateId,long Count)>{(0u,slot,drawing.ItemId,1L)};
@@ -85,13 +91,17 @@ public sealed partial class GameServer
         if(CurrentPlayer(s) && s.Selected is {} row &&
             (s.Phase=="Town" || s.Phase=="Dungeon" && !s.SettlementStarted && !s.PlayerDead) &&
             body.Length==9 && body[4]==0 && BitConverter.ToUInt16(body,5)==1 && body[7]==0 && body[8]==1)
-            result=_store.AssembleLandJewelry(row,BitConverter.ToInt32(body),out reason);
+        {
+            if(GoodsReplay(s,row.Id,25,body)) reason="本次制作请求已处理，请重新选择。";
+            else result=_store.AssembleLandJewelry(row,BitConverter.ToInt32(body),out reason);
+        }
         if(result==null)
         {
             await SendAsync(stream,s,1,25,Packets.Fail(1),"assembly-declined25");
             if(CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,reason+"图纸和材料未扣除。");
             return;
         }
+        if(result.Trace=="dtt-weaving25") GoodsReplay(s,result.Row.Id,25,body,true);
         ApplyTicketRow(s,result.Row);
         await SendAsync(stream,s,1,25,result.Packet,result.Trace??(result.Notice==null?"land-assembly25":"oculus-drawing25"));
         if(s.AcceptedQuests.Count>0)

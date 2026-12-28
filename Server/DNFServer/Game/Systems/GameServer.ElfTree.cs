@@ -50,8 +50,29 @@ public sealed partial class GameServer
         s.SpecialRunKind==8 && s.DungeonId is 100000612 or 400001555 or 400001560 &&
         s.Ozma?.CompletedAt(s.DungeonId)==true;
 
+    // 5346 另有剧情入口，400000046 另有普通地下城。只认当前攻坚的入场凭证、成员和完整终局。
+    // Paid 是本团首次入场确认的票种，正常扣票或 GM 免票均沿用现有入场处理。
+    // C39 的预存牌与 C46 的结算重试共用此判断，不能要求已经公布结算，也不能只看地下城编号。
+    internal static bool PaidLegacyRaidClear(GameSession s,CharRow row)
+    {
+        if (!CharStore.LegacyRaid(s) || s.Phase!="Dungeon" || !s.SettlementStarted ||
+            s.DungeonEnteredAt==default || s.Selected is not {} actor || actor.Id!=row.Id ||
+            actor.AccountId!=row.AccountId || s.Account!=row.AccountId ||
+            ActiveAdmission(s) is not {} pass || !pass.Members.Contains((row.Id,row.AccountId)) ||
+            !pass.Allows(s.DungeonId)) return false;
+        uint id=(uint)row.Id;
+        if (s.SpecialRunKind==9)
+            return pass is {Paid:PreyRun.EntryCostItem,Paths:RaidPath.PreyNormal} &&
+                PreyRun.IsSkyNest(s.DungeonId) && s.Prey is {Path:PreyRun.Route.Normal} bird &&
+                bird.RewardEligible(id) && bird.Credited(s.DungeonId,id) && PreyBossDefeated(s);
+        return s.SpecialRunKind==12 && pass is {Paid:CosmoFiendWarRun.EntryCostItem,Paths:RaidPath.FiendWarSolo} &&
+            s.CosmoFiend is {} war && war.CompletedAt(s.DungeonId) && war.Credited(s.DungeonId,id) &&
+            FiendWarBossDefeated(s);
+    }
+
     internal static bool FestivalRaidCleared(GameSession s, CharRow row)
     {
+        if (PaidLegacyRaidClear(s,row)) return true;
         if (s.SpecialRunKind == 12 && CosmoFiendWarRun.IsClassicRaid(s.DungeonId) &&
             s.CosmoFiend?.CompletedAt(s.DungeonId)==true && s.CosmoFiend.Credited(s.DungeonId,(uint)row.Id)) return true;
         if (s.SpecialRunKind == 9 && s.DungeonId is 5003 or 291100397 &&
@@ -118,11 +139,58 @@ public sealed partial class GameServer
         finally { _auctionLock.Release(); }
     }
 
+    // 4181 图鉴与 4182 挑战有独立开关。只提示图鉴已公开、挑战仍缺的组合，未见过的配方继续留给玩家发现。
+    private static string? MissingTreeRecipe03(Festival account)
+    {
+        ulong missing=JewelAlbum(account.FoundSets & ~account.Tree.Sets);
+        if (missing==0) return null;
+        int index=BitOperations.TrailingZeroCount(missing);
+        var set=FestivalRules.Sets[index];
+        var names=FestivalRules.Gems.Where(g=>set.Key.Contains(g.Name,StringComparison.Ordinal))
+            .Select(g=>FestivalName(g.Item));
+        return string.Join("、",names);
+    }
+
+    // Use the same rule and progress as N2163. In the source table challenge 4/5
+    // refer to text keys 05/04, so describe the verified kind, never the string suffix.
+    private static string TreeProgressHint03(FestivalRules.Mission rule,int progress,TreeFacts tree,Festival account)
+    {
+        if (rule.Kind=="raid clear" && tree.RaidWeek>=2)
+            return $"累计进度 {progress}/{rule.Goal}，本周已计入 2 次攻坚战。周四早上 6 点后可继续累计。";
+        if (rule.Group=="challenge" && rule.Kind=="defense play" && tree.SongToday>0)
+            return $"累计进度 {progress}/{rule.Goal}，今天已计入精灵战歌参与次数。下次早上 6 点重置后可继续累计。";
+        if (rule.Kind=="jewel craft recipe" && MissingTreeRecipe03(account) is {} names)
+            return $"累计进度 {progress}/{rule.Goal}，图鉴中有搭配尚未计入世界树。可找佩雅诺重新镶嵌{names}。";
+        int left=rule.Goal-progress;
+        string period=rule.Group=="daily"?"今天":rule.Group=="weekly"?"本周":"累计";
+        string action=rule.Kind switch
+        {
+            "login"=>$"登录 {left} 天，每天只计一次",
+            "proper dungeon clear"=>$"通关推荐地下城 {left} 次",
+            "raid clear"=>$"通关攻坚战 {left} 次，每周最多计入两次",
+            "defense play" when rule.Group=="challenge"=>$"参与精灵战歌 {left} 天，每天只计一次",
+            "defense play"=>$"参与精灵战歌 {left} 次",
+            "defense last stage"=>$"通关精灵战歌第 30 关 {left} 次",
+            "defense boss"=>$"消灭精灵战歌领主 {left} 次",
+            "jewel craft play"=>$"镶嵌精灵宝戒 {left} 次",
+            "jewel craft recipe"=>$"发现 {left} 种新宝石组合",
+            "30 sec dungeon reward"=>$"获得精灵之森奖励 {left} 次",
+            "30 sec dungeon stage"=>$"通关精灵之森第 {rule.Goal} 关",
+            _=>$"完成 {left} 次任务目标"
+        };
+        return $"{period}进度 {progress}/{rule.Goal}，还需{action}。";
+    }
+
     // 参数只标识客户端点击的任务或积分档，门槛、物品、积分和领奖位全部取本版表。
-    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay) =>
+    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay,
+        Action<string>? reason=null) =>
         FestivalOperationAsync(stream,s,4182,(_,current,day)=>
         {
-            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32) return null;
+            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32)
+            {
+                reason?.Invoke("任务时间或编号已变化，请重新打开世界树。");
+                return null;
+            }
             uint bit=1u<<index;
             var p=current.Tree.At(day);
             long item;
@@ -139,10 +207,24 @@ public sealed partial class GameServer
             else
             {
                 var rule=FestivalRules.TreeMissions.SingleOrDefault(m=>m.Group==group && m.Id==index);
-                if (rule==null || p.Count(rule,current)<rule.Goal) return null;
+                if (rule==null)
+                {
+                    reason?.Invoke("未找到这项任务，请重新打开世界树。");
+                    return null;
+                }
                 var mask=group switch { "daily"=>p.DailyMask,"weekly"=>p.WeeklyMask,
                     "challenge"=>p.ChallengeMask,_=>uint.MaxValue };
-                if ((mask & bit)!=0) return null;
+                if ((mask & bit)!=0)
+                {
+                    reason?.Invoke("这项奖励已领取，请查看领取角色的邮箱。");
+                    return null;
+                }
+                int progress=p.Count(rule,current);
+                if (progress<rule.Goal)
+                {
+                    reason?.Invoke(TreeProgressHint03(rule,progress,p,current));
+                    return null;
+                }
                 p=group switch {
                     "daily"=>p with {DailyMask=mask|bit},
                     "weekly"=>p with {WeeklyMask=mask|bit},

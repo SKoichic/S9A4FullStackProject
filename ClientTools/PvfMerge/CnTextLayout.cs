@@ -116,7 +116,7 @@ public static partial class ModArchiveAdapter
         {"ImagePack","UserImagePackName","url","urlLinkPath","webLink","ID","path","fileName","script"};
 
     private static UiBinding BindUiLabels(NewNkpiArchive archive,Dictionary<string,NewNkpiFileEntry> tables,
-        List<NewNkpiFileEntry> windows,List<NewNkpiBuildFile> files,Dictionary<string,string> expected)
+        List<NewNkpiFileEntry> windows,List<NewNkpiBuildFile> files,Dictionary<string,string> expected,string? optionPage)
     {
         byte[] Table(string path,int type)
         {
@@ -197,15 +197,16 @@ public static partial class ModArchiveAdapter
         foreach(var entry in windows)
         {
             var file=files[entry.OriginalIndex];
-            if(file.IsUpdated)continue;
-            var raw=archive.GetFileRawData(entry);
+            // Only our native option page keeps original string-table references after composition.
+            if(file.IsUpdated && file.FullPath!=optionPage)continue;
+            var raw=file.IsUpdated?file.RawData:archive.GetFileRawData(entry);
             if(raw.AsSpan().IndexOf(marker)<0)continue;
             string xml=Wide.GetString(raw);
             string bound=UiAttribute.Replace(xml,BindAttribute);
             if(bound==xml)continue;
             file.RawData=Wide.GetBytes(bound);
             file.IsUpdated=true;
-            expected.Add(file.FullPath,Digest(file.RawData));
+            expected[file.FullPath]=Digest(file.RawData);
             changed++;
         }
         return new(changed,total,missing);

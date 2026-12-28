@@ -11,6 +11,25 @@ public sealed partial class GameServer
     private static bool AtWeddingPriest(GameSession s) => s.Phase=="Town" && s.Town==39 && s.Area==0 &&
         Math.Abs((long)s.X-2306)<=150 && Math.Abs((long)s.Y-156)<=100;
 
+    // chn_father_inside.npc carries shop 1208 as well as [exit church].
+    // church.map places the interior priest at (888,328). Do not open
+    // the engagement or quest actions at this second counter.
+    private bool AtWeddingCounter(GameSession s,uint npc)
+    {
+        if (npc==20013) return AtWeddingPriest(s);
+        if (npc!=20014 || !WeddingLobby(s) || !IsChurch(s) || s.Selected is not {} row ||
+            // The priest stands outside the stage. Even its closest edge is
+            // over 150 px away. Accept only the mapped 68x89 stage, including
+            // the two [force move] positions, never the general guest floor.
+            !(s.X is >=650 and <718 && s.Y is >=287 and <376)) return false;
+        bool Active(Ceremony visit) => visit.Book.Area==s.Area &&
+            visit.Book.Channel==ChannelOp1For(s)[9] && visit.Book.Start>HallNow() &&
+            CharStore.WeddingOf(visit.Host) is {State:3};
+        if (CharStore.WeddingOf(row) is {State:3} bond &&
+            ReadCeremony(s,bond.Id) is {} own && own.Book.Participant(row.Id) && Active(own)) return true;
+        return Invitations(s,row).Any(v=>Active(v) && v.Book.Guest(row) is {Gift:>0});
+    }
+
     private static bool PriestRequest(GameSession s,byte[] body)
     {
         int at=7;
@@ -27,7 +46,7 @@ public sealed partial class GameServer
         var completed=QuestCatalog.EffectiveCompleted(row);
         ushort id=(ushort)(completed.Contains(20737u) ? 20738 : 20737);
         if (completed.Contains(20738u))
-        { await ActivityFeedbackAsync(stream,s,"大司祭 · 两项考验均已交付。"); return; }
+        { await ActivityFeedbackAsync(stream,s,"大司祭 · 两项考验均已交付。输入“婚礼指引”了解订婚、婚礼和婚房。"); return; }
         if (!s.AcceptedQuests.Contains(id))
         {
             if (text!="考验接取" || row.Level<30 || !QuestCatalog.CanAccept(row,id,Activities) ||
@@ -97,17 +116,19 @@ public sealed partial class CharStore
     // five 10002617 in its STK. Never interpret its absent price as free.
     internal NpcBuyResult BuyWeddingItem(CharRow row,uint item,uint quantity)
     {
-        if (item is not (10002610 or 10002616) || quantity is 0 or >65535) return null;
+        if (item is not (10002610 or 10002616 or 10002625 or 10002626) ||
+            quantity is 0 or >65535 || quantity>StackCapacity(item)) return null;
         int gold=GetGold(row);
         int[] costs=item==10002610 ? new[]{10002617,checked((int)quantity*5)}
-            : new[]{0,checked((int)quantity*10000)};
+            : new[]{0,checked((int)quantity*(item==10002616?10000:1000))};
         var inv=GetInventory(row);
         var original=inv.Where(i=>i.ItemId==10002617).ToArray();
         if (!ConsumeQuestItems(row,inv,costs,ref gold)) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         foreach(var old in original)
             if (!inv.Any(i=>i.Slot==old.Slot) && !ClearBagPosition(root,row,old.Slot,false)) return null;
-        if (!PlaceInBag(row,inv,item,quantity,out var grant) || LockedInBag(row,grant.Slot)) return null;
+        if (!PlaceInBag(row,inv,item,quantity,out var grant) || LockedInBag(row,grant.Slot) ||
+            !AllowedBagPosition(row,item,grant.Slot)) return null;
         root["gold"]=gold;
         string state=WriteReceivedItems(row,root.ToJsonString(),inv);
         var saved=state==null ? null : CommitCharacterState(row,state);

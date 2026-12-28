@@ -25,8 +25,43 @@ public sealed class GmApplication
 		_root = root;
 	}
 
-	public async Task<object?> Dispatch(string operation, JsonElement payload)
+	public Task<object?> Dispatch(string operation, JsonElement payload)
 	{
+        // 启动器的页面确认绑定服务、角色身份和本次选角。旧工具继续收到原有的数据结构。
+        if (payload.ValueKind==JsonValueKind.Object && payload.TryGetProperty("expectedRole",out _))
+            return DispatchTargeted(operation,payload);
+        return DispatchOperation(operation,payload);
+    }
+
+    private async Task<object?> DispatchTargeted(string operation,JsonElement payload)
+    {
+        int characterId=operation=="test-clear-room-now"?payload.GetProperty("charId").GetInt32():RequireCharacterId(payload);
+        string roleToken=_game.CheckGmTarget(RequireCharacter(characterId),payload);
+        var result=await DispatchOperation(operation,payload);
+        return new {characterId,roleToken,result};
+    }
+
+    private Task<object?> DispatchOperation(string operation,JsonElement payload)
+    {
+        // 只有明确请求全服规则时才允许 0。其余控制项仍须指定有效角色。
+        if (operation is ("gm-panel" or "gm-panel-edit") &&
+            payload.TryGetProperty("panel",out var panel) && panel.GetString()=="rates" &&
+            payload.TryGetProperty("characterId",out var target) && target.TryGetInt32(out int globalId) && globalId==0)
+        {
+            if (operation=="gm-panel") return Task.FromResult<object?>(GameServer.GmGlobalRates(payload,false));
+            return _game.EditGmCharacterAsync(0,operation,payload,
+                () => Task.FromResult<object?>(GameServer.GmGlobalRates(payload,true)));
+        }
+        if (operation is "fatigue" or "gold" or "cera" or "level" or "quest-dungeons" or
+            "quest-complete" or "quest-uncomplete" or "quest-level" or "gm-undo" or
+            "gm-count-set" or "gm-gear-set" or "gm-panel-edit")
+            return _game.EditGmCharacterAsync(RequireCharacterId(payload),operation,payload,
+                () => DispatchCore(operation,payload));
+        return DispatchCore(operation,payload);
+    }
+
+    private async Task<object?> DispatchCore(string operation, JsonElement payload)
+    {
 		switch (operation)
 		{
 		case "events-status":
@@ -53,6 +88,8 @@ public sealed class GmApplication
                 throw new InvalidDataException("仅允许明确确认的开发调试操作。");
             return await _game.TestClearRoomNowAsync(payload.GetProperty("charId").GetInt32());
 		case "characters":
+            if (payload.ValueKind==JsonValueKind.Object && payload.TryGetProperty("includeTarget",out var include)
+                && include.ValueKind==JsonValueKind.True) return await _game.GmTargetsAsync();
 			return Characters();
 		case "gm-panel":
         case "gm-panel-edit":
@@ -76,7 +113,7 @@ public sealed class GmApplication
         case "quest-dungeons":
         {
             int cid = RequireCharacterId(payload);
-            RequireOffline(cid);
+            RequireEditable(cid);
             string token = payload.GetProperty("token").GetString() ?? "";
             return _store.GmWrite(cid, "解锁副本前置", () =>
                 _store.GmUnlockDungeons(RequireCharacter(cid), token));
@@ -111,18 +148,22 @@ public sealed class GmApplication
         case "full-mail":
             return await _game.DeliveryAsync(operation,RequireCharacter(RequireCharacterId(payload)),payload);
         case "item-options":
-            return CharStore.ItemOptions(payload.GetProperty("itemId").GetInt32());
+            return CharStore.ItemOptions(payload.GetProperty("itemId").GetInt32(),
+                payload.TryGetProperty("singleMail",out var singleMail)&&singleMail.ValueKind==JsonValueKind.True);
         case "gm-counts":return CharStore.GmCounts(RequireCharacter(RequireCharacterId(payload)));
         case "gm-gear":return new{items=CharStore.GmGear(RequireCharacter(RequireCharacterId(payload)))};
-        case "gm-history":return new{items=CharStore.GmHistory(RequireCharacter(RequireCharacterId(payload)))};
+        case "gm-history":return new{items=CharStore.GmHistory(RequireCharacter(RequireCharacterId(payload)),_store)};
         case "quest-preview":return QuestCatalog.Preview(CharStore.DatedQuests(RequireCharacter(RequireCharacterId(payload))),_game.Activities,payload.TryGetProperty("awaken",out var a)&&a.GetBoolean(),payload.TryGetProperty("faction",out var f)?f.GetUInt32():0);
         case "gm-undo":
         case "gm-count-set":
         case "gm-gear-set":
         case "quest-level":
         {
-            var row=RequireCharacter(RequireCharacterId(payload));RequireOffline(row.Id);
-            if(operation=="gm-undo")return _store.GmUndo(row,payload.GetProperty("snapshot").GetString()??"");
+            var row=RequireCharacter(RequireCharacterId(payload));RequireEditable(row.Id);
+            if(operation=="gm-undo")
+            {
+                return _store.GmUndo(row,payload.GetProperty("snapshot").GetString()??"",()=>RequireWalletEditable(row));
+            }
             if(operation=="gm-count-set")return _store.GmWrite(row.Id,"副本次数",()=>_store.ChangeCount(row,payload));
             if(operation=="gm-gear-set")return _store.GmWrite(row.Id,"单件装备",()=>_store.ChangeGear(row,payload),payload.GetProperty("slot").GetInt32());
             return _store.GmWrite(row.Id,"等级范围任务",()=>_store.GmCompleteLevel(row,payload.GetProperty("token").GetString()??"",payload.TryGetProperty("awaken",out var aa)&&aa.GetBoolean(),payload.TryGetProperty("faction",out var ff)?ff.GetUInt32():0));
@@ -155,18 +196,17 @@ public sealed class GmApplication
 	{
 		try
 		{
-			if (!File.Exists(ConveniencePath)) return new Dictionary<string, JsonElement>();
 			using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(ConveniencePath));
+			if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
 			var map = new Dictionary<string, JsonElement>();
 			foreach (JsonProperty p in doc.RootElement.EnumerateObject())
-			{
-				map[p.Name] = p.Value.Clone();
-			}
+				if (!map.TryAdd(p.Name, p.Value.Clone())) throw new JsonException();
 			return map;
 		}
-		catch
+		catch (FileNotFoundException) { return new Dictionary<string, JsonElement>(); }
+		catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
 		{
-			return new Dictionary<string, JsonElement>();
+			throw new InvalidDataException("无法读取角色快捷设置，已保留原文件。", ex);
 		}
 	}
 
@@ -182,16 +222,35 @@ public sealed class GmApplication
 
 	private object ConvenienceSave(int charId, JsonElement payload)
 	{
-		if (!payload.TryGetProperty("settings", out JsonElement settings))
+		if (!payload.TryGetProperty("settings", out JsonElement settings) || settings.ValueKind != JsonValueKind.Object)
 		{
 			throw new InvalidDataException("缺少 settings。");
 		}
 		Dictionary<string, JsonElement> map = ConvenienceRead();
 		map[charId.ToString()] = settings.Clone();
 		Directory.CreateDirectory(Path.Combine(_root, "state"));
-		File.WriteAllText(ConveniencePath, JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true }));
-		int keys = 0;
-		foreach (JsonProperty _ in settings.EnumerateObject()) keys++;
+		int keys = settings.EnumerateObject().Count();
+		string temp = ConveniencePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+		bool created = false;
+		try
+		{
+			using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+			{
+				created = true;
+				JsonSerializer.Serialize(file, map, new JsonSerializerOptions { WriteIndented = true });
+				file.Flush(flushToDisk: true);
+			}
+			File.Move(temp, ConveniencePath, overwrite: true);
+			created = false;
+		}
+		finally
+		{
+			if (created)
+			{
+				try { File.Delete(temp); }
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+			}
+		}
 		_log.Write($"GM convenience-set cid={charId} keys={keys}");
 		return new { characterId = charId, saved = true, settings = settings.Clone() };
 	}
@@ -201,13 +260,7 @@ public sealed class GmApplication
 		return _store.FindCharacter(charId) ?? throw new InvalidDataException($"角色不存在：cid={charId}。");
 	}
 
-	private void RequireOffline(int charId)
-	{
-		if (_game.IsOnline(charId))
-		{
-			throw new InvalidDataException("角色在线：先退到选角界面再操作，金币、点券、等级和任务完成是离线操作，改完重新登录生效。");
-		}
-	}
+    private void RequireEditable(int charId) => _game.RequireGmEdit(charId);
 
 	private object Status()
 	{
@@ -232,8 +285,10 @@ public sealed class GmApplication
 				name = c.Name,
 				level = c.Level,
 				job = c.Job,
-				growType = 0,
-				online = _game.IsOnline(c.Id)
+				growType = CharStore.GetGrowType(c),
+                created = CharStore.GetCreated(c),
+				online = _game.IsOnline(c.Id),
+                inTown = _game.GmTownReady(c.Id)
 			}).ToArray();
 	}
 
@@ -248,9 +303,18 @@ public sealed class GmApplication
 			used = fatigueLimit - fatigue,
 			maximum = fatigueLimit,
 			remaining = fatigue,
+            exp = CharStore.GetExp(charRow),
 			online = _game.IsOnline(charRow.Id)
 		};
 	}
+
+    // 在 GmWrite 的锁内对照用户确认时看到的值。保留旧调用方未附带预期值时的协议。
+    private static void CheckGmValue(JsonElement payload,string key,ulong current,string label)
+    {
+        if (payload.TryGetProperty(key,out var expected) &&
+            (expected.ValueKind!=JsonValueKind.Number || !expected.TryGetUInt64(out var value) || current!=value))
+            throw new InvalidDataException(label+"已变化，请刷新后重新确认。");
+    }
 
 	private object Fatigue(JsonElement payload)
 	{
@@ -267,6 +331,8 @@ public sealed class GmApplication
 		}
 		int fatigueLimit = CharStore.GetFatigueLimit(charRow);
 		int fatigue = CharStore.GetFatigue(charRow);
+        CheckGmValue(payload,"expectedMaximum",(ulong)fatigueLimit,"疲劳上限");
+        CheckGmValue(payload,"expectedRemaining",(ulong)fatigue,"剩余疲劳");
 		int num = fatigueLimit - fatigue;
 		if (num == 0)
 		{
@@ -290,8 +356,8 @@ public sealed class GmApplication
 			beforeMaximum = fatigueLimit,
 			afterUsed = fatigueLimit - fatigue2,
 			afterMaximum = fatigueLimit,
-			recovered = num2,
-			note = "在线城镇显示可能要到下次进本或重登才刷新，进本时读的是新值。"
+			recovered = fatigue2 - fatigue,
+			note = "已更新疲劳，城镇角色同步刷新。"
 		};
 	}
 
@@ -325,8 +391,9 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("add 的 amount 必须是正数，或用 set=true。");
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		int gold = CharStore.GetGold(charRow);
+        CheckGmValue(payload,"expectedBalance",(ulong)gold,"金币余额");
 		long num = (flag ? value3 : ((long)gold + (long)value3));
 		if (num > int.MaxValue)
 		{
@@ -344,7 +411,7 @@ public sealed class GmApplication
 			after = gold2,
 			changed = gold2 - gold,
 			mode = (flag ? "set" : "add"),
-			note = "离线修改；登录后看到新金币。"
+			note = "金币已保存，城镇角色同步刷新。"
 		};
 	}
 
@@ -357,9 +424,15 @@ public sealed class GmApplication
 			accountId = charRow.AccountId,
 			cera = CharStore.GetCera(charRow),
 			online = _game.IsOnline(charRow.Id),
-			note = "点券 = cera。登录后客户端点券显示新值（op63 回包 noti 53）。"
+			note = "所选角色所在账号的点券余额，同账号角色共享。"
 		};
 	}
+
+    private void RequireWalletEditable(CharRow row)
+    {
+        if (_store.ListCharacters(row.AccountId).Any(c => c.Id != row.Id && _game.IsOnline(c.Id)))
+            throw new InvalidDataException("请切换到正在使用的角色，再调整点券或撤销快照。");
+    }
 
 	private object Cera(JsonElement payload)
 	{
@@ -380,8 +453,9 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("add 的 amount 必须是正数，或用 set=true。");
 		}
-		RequireOffline(charRow.Id);
+		RequireWalletEditable(charRow);
 		int cera = CharStore.GetCera(charRow);
+        CheckGmValue(payload,"expectedBalance",(ulong)cera,"点券余额");
 		long num = (flag ? value3 : ((long)cera + (long)value3));
 		if (num > int.MaxValue)
 		{
@@ -399,7 +473,7 @@ public sealed class GmApplication
 			afterCera = cera2,
 			changed = cera2 - cera,
 			mode = (flag ? "set" : "add"),
-			note = "离线修改；登录后客户端点券显示新值（op63 回包 noti 53）。"
+			note = "点券已保存，城镇角色同步刷新。"
 		};
 	}
 
@@ -410,16 +484,21 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("level 必须是 1 到 100。");
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		int level = charRow.Level;
 		ulong exp = CharStore.GetExp(charRow);
-		ulong exp2 = CharStore.GetExp(_store.SetLevel(charRow.AccountId, charRow.Id, value2) ?? throw new InvalidDataException("等级修改没有生效，什么都没改。"));
+        CheckGmValue(payload,"expectedLevel",(ulong)level,"角色等级");
+        CheckGmValue(payload,"expectedExp",exp,"角色经验");
+        var changed = _store.SetLevel(charRow.AccountId, charRow.Id, value2) ?? throw new InvalidDataException("等级修改没有生效，什么都没改。");
+        ulong exp2 = CharStore.GetExp(changed);
+        if (changed.Level!=value2 || exp2!=CharStore.TotalExpForLevel(value2))
+            throw new IOException("等级或经验回读不一致，请刷新核对，不要重复操作。");
 		return new
 		{
 			characterId = charRow.Id,
 			beforeLevel = level,
 			beforeExp = exp,
-			afterLevel = value2,
+			afterLevel = changed.Level,
 			afterExp = exp2,
 			note = "SP 按等级派生，改级后 SP 自动对上；TP 在 50 级以下本来就是 0。"
 		};
@@ -427,7 +506,9 @@ public sealed class GmApplication
 
 	private object Quests(JsonElement payload)
 	{
-		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
+		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		CharRow original = RequireCharacter(RequireCharacterId(payload));
+		CharRow charRow = CharStore.ManualQuestView(original, day);
 		List<uint> acceptedQuests = CharStore.GetAcceptedQuests(charRow);
 		List<uint> list = (from q in CharStore.GetCompletedQuests(charRow)
 			orderby q
@@ -436,21 +517,37 @@ public sealed class GmApplication
 		{
 			characterId = charRow.Id,
 			online = _game.IsOnline(charRow.Id),
+			manualToken = ManualQuestToken(charRow, day),
 			active = acceptedQuests.Select((uint q, int i) => new
 			{
 				slot = i,
 				questId = (int)q,
 				triggerValue = 0
 			}).ToArray(),
-			dungeons = QuestCatalog.PreviewDungeons(charRow),
+			dungeons = QuestCatalog.PreviewDungeons(original),
 			completedCount = list.Count,
 			completed = list.Select((uint q) => (int)q).ToArray()
 		};
 	}
 
+	// 手动任务的确认对应 quests 返回的角色，同等级范围的独立预览分开。
+	private static string ManualQuestToken(CharRow row, string day) =>
+		CharStore.GmToken(new { scope = "quest-manual", row.Id, row.AccountId, row.Name, row.Job, row.Level, row.StateJson, day });
+
+	private CharRow RequireManualQuestView(JsonElement payload, string day)
+	{
+		// 调用方已经进入角色命令锁和 GmWrite。旧独立工具没有此字段，保留原有入口。
+		CharRow row = CharStore.ManualQuestView(RequireCharacter(RequireCharacterId(payload)), day);
+		if (payload.TryGetProperty("manualToken", out var token) &&
+			(token.ValueKind != JsonValueKind.String || token.GetString() != ManualQuestToken(row, day)))
+			throw new InvalidDataException("角色状态或任务日期已变化，请刷新任务后再确认。");
+		return row;
+	}
+
 	private object QuestComplete(JsonElement payload)
 	{
-		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
+		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		CharRow charRow = RequireManualQuestView(payload, day);
 		List<uint> list = new List<uint>();
 		JsonElement value3;
 		if (payload.TryGetProperty("questIds", out var value) && value.ValueKind == JsonValueKind.Array)
@@ -484,8 +581,8 @@ public sealed class GmApplication
 				throw new InvalidDataException($"任务编号超出范围：{item2}。");
 			}
 		}
-		RequireOffline(charRow.Id);
-		(List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) tuple = _store.CompleteQuests(charRow.AccountId, charRow.Id, list);
+		RequireEditable(charRow.Id);
+		(List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) tuple = _store.CompleteQuests(charRow.AccountId, charRow.Id, list, day);
 		var (source, source2, _) = tuple;
 		if ((object)tuple.Row == null)
 		{
@@ -498,19 +595,20 @@ public sealed class GmApplication
 			alreadyCompleted = source2.Select((uint q) => (int)q).ToArray(),
 			titlesDelivered = 0,
 			growChanged = false,
-			note = "FreshRoot 管理完成只标记完成，不发任务奖励经验/金币/物品，不处理转职/觉醒/称号，不授予副职业；完成后重新登录查看任务栏。"
+			note = "FreshRoot 管理完成只标记完成，不发任务奖励经验/金币/物品，不处理转职/觉醒/称号，不授予副职业。完成后可重新打开任务栏。"
 		};
 	}
 
 	private object QuestUncomplete(JsonElement payload)
 	{
-		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
+		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		CharRow charRow = RequireManualQuestView(payload, day);
 		if (!payload.TryGetProperty("questId", out var value) || !value.TryGetUInt32(out var value2) || value2 < 1 || value2 > 65535)
 		{
 			throw new InvalidDataException("questId 必须是 1 到 65535 的整数。");
 		}
-		RequireOffline(charRow.Id);
-		(int Deleted, CharRow? Row) tuple = _store.UncompleteQuest(charRow.AccountId, charRow.Id, value2);
+		RequireEditable(charRow.Id);
+		(int Deleted, CharRow? Row) tuple = _store.UncompleteQuest(charRow.AccountId, charRow.Id, value2, day);
 		var (deleted, _) = tuple;
 		if ((object)tuple.Row == null)
 		{
@@ -526,11 +624,7 @@ public sealed class GmApplication
 	// GM mail（2026-12-03）：走满级邮件同一条发邮件路（GameServer.GmSendMailAsync ->
 	// AppendAuctionMail 写 auction.json，角色在线时补 noti 99 提醒）。在线也能发，
 	// 进游戏开邮箱领（op95 领取走现有领取逻辑）。不要求角色离线。
-	// 强化/增幅：grant 里的 mode/level/attribute 在现有机制里没有落点——背包只存
-	// (slot, itemId, count)，邮件附件只存 (itemId, count)，领取时 AddInventoryItem
-	// 也只认 (itemId, count)，强化/增幅写进去也会在领取时丢掉。所以 enhance>0 /
-	// mode!=None / attribute!=None 直接报错拒绝（DIAG 留痕），绝不静默发 +0 装备；
-	// 要发强化/增幅装，得先有装备实例模型（另议，不在这里发明）。
+	// 普通邮件只发无打造附件。批量邮件和控制台发放另有 GmGear 实例。
 	private async Task<object> MailAsync(JsonElement payload)
 	{
 		int charId = RequireCharacterId(payload);
@@ -554,6 +648,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("count 必须是 1 到 2147483647 的整数。");
 		}
+        CharStore.CheckGmAttachment(itemId,count);
 		long gold = 0;
 		if (payload.TryGetProperty("gold", out var goldEl) && (!goldEl.TryGetInt64(out gold) || gold < 0))
 		{
@@ -581,7 +676,7 @@ public sealed class GmApplication
 		if (level != 0 || !string.Equals(mode, "None", StringComparison.OrdinalIgnoreCase) || !string.Equals(attribute, "None", StringComparison.OrdinalIgnoreCase))
 		{
 			_log.Write($"DIAG gm-mail-enhance-rejected char={charId} item={itemId} mode={mode} level={level} attribute={attribute}");
-			throw new InvalidDataException("强化/增幅发放暂不支持：服务端背包没有装备强化/增幅实例模型（背包只存 slot/itemId/count，邮件附件只存 itemId/count），带强化/增幅的装备发到邮箱、领取后会丢属性；请先发 +0 装备（enhance=0），等装备实例模型实现后再发强化/增幅装。");
+			throw new InvalidDataException("物品邮件只发普通物品。带打造的装备请用批量邮件或 GM 控制台，收件人可以只选一人。");
 		}
 		string text = payload.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String ? textEl.GetString() ?? "" : "";
 		string requestId = payload.TryGetProperty("requestId", out var reqEl) && reqEl.ValueKind == JsonValueKind.String ? reqEl.GetString() ?? "" : "";

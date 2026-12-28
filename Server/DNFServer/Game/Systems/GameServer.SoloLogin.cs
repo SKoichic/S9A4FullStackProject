@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -36,23 +37,40 @@ public sealed partial class GameServer
         return true;
     }
 
-    // A switch can start with C585, the roster request or a C2 report. All
-    // three must consume the same one-use ticket for this game instance.
-    private bool BindChannel(GameSession s, string remote, string? report = null)
+    // C2、C585、C8 以及本机 C1 只消费同一张票。C1 必须核对指定的账号。
+    private bool BindChannel(GameSession s, string remote, string? report = null, string? requested = null)
     {
         if (!s.IsLoopback || s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
             _handoff == null) return false;
-        bool local = _handoff.TryTakeLocal(remote, s.LoginClient, out var account);
-        if (!local && (string.IsNullOrEmpty(report) ||
-            !_handoff.TryTake(report, remote, s.LoginClient, out account))) return false;
+        bool local = _handoff.TryTakeLocal(remote, s.LoginClient, requested, out var account, out var ids);
+        if (!local && (requested != null || string.IsNullOrEmpty(report) ||
+            !_handoff.TryTake(report, remote, s.LoginClient, out account, out ids))) return false;
         s.Account = account;
         s.Mac = local ? string.Empty : report;
         s.Authed = true;
         s.ChannelReconnect = true;
-        s.Roster = _store.ListCharacters(account);
+        s.Roster = HandoffRoster(account, ids, _store.ListCharacters(account));
         _log.Write(local ? "DIAG session-account from=local-profile-handoff"
                          : "DIAG session-account from=channel-handoff");
         return true;
+    }
+
+    // C295 只改变后续名单布局。未收到新 N2 时直接 C4 仍按原序号，
+    // 角色资料一律重取。增删、替换、重复或归属变化均拒绝直选，待 C8 刷新。
+    private static List<CharRow> HandoffRoster(string account, int[]? ids, List<CharRow> current)
+    {
+        if (ids == null) return current;
+        if (ids.Length != current.Count) return [];
+        var byId = new Dictionary<int, CharRow>(current.Count);
+        foreach (var row in current)
+            if (row.AccountId != account || !byId.TryAdd(row.Id, row)) return [];
+        var roster = new List<CharRow>(ids.Length);
+        foreach (int id in ids)
+        {
+            if (!byId.Remove(id, out var row)) return [];
+            roster.Add(row);
+        }
+        return roster;
     }
 
     private async Task LoginReportAsync(Stream stream, GameSession s, string remote, byte[] body)
@@ -66,7 +84,7 @@ public sealed partial class GameServer
             (!BindChannel(s, remote, mac) && !BindSolo(s, mac)))
         {
             s.LoginRejected = true;
-            await LoginRetryAsync(stream, s);
+            await RejectLoginListAsync(stream, s);
             return;
         }
         await FinishLoginListAsync(stream, s);
@@ -83,10 +101,16 @@ public sealed partial class GameServer
         // Keep reading this connection. Waiting inside C8 would block a late C585.
         // The client may request the roster immediately after a failed report.
         // Reply to C8, but do not show the same retry prompt twice.
-        if (s.LoginListDue == 0) await SendAsync(stream, s, 1, 8, Packets.Fail(1), "fail-userinfo-unauth");
-        else if (s.LoginRejected) await LoginRetryAsync(stream, s);
+        if (s.LoginListDue == 0 || s.LoginRejected) await RejectLoginListAsync(stream, s);
         else s.LoginListDue ??= Environment.TickCount64 + 1500;
     }
+
+    // A rejected C585 may arrive after C8 timed out. Keep the failure reply
+    // for each request, but send the two player notices only once.
+    private Task RejectLoginListAsync(Stream stream, GameSession s) =>
+        s.LoginListDue == 0
+            ? SendAsync(stream, s, 1, 8, Packets.Fail(1), "fail-userinfo-unauth")
+            : LoginRetryAsync(stream, s);
 
     private async Task FinishLoginListAsync(Stream stream, GameSession s)
     {

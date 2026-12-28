@@ -1,18 +1,26 @@
-﻿using System;using System.Linq;using System.Collections.Generic;using System.Text.Json.Nodes;
+using System;using System.Linq;using System.Collections.Generic;using System.Text.Json.Nodes;
 namespace FreshRoot;
 public sealed partial class CharStore {
- public static List<(int Slot,long ItemId,long Count)> GetPersonalCargo(CharRow row){
-  var root=JsonNode.Parse(row.StateJson)!.AsObject();var rows=root["personal_cargo_items"] as JsonArray;
+ public static List<(int Slot,long ItemId,long Count)> GetPersonalCargo(CharRow row)=>
+  ReadPersonalCargo(JsonNode.Parse(row.StateJson)!.AsObject());
+ private static List<(int Slot,long ItemId,long Count)> ReadPersonalCargo(JsonObject root){
+  var rows=root["personal_cargo_items"] as JsonArray;
   bool expired=OldSpiritCargo(root), raidExpired=OldRaidCargo(root), pcExpired=OldPcCargo(root), specialExpired=OldSpecialCargo(root);
   bool mondayExpired=OldMondayCargo(root);
   bool monthlyExpired=OldMonthlyCargo(root);
-  return rows==null?new():rows.Where(n=>(!expired || n![1]!.GetValue<long>()!=SpiritStone) &&
-      ((VoucherDays(n![1]!.GetValue<long>())==0 && !SharedStone(n[1]!.GetValue<long>())) || !VoucherExpired(root,131072+n[0]!.GetValue<int>(),n[1]!.GetValue<long>(),DateTimeOffset.UtcNow.ToUnixTimeSeconds())) &&
-      (!pcExpired || !DailyShopItem(n![1]!.GetValue<long>())) &&
-      (!specialExpired || !SpecialWeekly(n![1]!.GetValue<long>())) &&
-      (!mondayExpired || !MondayCashItem(n![1]!.GetValue<long>())) &&
-      (!monthlyExpired || !MonthlyCashItem(n![1]!.GetValue<long>())) &&
-      (!raidExpired || !RaidWeeklyItem(n![1]!.GetValue<long>()))).Select(n=>(n![0]!.GetValue<int>(),n[1]!.GetValue<long>(),n[2]!.GetValue<long>())).ToList();
+  if(rows==null)return new();
+  var result=new List<(int Slot,long ItemId,long Count)>(rows.Count);
+  foreach(var n in rows){
+   long item=n![1]!.GetValue<long>();
+   if(expired && item==SpiritStone)continue;
+   if((VoucherDays(item)!=0 || SharedStone(item)) &&
+      VoucherExpired(root,131072+n[0]!.GetValue<int>(),item,DateTimeOffset.UtcNow.ToUnixTimeSeconds()))continue;
+   if((pcExpired && DailyShopItem(item)) || (specialExpired && SpecialWeekly(item)) ||
+      (mondayExpired && MondayCashItem(item)) || (monthlyExpired && MonthlyCashItem(item)) ||
+      (raidExpired && RaidWeeklyItem(item)))continue;
+   result.Add((n[0]!.GetValue<int>(),item,n[2]!.GetValue<long>()));
+  }
+  return result;
  }
  public (CharRow Row,int Slot) MovePersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem){var plan=PlanPersonalCargo(expected,deposit,sourceSlot,targetSlot,count,expectedItem);return(plan.State==null?null:CommitCharacterState(expected,plan.State),plan.Slot);}
  // C2S op19 same-list cargo drag mirrors the bag rearrange wire format: the
@@ -61,19 +69,41 @@ public sealed partial class CharStore {
   string state=MoveAdventureTimes(expected,root.ToJsonString(),mapping);
   return(state,targetSlot);
  }
- private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1){
+ // WithInventory refreshes the whole bag's stamps. A transfer also stamps
+ // every surviving cargo row, including goods unrelated to the selected slot.
+ private static bool CrossedInventoryReset(DateTimeOffset started,DateTimeOffset ended,
+  List<(int Slot,long ItemId,long Count)> bag,List<(int Slot,long ItemId,long Count)> cargo=null){
+  if(FatigueDay(started)==FatigueDay(ended))return false;
+  bool month=CashShopMonth(started)!=CashShopMonth(ended);
+  bool monday=ShopWeek(started)!=ShopWeek(ended);
+  bool thursday=DungeonCountsWeek(started)!=DungeonCountsWeek(ended);
+  bool saturday=RaidTicketWeek(started)!=RaidTicketWeek(ended);
+  bool Affected(long id)=>DailyShopItem(id) || (month && MonthlyCashItem(id)) ||
+   (monday && MondayCashItem(id)) || (thursday && (id==SpiritStone || SpecialWeekly(id))) ||
+   (saturday && RaidWeeklyItem(id));
+  foreach(var entry in bag)if(Affected(entry.ItemId))return true;
+  if(cargo!=null)foreach(var entry in cargo)if(Affected(entry.ItemId))return true;
+  return false;
+ }
+ private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1,DateTimeOffset? beganAt=null){
   if(expected==null||count==0||count>StackCapacity(expectedItem))return(null,0);
-  var transferStarted=DateTimeOffset.UtcNow;
+  var transferStarted=beganAt ?? DateTimeOffset.UtcNow;
   var bag=GetInventory(expected);
-  var cargo=GetPersonalCargo(expected);
+  // Reuse this read-only snapshot for all lock and stone checks in this plan.
+  var original=JsonNode.Parse(expected.StateJson)!.AsObject();
+  var cargo=ReadPersonalCargo(original);
   var source=deposit?bag:cargo;
   var target=deposit?cargo:bag;
-  if(source.Count(i=>i.Slot==sourceSlot)!=1||target.Select(i=>i.Slot).Distinct().Count()!=target.Count)return(null,0);
-  var item=source.Single(i=>i.Slot==sourceSlot);
+  int sourceIndex=FindUniqueBagSlot(source,sourceSlot);
+  if(sourceIndex<0)return(null,0);
+  var positions=new Dictionary<int,int>(target.Count);
+  for(int i=0;i<target.Count;++i)
+   if(!positions.TryAdd(target[i].Slot,i))return(null,0);
+  var item=source[sourceIndex];
   if(deposit && GetCraftState(expected).GetValueOrDefault(sourceSlot) is { GrowthUntil: > 0 } temporary &&
      temporary.Item == item.ItemId) return(null,0);
   if(item.ItemId<=0||item.ItemId!=expectedItem||item.Count<count||
-     deposit&&(sourceSlot<3||sourceSlot is >=177 and <=232||LockedInBag(expected,sourceSlot)))return(null,0);
+     deposit&&(sourceSlot<3||sourceSlot is >=177 and <=232||LockedForCraft(original,sourceSlot)))return(null,0);
   var category=CategoryRange(item.ItemId).Start;
   if(deposit&&category==177)return(null,0);
   bool gear=category==9;
@@ -86,8 +116,8 @@ public sealed partial class CharStore {
       // Old collection drops could be misfiled as potions and put in storage.
       // Allow withdrawal only into a valid unlocked slot of their own tab.
       slot>=3&&(slot is not (>=177 and <=232)||QuestCollectionDrops.IsQuestItem(item.ItemId))&&
-      AllowedBagPosition(expected,item.ItemId,slot)&&!LockedInBag(expected,slot);
-  var dates=SharedStone(item.ItemId) ? JsonNode.Parse(expected.StateJson)!.AsObject() : null;
+      AllowedBagPosition(expected,item.ItemId,slot)&&!LockedForCraft(original,slot);
+  var dates=SharedStone(item.ItemId) ? original : null;
   bool CanStackAt(int slot)=>dates==null ||
    StoneEnd(dates,deposit?sourceSlot:131072+sourceSlot)==StoneEnd(dates,deposit?131072+slot:slot);
   if(targetSlot==ushort.MaxValue)
@@ -96,20 +126,23 @@ public sealed partial class CharStore {
    if(stack.ItemId>0)targetSlot=stack.Slot;
    else
    {
-    var used=target.Select(i=>i.Slot).ToHashSet();
-    targetSlot=Enumerable.Range(range.Start,range.End-range.Start+1).FirstOrDefault(pos=>!used.Contains(pos)&&Allowed(pos),-1);
+    targetSlot=Enumerable.Range(range.Start,range.End-range.Start+1).FirstOrDefault(pos=>!positions.ContainsKey(pos)&&Allowed(pos),-1);
     if(targetSlot<0&&!deposit&&range.Start==65)
-      targetSlot=Enumerable.Range(3,6).FirstOrDefault(pos=>!used.Contains(pos)&&Allowed(pos),-1);
+      targetSlot=Enumerable.Range(3,6).FirstOrDefault(pos=>!positions.ContainsKey(pos)&&Allowed(pos),-1);
    }
   }
   if(!Allowed(targetSlot))return(null,0);
-  var other=target.SingleOrDefault(i=>i.Slot==targetSlot);
+  var other=positions.TryGetValue(targetSlot,out int targetIndex)?target[targetIndex]:default;
   if(other.ItemId>0&&(other.ItemId!=item.ItemId||single)||other.Count>StackCapacity(item.ItemId)-count)return(null,0);
-  source.Remove(item);
+  source.RemoveAt(sourceIndex);
   if(item.Count>count)source.Add((sourceSlot,item.ItemId,item.Count-count));
-  if(other.ItemId>0)target.Remove(other);
+  if(other.ItemId>0)target.RemoveAt(targetIndex);
   target.Add((targetSlot,item.ItemId,other.Count+count));
-  var root=JsonNode.Parse(WithInventory(expected.StateJson,bag))!.AsObject();
+  // Every accepted transfer changes the bag. Its writer returns the original
+  // string on failure, in which case cargo must not be committed on its own.
+  var written=WithInventory(expected.StateJson,bag);
+  if(ReferenceEquals(written,expected.StateJson))return(null,0);
+  var root=JsonNode.Parse(written)!.AsObject();
   root["personal_cargo_items"]=new JsonArray(cargo.OrderBy(i=>i.Slot).Select(i=>(JsonNode)new JsonArray(i.Slot,i.ItemId,i.Count)).ToArray());
   SetSpiritWeek(root,SpiritCargoWeek,cargo.Any(i=>i.ItemId==SpiritStone));
   SetRaidWeek(root,RaidCargoWeek,cargo.Any(i=>RaidWeeklyItem(i.ItemId)));
@@ -129,16 +162,29 @@ public sealed partial class CharStore {
    state=MoveAdventureTimes(expected,state,new Dictionary<int,int>{[from]=to});
   // Both deposits and withdrawals stamp both containers. Discard a plan
   // straddling a 06:00 reset rather than carrying dated goods into a new cycle.
-  var transferEnded=DateTimeOffset.UtcNow;
-  if(CashShopMonth(transferStarted)!=CashShopMonth(transferEnded) &&
-     (bag.Any(i=>MonthlyCashItem(i.ItemId)) || cargo.Any(i=>MonthlyCashItem(i.ItemId))))return(null,0);
-  if(ShopWeek(transferStarted)!=ShopWeek(transferEnded) &&
-     (bag.Any(i=>MondayCashItem(i.ItemId)) || cargo.Any(i=>MondayCashItem(i.ItemId))))return(null,0);
+  if(CrossedInventoryReset(transferStarted,DateTimeOffset.UtcNow,bag,cargo) ||
+     CrossedBagExpiry(expected,transferStarted,bag))return(null,0);
   return(state,targetSlot);
  }
 }
 public static partial class Packets {
- public static byte[] PersonalCargo13(CharRow row){var items=CharStore.GetPersonalCargo(row);var data=new List<byte>{2};Wire.PutU16(data,CharStore.GetCargoCapacity(row));Wire.PutU16(data,(ushort)items.Count);
+ public static byte[] PersonalCargo13(CharRow row)
+ {
+  var items=CharStore.GetPersonalCargo(row);
+  // N13 金库为 5 字节头、每项 153 字节及一个零尾字节，不再逐项生成 N14 再跳过包头。
+  byte[] data=new byte[checked(5 + items.Count * 153 + 1)];
+  data[0]=2;
+  System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(1,2),CharStore.GetCargoCapacity(row));
+  System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(3,2),(ushort)items.Count);
+  // No item rows consume seals or durability. Keep the personal cargo trailer.
+  if(items.Count==0)return data;
   var seals=CharStore.GetUnsealed(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);var dur=CharStore.GetDurability(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);
-  foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(UpdateItem14(item.Slot,item.ItemId,item.Count,seals,dur).Skip(3));data.Add(0);return data.ToArray();}
+  int offset=5;
+  foreach(var item in items.OrderBy(i=>i.Slot))
+  {
+   FillInventoryRow153(data.AsSpan(offset,153),item.Slot,item.ItemId,item.Count,seals,dur);
+   offset+=153;
+  }
+  return data;
+ }
 }

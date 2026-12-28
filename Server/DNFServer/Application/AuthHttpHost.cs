@@ -34,41 +34,24 @@ public sealed class AuthHttpHost
 	}
 
 	// Bind synchronously. Do not mark the server ready while another app owns the login port.
-	public Task RunAsync(CancellationToken ct)
+	public Task RunAsync(CancellationToken ct, Action? cancelHost = null)
 	{
 		_listener = new TcpListener(IPAddress.Loopback, Port);
 		_listener.Start();
 		_log.Write($"auth-http listening {_listener.LocalEndpoint}");
-		return AcceptAsync(ct);
+		return AcceptAsync(ct, cancelHost);
 	}
 
-	private async Task AcceptAsync(CancellationToken ct)
+	private async Task AcceptAsync(CancellationToken ct, Action? cancelHost)
 	{
-		var connections = new ConnectionTasks(_log, "auth-http", ct);
 		try
 		{
-			while (!ct.IsCancellationRequested)
-			{
-				TcpClient client;
-				try
-				{
-					client = await _listener.AcceptTcpClientAsync(ct);
-				}
-				catch (OperationCanceledException)
-				{
-					break;
-				}
-				catch (ObjectDisposedException)
-				{
-					break;
-				}
-				connections.Track(HandleAsync(client, ct));
-			}
-			await connections.DrainAsync();
+			await ConnectionTasks.ListenAsync(_listener!, _log, "auth-http", ct, HandleAsync, cancelHost);
 		}
 		catch (Exception ex4)
 		{
 			_log.Write("DIAG auth-http loop error: " + ex4.Message);
+			throw;
 		}
 		finally
 		{

@@ -9,7 +9,7 @@ public sealed partial class GameServer
     // Ordinary scenario routes have an explicit target (or their original
     // boss). Dedicated runs, tutorials and raids own separate settlement rules.
     private static bool IsOrdinaryStory(GameSession s) =>
-        DaybreakCard.OnRoute(s) || Ekern.OnRoute(s) || LukeNormal.OnRoute(s) ||
+        TimeRifts.OnRoute(s) || DaybreakCard.OnRoute(s) || Ekern.OnRoute(s) || LukeNormal.OnRoute(s) ||
         s.ActiveDungeonRoute is { Quest: > 0 } route && route.Quest == s.SirocoChainQuest &&
         route.Dungeon == s.DungeonId && s.SpecialRunKind == 0 && s.SoulTournament == null &&
         s.GrowthRun == null && s.AccelerationRun == null && s.MiangRun == null && s.Hope == null &&
@@ -17,17 +17,29 @@ public sealed partial class GameServer
         s.DungeonId != CharStore.RevelationDungeon && !BladeSongDungeons.IsBladeSongDungeon(s.DungeonId) &&
         !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && SpecialDungeons.Find(s.DungeonId) == null;
 
+    // 只替已击杀且服务端已开启结算的引导场次补交 C46。途中撤退不走此处。
+    private bool PendingGuideClear(GameSession s)
+    {
+        if (!s.SettlementStarted || s.SettlementPublished || s.Phase!="Dungeon" ||
+            s.DungeonEnteredAt==default || s.SpecialRunKind!=0 || !CurrentPlayer(s)) return false;
+        if (WatcherDungeons.Handles(s.DungeonId)) return !WatcherGuestPending(s) && WatcherDungeons.Won(s);
+        if (s.DungeonId!=CharStore.WisdomDungeon || s.MapId!=s.WisdomBossMap ||
+            !Packets.IsWisdomBossMap(s.MapId) || !s.KilledByMap.TryGetValue(s.MapId,out var killed)) return false;
+        int count=Packets.RoomMonsterCount(s.MapId);
+        return count>0 && Packets.ClearedEnemyCount(s.MapId,killed)>=count;
+    }
+
     private bool PendingClearOnExit(GameSession s) =>
         s.SettlementStarted && !s.SettlementPublished &&
-        (s.Gathering?.Won(s)==true || s.ForestRun != null || s.GrowthRun != null || s.AccelerationRun != null || s.MiangRun != null ||
-         RubyFloor03.Find(s)?.Won(s)==true ||
+        (WeddingVoyageWon(s) || s.EmpireFight?.Won(s)==true || s.Gathering?.Won(s)==true || s.ForestRun != null || s.GrowthRun != null || s.AccelerationRun != null || s.MiangRun != null ||
+         PendingGuideClear(s) || RubyFloor03.Find(s)?.Won(s)==true ||
          s.Grief?.Won(s)==true ||
          s.Abaddon?.Won(s)==true ||
-         s.Expedition?.Won(s)==true ||
+         s.Expedition?.Won(s)==true || FieldChallengeCleared(s) ||
          s.Neo?.Won(s)==true && NeoUnlocked(s) ||
          s.DarkRun is {} dark && dark.Won(s) && DarkActive(s,dark) ||
          s.SanctuaryRun is {} sanctuary && sanctuary.Won(s) && SanctuaryOpen(sanctuary) ||
-         s.DungeonId is CharStore.RevelationDungeon or CharStore.HopeDungeon || ClearedPaidRaidRoom(s) ||
+         s.DungeonId is CharStore.RevelationDungeon or CharStore.HopeDungeon or WeeklyRift.Dungeon || ClearedPaidRaidRoom(s) ||
          (!_store.PostgresUp && IsOrdinaryStory(s) && s.Phase == "Dungeon" &&
           SirocoQuestChain.IsEndRoom(s.ActiveDungeonRoute!,s.MapId)));
 
@@ -98,7 +110,7 @@ public sealed partial class CharStore
             s.SettlementPublished || s.DungeonEnteredAt == default || s.SpecialRunKind != 0 ||
             s.Selected is not { } row || row.AccountId != s.Account ||
             s.ActiveDungeonRoute is not { } layout || layout.Quest != s.SirocoChainQuest ||
-            (layout.Quest == 0 && !DaybreakCard.Won(s) && !Ekern.Won(s) && !LukeNormal.Won(s)) ||
+            (layout.Quest == 0 && !TimeRifts.Won(s) && !DaybreakCard.Won(s) && !Ekern.Won(s) && !LukeNormal.Won(s)) ||
             s.DungeonId != layout.Dungeon || !SirocoQuestChain.IsEndRoom(layout,s.MapId) ||
             !StoryScene.EndConfirmed(s)) return null;
 

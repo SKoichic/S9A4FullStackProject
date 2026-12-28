@@ -7,20 +7,40 @@ public static class AwakeningProfiles {
  public sealed record Profile(int Job,int Branch,int Stage,int[][] Skills,int[] Selectable,uint[] Quests,int MinLevel,uint[][] Routes=null);
  private static readonly Lazy<Profile[]> Data=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("awakening-profiles.json")));return JsonSerializer.Deserialize<Profile[]>(file);});
  private static readonly Lazy<Dictionary<int,Dictionary<int,int[]>>> Caps=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("awakening-skill-caps.json")));return JsonSerializer.Deserialize<Dictionary<int,Dictionary<int,int[]>>>(file);});
- public static int? Maximum(int job,int branch,int stage,int skill)=>stage is >=1 and <=3&&branch is >=0 and <=5&&Caps.Value.TryGetValue(job,out var bySkill)&&bySkill.TryGetValue(skill,out var values)?values[(stage-1)*6+branch]:null;
- public static Profile Get(int job,int branch,int stage)=>Data.Value.SingleOrDefault(p=>p.Job==job&&p.Branch==branch&&p.Stage==stage);
- public static IEnumerable<int[]> SkillFloors(int job,byte grow)=>Data.Value.Where(p=>p.Job==job&&p.Branch==(grow&15)&&p.Stage<=(grow>>4)).SelectMany(p=>p.Skills);
+ public static int? Maximum(int job,int branch,int stage,int skill)=>stage is >=1 and <=3&&branch is >=0 and <=5&&ModCareers.Available(job,branch)&&Caps.Value.TryGetValue(job,out var bySkill)&&bySkill.TryGetValue(skill,out var values)?values[(stage-1)*6+branch]:null;
+ // 仅按固定的职业和分支分组。技能、可选项和路线仍读取原记录，组内保持原表顺序。
+ private static readonly Lazy<Dictionary<(int Job,int Branch),Profile[]>> ByBranch=new(()=>
+  Data.Value.GroupBy(p=>(p.Job,p.Branch)).ToDictionary(g=>g.Key,g=>g.ToArray()));
+ private static Profile[] Profiles(int job,int branch)=>
+  ModCareers.Available(job,branch) && ByBranch.Value.TryGetValue((job,branch),out var rows)?rows:Array.Empty<Profile>();
+ public static Profile Get(int job,int branch,int stage)=>Profiles(job,branch).SingleOrDefault(p=>p.Stage==stage);
+ public static IEnumerable<int[]> SkillFloors(int job,byte grow)=>Profiles(job,grow&15).Where(p=>p.Stage<=(grow>>4)).SelectMany(p=>p.Skills);
  public static int RequiredStage(int job,int branch,int skill) {
   // mage.chr grants these ranks again with the second awakening. Their
   // .skl files allow normal training at 10/20/20 before that free grant.
   if(job==3 && branch==1 && skill is 16 or 29 or 2) return 0;
-  var profiles=Data.Value.Where(p=>p.Job==job&&p.Branch==branch);
-  int stage=profiles.Where(p=>p.Skills.Any(s=>s[0]==skill)).Select(p=>p.Stage).DefaultIfEmpty(0).Min();
+  var profiles=Profiles(job,branch);
+  int? minimum=null;
+  foreach(var p in profiles)
+   foreach(var row in p.Skills)
+    if(row[0]==skill) {
+     minimum=minimum.HasValue?Math.Min(minimum.Value,p.Stage):p.Stage;
+     break;
+    }
+  int stage=minimum??0;
   foreach(var p in profiles)for(int i=0;i<p.Selectable.Length&&i<2;i++)if(p.Selectable[i]==skill&&skill>0)stage=stage==0?i+1:Math.Min(stage,i+1);
   return stage;
  }
  // Each terminal carries [awakening type]. Quest numbers are not chronological.
+ // 12313 grants the 6413 flag. The independent 6420..6423 chain follows it.
+ // Do not mark the unrelated epic predecessor 12301 as played.
+ private static readonly uint[] ThirdChain={CharStore.EnlightenmentQuest,6413,6420,6421,6422,6423};
  public static uint[] TicketRoute(CharRow row, Profile profile) {
+  if(profile?.Stage==3) {
+   if(!ThirdChain.ToHashSet().SetEquals(profile.Quests) || CharStore.GetCompletedQuests(row).Contains(6423u) ||
+      !QuestCatalog.CharacterEligible(row,6423)) return Array.Empty<uint>();
+   return (uint[])ThirdChain.Clone();
+  }
   if(profile?.Routes==null)return Array.Empty<uint>();
   var active=CharStore.GetAcceptedQuests(row).ToHashSet();
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
@@ -32,9 +52,16 @@ public static class AwakeningProfiles {
       .FirstOrDefault() ?? Array.Empty<uint>();
  }
  public static uint CompletedTerminal(CharRow row,Profile profile) {
+  if(profile?.Stage==3)return CharStore.GetCompletedQuests(row).Contains(6423u)?6423u:0u;
   if(profile?.Routes==null)return 0;
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
-  return profile.Routes.Where(r=>r.Length>0).Select(r=>r[^1]).FirstOrDefault(completed.Contains);
+  uint terminal=profile.Routes.Where(r=>r.Length>0).Select(r=>r[^1]).FirstOrDefault(completed.Contains);
+  // The two independent jobs can also awaken through Northmyre. Keep
+  // the ticket route first and only replay the actual first-stage quest.
+  if(terminal!=0 || profile.Stage!=1 || profile.Branch!=0 || row.Job!=profile.Job ||
+     row.Job is not (9 or 10) || CharStore.GetGrowType(row)!=0x10) return terminal;
+  uint story=row.Job==9 ? 3423u : 3424u;
+  return completed.Contains(story) && QuestCatalog.Awakening(story)==1 ? story : 0u;
  }
  public static readonly uint[][] SlotChains={new uint[]{674,649},new uint[]{675,650},new uint[]{2635,2636}};
 }

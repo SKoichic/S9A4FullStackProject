@@ -89,6 +89,11 @@ public sealed partial class GameServer
         s.CardRound=null;
         s.PlayerDead=false;
         s.Phase="DungeonSelect";
+#if CN100_SHORTCUTS
+        // The preview bypasses ordinary C16 dispatch. Retire the town view before
+        // the solo N9, keeping the formation for a full replay on town readiness.
+        if (s.CompanionGroup != null) await RemoveCompanionTownActorsAsync(s);
+#endif
 
         await SendAsync(stream,s,0,9,NativePartyInfo(s),"career-preview-party9");
         await SendAsync(stream,s,1,16,Packets.Ack(3,(byte)s.Selected.Id,(byte)(s.Selected.Id>>8)),"career-preview-accept16");

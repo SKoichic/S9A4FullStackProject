@@ -13,10 +13,10 @@ public sealed partial class CharStore
     // container stamps keep pre-existing unmarked stock intact on migration.
     private const string SpecialBagWeek="special_item_inventory_week";
     private const string SpecialCargoWeek="special_item_cargo_week";
-    internal static bool SpecialWeekly(long item) => item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
+    internal static bool SpecialWeekly(long item) => TimeRiftWeekly(item) || BastetWeekly(item) || item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
         or >=490019787 and <=490019789
         or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass
-        or 490017521 or 490017512 or 490017513 or 490023466
+        or 490017521 or 490017512 or 490017513 or 490023466 or 490013623 or 490707012
         or 10310974 or 10311013 or 10311014
         or >=10311017 and <=10311027 or 10311029 or 10311612 or >=10312085 and <=10312101
         or >=10318001 and <=10318003 or 10318061 or 10318063 or 10318064
@@ -32,7 +32,7 @@ public sealed partial class CharStore
         item == DaybreakExtra || HopeUseTicket(item) || ChesterTicket(item) || CrowDailyTicket(item) || item is
         10310974 or >=10318001 and <=10318003 or 10313049 or 10313951 or 10315111 or 490709257
         or 10319668 or 10319669 or 490709260;
-    internal static bool SpecialSingle(long item) => StoryVolume(item) || item is 490710163 or >=10306646 and <=10306648 or 490026420 or 490026291 or 490709062 or >=490708182 and <=490708184 or 10307551 or >=10314843 and <=10314847 or 10319264 or 10319265 or 10319319 or 10319320 or
+    internal static bool SpecialSingle(long item) => item==JoannGoldJar.Item || StoryVolume(item) || item is 490710163 or >=10306646 and <=10306648 or 490026420 or 490026291 or 490709062 or >=490708182 and <=490708184 or 10307551 or >=10314843 and <=10314847 or 10319264 or 10319265 or 10319319 or 10319320 or
         10310974 or >=10318001 and <=10318003 or 10319668 or 10319669 or
         10313049 or 10313050 or 10313950 or 10313951 or 10314965 or 10314966 or 10315110 or 10315111 or
         10311015 or 10311016 or 10311028 or 10312082 or 10312083 or 10312084 or
@@ -64,8 +64,10 @@ public sealed partial class CharStore
         item=ActivityResetCN.Effect(item);
         if(ChesterTicket(item))
         {
-            if(!RestoreWeeklyDaily(row,root,item,now))return null;
-            return CommitCharacterState(row,WithInventory(root.ToJsonString(),remaining));
+            if(!RestoreWeeklyDaily(row,root,item,now) ||
+               WriteDebitedInventory(row,root,remaining,now) is not {} dailyState ||
+               FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow))return null;
+            return CommitCharacterState(row,dailyState);
         }
         root=JsonNode.Parse(NormalizeDungeonCountsState(root.ToJsonString(),now,out var c))!.AsObject();
         switch(item)
@@ -133,6 +135,8 @@ public sealed partial class CharStore
                 break;
             default:return null;
         }
-        return CommitCharacterState(row,WithInventory(root.ToJsonString(),remaining));
+        if (WriteDebitedInventory(row,root,remaining,now) is not {} state ||
+            FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow)) return null;
+        return CommitCharacterState(row,state);
     }
 }

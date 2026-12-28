@@ -192,5 +192,22 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
         await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
     }
+
+    // 1.2 C778 技能窗口确认：仅确认本会话已提交的技能方案。
+    private async Task ConfirmSkillWindowAsync(Stream stream,GameSession s,byte[] body)
+    {
+        var pending=s.PendingSkillWindow;
+        s.PendingSkillWindow=null;
+        bool accepted=pending is {} plan && CurrentPlayer(s) && s.Selected is {} row &&
+            row.Id==plan.Character && CharStore.GetGrowType(row)==plan.Grow &&
+            CharStore.StyleIndex(row)==plan.Style && s.Phase==plan.Phase &&
+            (s.Phase=="Town" || s.Phase=="Dungeon" && s.SettlementPublished && !s.PlayerDead) &&
+            body.Length==28 && BitConverter.ToInt32(body.AsSpan(13))==row.Job &&
+            BitConverter.ToInt32(body.AsSpan(17))==(plan.Grow&15) &&
+            body[21]==0 && BitConverter.ToInt32(body.AsSpan(22))==0 &&
+            body[26]==plan.Mode && body[27]==0;
+        await SendAsync(stream,s,1,778,accepted?Packets.AckU32(0):Packets.Fail(19),
+            accepted?"skill-window-confirmed778":"skill-window-rejected778");
+    }
 }
 

@@ -2,6 +2,7 @@
 // Logical scene selection for 38.9.12.0. No graphics calls in this file.
 // Included both by the V1 client module and by the isolated renderer tests.
 #include <cstdint>
+#include <cmath>
 #include <climits>
 #include <algorithm>
 #include <string_view>
@@ -31,6 +32,12 @@ struct View {
     uintptr_t camera = 0, layout = 0;
     int rule = -1, topGap = 0;
     bool coveredLock = false;
+    bool scripted = false;
+    bool nativeZoom = false; // per-frame copy of the in-game preview, independent of script zoom
+    // A script owns the camera. Use the unmodified wide scene, including
+    // the original height when coming from a bottom-cropped room.
+    static constexpr Size OriginalScene() { return {original,600}; }
+    static constexpr int CenterX(int room,int ui) { return -(ui-room)/2; }
     Size Current() const { return {sceneW,sceneH}; }
     bool SameOutput(const View& v) const {
         return aspect == v.aspect && outputW == v.outputW && outputH == v.outputH &&
@@ -39,7 +46,7 @@ struct View {
     bool SameFrame(const View& v) const {
         return SameOutput(v) && Current()==v.Current() && roomW == v.roomW &&
             room == v.room && camera == v.camera && layout == v.layout &&
-            place == v.place && rule==v.rule && Desired()==v.Desired();
+            place == v.place && rule==v.rule && scripted==v.scripted && nativeZoom==v.nativeZoom && Desired()==v.Desired();
     }
     bool Supported() const {
         const int basis = aspect == 1 ? 1067 : aspect == 2 ? 960 : 0;
@@ -52,16 +59,10 @@ struct View {
         return error >= -3 * denominator && error <= 3 * denominator;
     }
     Size Desired() const {
-        // Shared room variants with matching side layers are centered.
-        if ((place==Place::Seria && roomW==896) || (coveredLock && roomW>=uiW)) return {uiW,600};
-        auto result=Fit(art,roomW,uiW,outputW,outputH);
-        // Where the floor cannot move, the native bottom-aligned projection
-        // can discard just the uncovered rows. Never shrink UI or alter Y.
-        if (topGap>0 && outputH>0) {
-            const int w=int(int64_t(result.h-topGap)*outputW/outputH);
-            result.w=(std::min)(result.w,(std::max)(original,w));
-        }
-        return result;
+        // The user selects a projection, not a maximum. All ordinary maps
+        // share one MAIN size. Terrain limits affect the camera and artwork.
+        if (scripted || nativeZoom) return OriginalScene();
+        return {uiW,600};
     }
 };
 
@@ -74,6 +75,15 @@ struct Controller {
 
     void Wait() { confirmations = 0; }
 
+    // The host ticks at about 12 ms. Request the next distinct frame while
+    // validating a transition. Inspect the room even at a steady resolution.
+    unsigned SampleDelay(const View& v,bool town) const {
+        if (disabled) return 100;
+        if (confirmations && confirmations<3) return 12;
+        if (town || v.scripted || owned.scripted) return 32;
+        return 32;
+    }
+
     // All reads and the whole transition take place between frames. Only
     // accept the native 850x600 or the last pair this instance actually set.
     template<class Renderer>
@@ -84,7 +94,15 @@ struct Controller {
         lastFrame = frame;
         if (!v.Supported() || !v.room || v.roomW <= 0 || v.roomW > 1000000 ||
             (v.Current()!=Size{original,600} && (v.Current()!=owned.Current() || !v.SameOutput(owned))) ||
-            v.Current()==v.Desired()) {
+            (v.scripted && (!v.camera || !v.layout))) {
+            Wait();
+            return Result::None;
+        }
+        if (v.Current()==v.Desired()) {
+            // Rooms can share a width. Keep the most recently recognized
+            // owner for the next handoff, never claim a native resolution.
+            if (v.Current()==owned.Current() && v.SameOutput(owned) &&
+                (v.scripted || (v.rule>=0 && v.place!=Place::Other))) owned=v;
             Wait();
             return Result::None;
         }
@@ -95,17 +113,19 @@ struct Controller {
         }
         if (confirmations < 3) ++confirmations;
         const auto target = v.Desired();
-        // Never hold a wider room's frame over an already-loaded narrow map
-        // for the full expansion cooldown.
-        const bool closing = v.roomW >= 800 && v.roomW < v.sceneW && target.w<=v.roomW;
-        // A different validated rule plus a different room or layout identifies
-        // a transition even if the engine reused the room object. Keep the
-        // same-room cooldown on output changes or unrecognized scenes.
+        // Ordinary room changes never shrink MAIN. Preserve the script
+        // handoff and the display/device transition debounce.
         const bool handoff = owned.rule >= 0 && v.rule >= 0 && owned.rule != v.rule &&
             v.place != Place::Other && owned.place != Place::Other && v.SameOutput(owned) &&
             (v.room != owned.room || v.layout != owned.layout);
-        if (confirmations < (closing ? 2u : 3u) ||
-            (lastChange && now-lastChange < (closing || handoff ? 150u : 1200u))) return Result::None;
+        const bool sceneChange = owned.scripted!=v.scripted && v.SameOutput(owned) &&
+            (v.scripted || (v.camera && v.layout && v.place!=Place::Other && v.rule>=0));
+        // Switching the user's projection does not require changing rooms. Retain
+        // debounce on device transitions. Coalesce fast clicks before reallocating.
+        const bool toggle = !v.scripted && v.SameOutput(owned) && owned.nativeZoom!=v.nativeZoom;
+        const unsigned delay=toggle?70u:(handoff || sceneChange ? 150u : 1200u);
+        if (confirmations < ((toggle || v.scripted) ? 2u : 3u) ||
+            (lastChange && now-lastChange<delay)) return Result::None;
         if (!renderer.Ready(v)) { Wait(); return Result::None; }
         Wait();
         lastChange = now;

@@ -16,6 +16,10 @@ internal static partial class FixedSkillLevels
             branch < FirstAwakening[job].Length ? FirstAwakening[job][branch] : 0;
     }
 
+    internal static int Second(int job, byte grow) =>
+        (grow & 15)==5 && (grow >> 4) is 2 or 3 && ModCareers.Available(job,5)
+            ? job switch { 5=>437,14=>313,_=>0 } : 0;
+
     internal static int Rank(int skill, int learned, int awakening, int level, bool contract)
     {
         if (learned <= 0) return 0;
@@ -31,15 +35,21 @@ public sealed partial class CharStore
     internal Dictionary<int,(int Level,int Slot)> DisplaySkills(CharRow row)
     {
         var skills = GetSkills(row);
-        int awakening = FixedSkillLevels.Awakening(row.Job,GetGrowType(row));
+        byte grow=GetGrowType(row);
+        int awakening = FixedSkillLevels.Awakening(row.Job,grow);
         if (skills.TryGetValue(FixedSkillLevels.BasicAttack,out var basic))
             skills[FixedSkillLevels.BasicAttack] =
                 (FixedSkillLevels.Rank(FixedSkillLevels.BasicAttack,basic.Level,awakening,row.Level,false),basic.Slot);
-        if (awakening > 0 && skills.TryGetValue(awakening,out var first))
+        int second = FixedSkillLevels.Second(row.Job,grow);
+        if (awakening>0 && skills.ContainsKey(awakening) ||
+            second>0 && row.Level>=85 && skills.ContainsKey(second))
         {
             bool contract = PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27) >
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            skills[awakening] = (FixedSkillLevels.Rank(awakening,first.Level,awakening,row.Level,contract),first.Slot);
+            if (awakening>0 && skills.TryGetValue(awakening,out var first))
+                skills[awakening]=(FixedSkillLevels.Rank(awakening,first.Level,awakening,row.Level,contract),first.Slot);
+            if (second>0 && row.Level>=85 && skills.TryGetValue(second,out var ultimate) && ultimate.Level>0)
+                skills[second]=(1+(Math.Min(100,row.Level)+(contract?5:0)-85)/5,ultimate.Slot);
         }
         return skills;
     }

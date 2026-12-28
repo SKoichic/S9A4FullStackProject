@@ -22,15 +22,17 @@ public sealed partial class CharStore {
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
      FusionPart? Fusion=null,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-     uint TitleRoll=0,
-     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-     ushort TitleTable=0,
-     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-     ushort TitleOption=0);
+     uint TitleEnchant=0)
+ {
+     // B 兼容：1.2 将称号珠表号与序号打包为 TitleEnchant，展开为旧字段供 A 对齐代码读取。
+     public ushort TitleTable => (ushort)TitleEnchant;
+     public ushort TitleOption => (ushort)(TitleEnchant >> 16);
+ }
+
+ public static Dictionary<int,CraftState> GetItemEnchant(CharRow row) => GetCraftState(row);
 
  public sealed record FusionPart(uint Item, CraftState? Source, int? Durability, string? Unsealed, string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
- public static Dictionary<int,CraftState> GetItemEnchant(CharRow row) => GetCraftState(row);
  private static string WithCraftState(string state,Dictionary<int,CraftState> values){var root=JsonNode.Parse(state)!.AsObject();root["equipment_craft"]=JsonSerializer.SerializeToNode(values);return root.ToJsonString();}
  private static string ForgetMissingCraft(string state,List<(int Slot,long ItemId,long Count)> inv){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);foreach(var key in all.Keys.Where(k=>k<65536&&!inv.Any(i=>i.Slot==k&&i.ItemId==all[k].Item)).ToArray())all.Remove(key);return WithCraftState(state,all);}
  private static string MoveCraftRecords(string state,int src,int dst,bool swap){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);all.TryGetValue(src,out var a);all.TryGetValue(dst,out var b);all.Remove(src);all.Remove(dst);if(a!=null)all[dst]=a;if(swap&&b!=null)all[src]=b;state=WithCraftState(state,all);var ca=GetChangeAbility(row);ca.TryGetValue(src,out var caA);ca.TryGetValue(dst,out var caB);if(caA!=null||caB!=null){state=WithoutChangeAbility(WithoutChangeAbility(state,src),dst);if(caA!=null)state=WithChangeAbility(state,dst,caA.Item,caA.Packed);if(swap&&caB!=null)state=WithChangeAbility(state,src,caB.Item,caB.Packed);}return state;}
@@ -39,9 +41,9 @@ public sealed partial class CharStore {
 
  private static bool CraftBagRow(CharRow row, JsonObject root, CraftBag inv, int slot, long item)
  {
-  if (slot < 3 || item <= 0 || LockedForCraft(root,slot) ||
-      inv.Count(i => i.Slot == slot) != 1 || !inv.Any(i => i.Slot == slot && i.ItemId == item && i.Count > 0))
-   return false;
+  if (slot < 3 || item <= 0 || LockedForCraft(root,slot)) return false;
+  int index = FindUniqueBagSlot(inv,slot);
+  if (index < 0 || inv[index].ItemId != item || inv[index].Count <= 0) return false;
   if (AllowedBagPosition(row,item,slot)) return true;
   // An older save may still have a crystal in its original consumables tab.
   return item == 3242 && (slot is >= 3 and <= 8 || slot >= 65 && slot <= 96+GetExpansionExtraSlots(row));
@@ -49,7 +51,7 @@ public sealed partial class CharStore {
 
  // Keep other items' metadata intact. On destruction remove only the actual
  // bag or worn instance, including pre-migration durability and seal records.
- private CharRow SaveUpgrade(CharRow row, JsonObject root, CraftBag inv, int key,
+ private CharRow SaveUpgrade(CharRow row, JsonObject root, CraftBag inv, DateTimeOffset started, int key,
      CraftState next, bool destroyed = false, int cost = 0, bool creditTitle = false, int passType = -1)
  {
   var equipment = GetEquipment(row).ToList();
@@ -95,7 +97,8 @@ public sealed partial class CharStore {
   if (destroyed && key >= 65536) state = WithEquipment(state,equipment);
   if (cost > 0) state = WithGold(state,gold-cost);
   state = WriteReceivedItems(row,state,inv);
-  if (state == null) return null;
+  // A matching reread alone cannot detect an expired voucher given a fresh stamp.
+  if (state == null || CrossedBagExpiry(row,started,inv)) return null;
   var planned = row with { StateJson = state };
   var saved = GetCraftState(planned).GetValueOrDefault(key);
   if (GetGold(planned) != gold-cost ||
@@ -106,19 +109,25 @@ public sealed partial class CharStore {
   return CommitWithPassFact(row,passType,1,()=>CommitCharacterState(row,state));
  }
 
- internal static bool GoldAmplificationBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
+ // Preserve the existing five books' selection and stacking rules.
+ private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
+ internal static bool GoldAmplificationBook(long item) => LegacyGoldBook(item) ||
+     item is 10319311 or 490020111 or 490710361;
 
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice)
  {
   var cfg=EquipmentCraftCatalog.Data.Value;
-  if(expected==null || action>1 || !WeaponCraftCN.AllowAmp(expected,targetItem))return null;
-  // The event gold books use the same targeted choice and have their
-  // own [amplification random value] table, not a fixed-level coupon.
+  if(expected==null || action>2 || !WeaponCraftCN.AllowAmp(expected,targetItem))return null;
+  // Only [random invest upgrade option] books may use the extended request.
+  // Keep the pre-existing short requests restricted to their original items.
   bool goldBook=GoldAmplificationBook(bookItem);
+  if(action==2 ? !goldBook : goldBook && !LegacyGoldBook(bookItem))return null;
+  if(bookItem==10319311 && !MonthlyMachineCurrent(expected))return null;
   int[] rule;
   if(goldBook)rule=new int[]{action,5,1,99};
   else if(!cfg.Books.TryGetValue(bookItem,out rule) || action!=rule[0])return null;
   var root=JsonNode.Parse(expected.StateJson)!.AsObject();
+  var started=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);
   if(targetSlot==bookSlot || !CraftBagRow(expected,root,inv,targetSlot,targetItem) ||
      !CraftBagRow(expected,root,inv,bookSlot,bookItem) ||
@@ -127,7 +136,8 @@ public sealed partial class CharStore {
   var old=GetCraftState(expected).GetValueOrDefault(targetSlot)??new CraftState(targetItem);
   if(old.Item!=targetItem || old.GrowthUntil!=0 || old.Upgrade<0 ||
      action==0&&(old.Type!=0||(!goldBook&&old.Upgrade!=0)) ||
-     action==1&&(old.Type is <1 or >4 || old.Upgrade<0 || old.Upgrade>rule[3]))return null;
+     action==1&&(old.Type is <1 or >4 || old.Upgrade<0 || old.Upgrade>rule[3]) ||
+     action==2&&(old.Type is <0 or >4 || old.Upgrade>rule[3]))return null;
   int type=rule[1]==5?choice:rule[1]==6?System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,5):rule[1];
   if(type is <1 or >4 || type==old.Type || rule[1] is >=1 and <=4 && choice!=0 && choice!=type)return null;
   if(rule[2]<=0 || !ConsumeCraft(inv,bookSlot,bookItem,rule[2]))return null;
@@ -135,18 +145,23 @@ public sealed partial class CharStore {
   if(goldBook)
   {
    int draw=System.Security.Cryptography.RandomNumberGenerator.GetInt32(100);
-   // 490710306 [amplification random value] is not the regular golden book.
-   int grade=bookItem==490710306 ? draw switch{<45=>9,<90=>10,<98=>11,_=>12}
-                                 : draw switch{<40=>3,<70=>4,<90=>5,_=>6};
+   // [amplification random value] is defined per item, even for identical names.
+   int grade=bookItem switch
+   {
+    490710306 => draw switch{<45=>9,<90=>10,<98=>11,_=>12},
+    10319311 or 490020111 => draw switch{<50=>3,<80=>4,<95=>5,_=>6},
+    _ => draw switch{<40=>3,<70=>4,<90=>5,_=>6}
+   };
    next=next with{Upgrade=grade};
   }
-  var row=SaveUpgrade(expected,root,inv,targetSlot,next);
+  var row=SaveUpgrade(expected,root,inv,started,targetSlot,next);
   return row==null?null:new(row,bookSlot,inv.Where(i=>i.Slot==bookSlot).Sum(i=>i.Count),targetSlot,next);
  }
 
  public CraftOutcome PurifyEquipment(CharRow expected,int targetSlot,uint targetItem,int materialSlot)
  {
   if(expected==null || targetSlot==materialSlot)return null;
+  var started=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);
   var root=JsonNode.Parse(expected.StateJson)!.AsObject();
   var material=inv.FirstOrDefault(i=>i.Slot==materialSlot);
@@ -162,7 +177,7 @@ public sealed partial class CharStore {
      count<=0 || !ConsumeCraft(inv,materialSlot,material.ItemId,count))return null;
   // The removal scroll destroys the aura. A purifying book exposes its underlying type.
   var next=remove ? old with{Type=0,Value=0} : old with{Type=old.Type&127};
-  var row=SaveUpgrade(expected,root,inv,targetSlot,next);
+  var row=SaveUpgrade(expected,root,inv,started,targetSlot,next);
   return row==null?null:new(row,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next);
  }
 
@@ -176,6 +191,7 @@ public sealed partial class CharStore {
   if (expected == null || list is not (0 or 3) || ticketSlot < 3 ||
       !WeaponCraftCN.AllowUpgrade(expected,targetItem)) return null;
   var root=JsonNode.Parse(expected.StateJson)!.AsObject();
+  var started=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);
   var source=inv.FirstOrDefault(i=>i.Slot==ticketSlot);
   if (source.ItemId==490710148 && !MonthlyMachineCurrent(expected) ||
@@ -205,20 +221,50 @@ public sealed partial class CharStore {
   var next=success ? old with {Upgrade=ticket.Target,
       Reinforce11=ticket.Target>=11?0:old.Reinforce11,
       Reinforce12=ticket.Target>=12?0:old.Reinforce12} : old;
-  var saved=SaveUpgrade(expected,root,inv,key,next);
+  var saved=SaveUpgrade(expected,root,inv,started,key,next);
   if (saved==null) return null;
   return new(saved,ticketSlot,source.Count-1,targetSlot,next,(byte)old.Upgrade,success?(byte)0:(byte)1,new());
  }
 
  // These portable items waive crystal and gold costs only. The selected
  // equipment still uses the ordinary amplification failure and return table.
- internal static bool PortableAmplifier(long item) => item is 490020771 or 490021326 or 490023466 or 490023512 or 490025667 or 490025776 or 490026228 or 490026298 or 490710152 or 490710162 or 490710299 or 490710877 or 490711027;
+ internal static bool PortableAmplifier(long item) => Amplifier100.Get(item).Available;
+
+ internal static string AmplifierRejection(CharRow row,byte list,int targetSlot,uint item,int materialSlot,long source,int protection)
+ {
+  const string generic="请重新放入装备和增幅器，并确认背包有空位";
+  var limit=Amplifier100.Get(source);
+  if(!limit.Available || list is not (0 or 3))return generic;
+  var root=JsonNode.Parse(row.StateJson)!.AsObject();
+  var inv=GetInventory(row);
+  if(!CraftBagRow(row,root,inv,materialSlot,source))return "增幅器已锁定、过期或位置发生变化";
+  int part=WornSlotForEquipment(item);
+  if(part is <11 or 17 or >24)return "请选择可以增幅的装备";
+  int key=list==3?65536+part:targetSlot;
+  if(list==3 ? (ActorSlotForEquipSlot(part)!=targetSlot ||
+      !GetEquipment(row).Any(e=>e.EquipSlot==part && e.ItemId==item))
+      : !inv.Any(e=>e.Slot==targetSlot && e.ItemId==item && e.Count==1))return generic;
+  if(LockedForCraft(root,key))return "请先解除装备锁定";
+  int level=EquipmentMetadata.Level(item);
+  if(level<1 || !WeaponCraftCN.AllowAmp(row,item) || PcRoomRental.IsRental(item))
+      return "该装备或当前角色不满足增幅条件";
+  if(level<limit.Low || level>limit.High)
+      return $"这件装备是 Lv{level}，此增幅器适用装备 Lv{limit.Low} 至 Lv{limit.High}";
+  var state=GetCraftState(row).GetValueOrDefault(key);
+  if(state==null || state.Item!=item || state.Type==0)return "请先给这件装备赋予异次元属性";
+  if(state.Type is >=129 and <=132)return "请先净化装备的异界气息";
+  if(state.Type is <1 or >4 || state.GrowthUntil!=0)return "当前装备状态不支持增幅";
+  if(!limit.Accepts(level,state.Upgrade))
+      return $"装备当前 +{state.Upgrade}，此增幅器适用于 +{limit.From} 至 +{limit.Through}";
+  return protection>=0?"请检查保护券及其适用的增幅阶段":generic;
+ }
 
  public CraftOutcome AmplifyEquipment(CharRow expected,byte method,byte list,int targetSlot,uint targetItem,int materialSlot,int protectionSlot=-1)
  {
   if(expected==null || method!=1 || list is not (0 or 3) || materialSlot < -1 ||
      !WeaponCraftCN.AllowAmp(expected,targetItem))return null;
   var root=JsonNode.Parse(expected.StateJson)!.AsObject();
+  var started=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);
   int slot=WornSlotForEquipment(targetItem);
   if(slot is <11 or 17 or >24)return null;
@@ -266,18 +312,19 @@ public sealed partial class CharStore {
    var rule=cfg.Rows[old.Upgrade];
    if(PortableAmplifier(material.ItemId))
    {
-    if(material.ItemId==490710162 && !WeeklyMachineCurrent(expected))return null;
-    int minLevel=material.ItemId is 490710152 or 490710162 or 490710299 or 490710877 or 490711027 ? 55 : 1;
-    int maxUpgrade=material.ItemId==490023466?6:30;
-    if(materialSlot<3 || level<minLevel || level>100 || rarity is <0 or >=8 ||
-       old.Upgrade>maxUpgrade || !ConsumeCraft(inv,materialSlot,material.ItemId,1))return null;
+    var limits=Amplifier100.Get(material.ItemId);
+    if((MondayCashItem(material.ItemId) && !WeeklyMachineCurrent(expected)) ||
+       (MonthlyCashItem(material.ItemId) && !MonthlyMachineCurrent(expected)))return null;
+    if(materialSlot<3 || !limits.Accepts(level,old.Upgrade) || rarity is <0 or >=8 ||
+       PcRoomRental.IsRental(targetItem) || !ConsumeCraft(inv,materialSlot,material.ItemId,1))return null;
    }
    else
    {
     int actor=ActorSlotForEquipSlot(slot);
     int typeIndex=slot==24?0:actor-(actor>24?13:12);
     bool high=level>=96;
-    int costIndex=high?level-96:(RepairCatalog.Rule((int)targetItem)?.Grade??-1);
+    // Accessories and special gear can have a PVF grade but no durability.
+    int costIndex=high?level-96:(RepairCatalog.Rule((int)targetItem)?.Grade??WeaponCraftCN.UpgradeGrade(targetItem));
     var costs=high?cfg.Cost100:cfg.Cost;
     if(costIndex<0 || costIndex>=costs.Length || typeIndex<0 ||
        typeIndex>=cfg.Type.Length || rarity is <0 or >=8)return null;
@@ -336,7 +383,7 @@ public sealed partial class CharStore {
   }
   var next=old with{Upgrade=nextLevel};
   bool credit=!ticketUse && result==0 && nextLevel>=10 && nextLevel>old.Upgrade && rarity is 2 or 3 or 4 or 6 or 7;
-  var saved=SaveUpgrade(expected,root,inv,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38);
+  var saved=SaveUpgrade(expected,root,inv,started,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38);
   if(saved==null)return null;
   long remaining=inv.Where(i=>i.Slot==materialSlot && i.ItemId==material.ItemId).Sum(i=>i.Count);
   return new(saved,materialSlot,remaining,targetSlot,next,(byte)old.Upgrade,result,returns);

@@ -135,6 +135,29 @@ public static class JadeInventory
         return total;
     }
 
+    // Storage, GM tools, pools, synthesis and power use local PVF ordinals.
+    // The client instead dispatches one shared enum for real and virtual jades.
+    // Convert a copy only at the wire boundary. A compass uses the same raw
+    // offsets for an unrelated table and must never pass through that mapping.
+    internal static byte[] ClientRow(long item,byte[] raw)
+    {
+        var copy=(byte[])raw.Clone();
+        if (copy.Length!=153 || BitConverter.ToUInt32(copy,2)!=item ||
+            MiangCatalog.Current.FindOdd(item) is not {} odd) return copy;
+        var data=MiangCatalog.Current.Data;
+        var defs=odd.Real ? data.RealOddOptions : data.VirtualOddOptions;
+        for (int i=0;i<4;i++)
+        {
+            int id=copy[128+i];
+            if (id==0) continue;
+            byte type=id<=defs.Length && defs[id-1].Id==id
+                ? JadeOptionCN.WireType(defs[id-1].Name) : (byte)0;
+            copy[128+i]=type;
+            if (type==0) copy[132+i]=0;
+        }
+        return copy;
+    }
+
     public static byte[] Bag(CharRow row)
     {
         using var ms = new MemoryStream();
@@ -144,7 +167,7 @@ public static class JadeInventory
         w.Write((ushort)items.Count);
         foreach (var i in items.OrderBy(i => i.Slot))
         {
-            var raw = (byte[])Validate(i.ItemId, i.Raw).Clone();
+            var raw = ClientRow(i.ItemId,Validate(i.ItemId,i.Raw));
             BitConverter.GetBytes((ushort)i.Slot).CopyTo(raw, 0);
             w.Write(raw);
         }
@@ -171,7 +194,7 @@ public static class JadeInventory
     public static void AuctionFields(byte[] record, byte[] raw)
     {
         // Native 208-byte record item begins+0x19; its odd block is item+0x7a (12 bytes).
-        raw.AsSpan(128, 12).CopyTo(record.AsSpan(0x19 + 0x7a));
+        ClientRow(BitConverter.ToUInt32(raw,2),raw).AsSpan(128, 12).CopyTo(record.AsSpan(0x19 + 0x7a));
         record[0x19 + 6] = raw[10];
         raw.AsSpan(11, 2).CopyTo(record.AsSpan(0x19 + 0xb));
     }

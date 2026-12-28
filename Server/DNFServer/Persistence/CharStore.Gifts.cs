@@ -13,9 +13,22 @@ public sealed partial class CharStore
         return row with {StateJson=StampJarContents(row,plan,state) ??
             throw new System.IO.InvalidDataException("引导石的来源或期限已变更。")};
     }
-    public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
+    public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan) =>
+        CommitGift(expected,plan,DateTimeOffset.UtcNow);
+
+    internal CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan,DateTimeOffset openedAt)
     {
-        string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars);
+        string state=WithInventory(expected.StateJson,plan.Inventory);
+        if (ReferenceEquals(state,expected.StateJson)) return null;
+        if (plan.NewAvatarSlots.Count!=0)
+        {
+            var originals=GetAvatarInventory(expected);
+            if (!AvatarRowsIntact(expected,"avatar_inventory",originals.Count,6) ||
+                plan.Avatars.Count!=originals.Count+plan.NewAvatarSlots.Count ||
+                plan.Avatars.Select(a=>a.Slot).Distinct().Count()!=plan.Avatars.Count ||
+                originals.Except(plan.Avatars).Any()) return null;
+            state=WithAvatarInventory(state,plan.Avatars);
+        }
         state=PetInventory.Write(state,plan.Pets);
         state=StampJarContents(expected,plan,state);
         if (state==null) return null;
@@ -23,6 +36,10 @@ public sealed partial class CharStore
         var invClean=plan.Inventory;
         var compasses=plan.Rewards.Where(r=>JadeInventory.IsCompass(r.Item)).ToArray();
         var jades=plan.Rewards.Where(r=>JadeInventory.IsJade(r.Item)).ToArray();
+        bool adventureBox=PalaceGifts.AdventureBox(plan.Source);
+        if(adventureBox && (plan.OpenCount is <1 or >100 || jades.Length!=plan.OpenCount ||
+            jades.Length!=plan.Rewards.Count || jades.Any(r=>r.Count!=1 || !PalaceGifts.AdventureJade(r.Item))))
+            return null;
         if(compasses.Length!=0 || jades.Length!=0)
         {
             if(!previous.Any(p=>p.Slot==plan.Slot && p.ItemId==plan.Source && p.Count>=plan.OpenCount) ||
@@ -52,6 +69,7 @@ public sealed partial class CharStore
                     int slot=JadeInventory.FreeSlot(list47);
                     if(slot<0)return null;
                     var raw=JadeInventory.Create(reward.Item,1);
+                    if(adventureBox && !MiangCatalog.Current.CompleteOdd(raw))return null;
                     BitConverter.GetBytes((ushort)slot).CopyTo(raw,0);
                     list47.Add(new(slot,reward.Item,raw));
                 }
@@ -59,7 +77,7 @@ public sealed partial class CharStore
             if(jades.Length>0)state=JadeInventory.WriteState(state,list47);
         }
         state=WriteReceivedItems(expected,state,invClean);
-        if(state==null)return null;
+        if(state==null || CrossedBagExpiry(expected,openedAt,invClean))return null;
         // Generated from native gift definitions. A new copy in another slot
         // gets its own roll even if the character already owns the same gear.
         if (GiftCatalog.AutoOpenSeal(plan.Source))
@@ -78,9 +96,13 @@ public sealed partial class CharStore
             var seals=GetUnsealed(expected with {StateJson=state});
             if (received.Any(p=>!seals.ContainsKey(p.Slot))) return null;
         }
-        if ((DailyShopItem(plan.Source) || MonthlyCashItem(plan.Source) || MondayCashItem(plan.Source) || SpecialWeekly(plan.Source) || VoucherDays(plan.Source)>0) && !previous.Any(p=>p.Slot==plan.Slot && p.ItemId==plan.Source && p.Count>=plan.OpenCount))
+        if ((DailyShopItem(plan.Source) || MonthlyCashItem(plan.Source) || MondayCashItem(plan.Source) ||
+            SpecialWeekly(plan.Source) || RaidWeeklyItem(plan.Source) || VoucherDays(plan.Source)>0) && !previous.Any(p=>p.Slot==plan.Slot && p.ItemId==plan.Source && p.Count>=plan.OpenCount))
             return null;
         if (EpicPieceCN.SelectBox(plan.Source))return DepositCatalogGift(expected,plan,state);
+        var rule=GiftCatalog.EquipmentChoice(plan.Source);
+        if (rule!=GiftCatalog.ChoiceRule.None && (state=ApplyNativeChoice(expected,plan,state,rule))==null)
+            return null;
         if (AssaultExchange.BoundGift(plan.Source) && (state=MarkAssaultGift(expected,plan,state))==null)return null;
         if(GiftCatalog.RestrictedChoiceBox(plan.Source))
         {

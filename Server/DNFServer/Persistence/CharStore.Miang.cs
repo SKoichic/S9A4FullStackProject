@@ -186,6 +186,12 @@ public sealed partial class CharStore
         string json=row.StateJson;
         if(cost.Count>0)
         {
+            // C1783/C1784 submit an actual material slot (00C933D7,
+            // 00C92D7D). A changed slot must not silently charge a new stack.
+            // When the submitted stack is valid, other unlocked stacks can
+            // still complete the same payment.
+            if(!inv.Any(i=>i.Slot==preferred && i.ItemId==cost.Material) ||
+               !PalaceSource(row,preferred,cost.Material)){err=2;return null;}
             var debit=new List<(uint,int,long,long)>();
             long need=cost.Count;
             foreach(var p in inv.Where(i=>i.ItemId==cost.Material).OrderByDescending(i=>i.Slot==preferred).ThenBy(i=>i.Slot))
@@ -224,7 +230,7 @@ public sealed partial class CharStore
         var itemA = jades.FirstOrDefault(i => i.Slot == slotA);
         var itemB = jades.FirstOrDefault(i => i.Slot == slotB);
         if (itemA==null || itemB==null || !ValidJadeItem(itemA) || !ValidJadeItem(itemB) ||
-            jades.Select(i=>i.Slot).Distinct().Count()!=jades.Count || (idA != 0 && itemA.ItemId != idA) || (idB != 0 && itemB.ItemId != idB))
+            jades.Select(i=>i.Slot).Distinct().Count()!=jades.Count || itemA.ItemId != idA || itemB.ItemId != idB)
             return new(null, 4, -1, 0);
 
         var oddA = cat.FindOdd(itemA.ItemId);
@@ -337,7 +343,7 @@ public sealed partial class CharStore
         var jades = JadeInventory.Read(expected);
         var target = jades.FirstOrDefault(i => i.Slot == slot);
         if (target==null || !ValidJadeItem(target) || jades.Select(i=>i.Slot).Distinct().Count()!=jades.Count ||
-            (itemId != 0 && target.ItemId != itemId)) return new(null, 4, -1, 0);
+            target.ItemId != itemId) return new(null, 4, -1, 0);
         var odd = cat.FindOdd(target.ItemId);
         if (odd == null || odd.Attach != "sealing" || target.Raw[13] != 0) return new(null, 4, -1, 0);
 

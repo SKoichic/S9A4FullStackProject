@@ -6,6 +6,8 @@
     <Compile Remove="PvfCode\Services\PvfNkpi\NewNkpiStringPool.cs" />
     <Compile Include="$(PvfModStringPoolSource)" Link="ModBuild/NewNkpiStringPool.cs" />
     <Compile Include="$(MSBuildProjectDirectory)\..\PvfUtility.Backend\PlainNkpiReference.cs" Link="ModBuild/PlainNkpiReference.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WideScene.cs" Link="ModBuild/WideScene.cs" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)WideScene.tsv" LogicalName="CN100.WideScene.tsv" />
     <Compile Include="$(MSBuildThisFileDirectory)ArchiveAdapter.cs" Link="ModBuild/ArchiveAdapter.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CnTextLayout.cs" Link="ModBuild/CnTextLayout.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScriptMerge.cs" Link="ModBuild/ScriptMerge.cs" />

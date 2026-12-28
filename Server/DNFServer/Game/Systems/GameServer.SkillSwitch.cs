@@ -55,15 +55,19 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,1360,delta,"skill-switch-positions");
     }
 
+    internal static bool PlanSwitchGrowth(CharStore.BladeSongState state,CharRow row) =>
+        RefreshBladeSongProgress(state,row,actionMission:15);
+
     // 15D3A65 / 15D3CCC. The UI toggles its selection locally and sends
     // the resulting value. A second click may therefore send skill zero.
     private async Task SetSwitchAsync(Stream stream,GameSession s,byte[] body)
     {
         string error="请在城镇打开 Buff 强化窗口重新选择。";
         CharRow? updated=null;
+        CharStore.BladeSongState? progress=null;
         if (body.Length==6 && s.Phase=="Town" && CurrentPlayer(s) && s.Selected is {} row)
-            updated=_store.SetSwitch(row,BitConverter.ToUInt16(body,0),body[2],body[3],
-                BitConverter.ToUInt16(body,4),out error);
+            updated=_store.SetSwitchAndGrowth(row,BitConverter.ToUInt16(body,0),body[2],body[3],
+                BitConverter.ToUInt16(body,4),out error,out progress);
         if (updated==null)
         {
             await SendAsync(stream,s,1,1421,Packets.Fail(1),"skill-switch-declined");
@@ -78,8 +82,9 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,1421,Packets.Ack(),"skill-switch-saved");
         var current=_store.ActiveSwitch(updated);
         bool skillOnly=body[2]==38;
-        if (current.Skill!=0 && current.Parts.Length>0 && (skillOnly || body[3]!=49))
-            await RecordGrowthMissionActionAsync(stream,s,15);
+        if (progress!=null && CurrentPlayer(s) && s.Selected?.Id==progress.CharId &&
+            s.Account==progress.AccountId && s.Phase=="Town" && BladeSongOpen())
+            await SendBladeSongInfoAsync(stream,s,progress);
         if (skillOnly)
             await ActivityTextAsync(stream,s,current.Skill==0
                 ? "Buff 强化已取消技能选择。" : "Buff 强化已保存技能。已登记的部位在地下城施放时生效。");

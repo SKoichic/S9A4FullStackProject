@@ -28,6 +28,27 @@ public sealed class PartyHub
 		}
 	}
 
+#if CN100_SHORTCUTS
+    // Single-client teams share the ordinary party number space, but have
+    // no network participants to log in, pay fatigue or receive loot.
+    private ushort _localCursor;
+    internal ushort LocalPartyNumber()
+    {
+        lock (_gate)
+        {
+            // 9999 marks the empty roster on the local client. One such
+            // team can be active at a time, and only while the owner is alone.
+            for (int i=0;i<9998;i++)
+            {
+                if (_localCursor<=1) _localCursor=9999;
+                ushort id=--_localCursor;
+                if (!_parties.ContainsKey(id)) return id;
+            }
+            return 0;
+        }
+    }
+#endif
+
 	public int Capacity(uint partyId)
 	{
 		lock (_gate)

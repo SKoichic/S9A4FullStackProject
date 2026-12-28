@@ -104,6 +104,28 @@ internal static partial class PetProgress
         return ChangeForm(egg,source.Output);
     }
 
+    // Keep the support slot on the same living creature across a form change.
+    // Work from the pending state so other changes made at settlement survive.
+    private static string WriteProgress(CharRow row,string state,List<PetItem> pets,int index,PetItem before,PetItem after)
+    {
+        pets[index]=after;
+        string next=PetInventory.Write(state,pets);
+        if (after.Item==before.Item || before.Serial==0 || after.Serial!=before.Serial ||
+            before.Slot!=1000 || after.Slot!=1000 || Definition(after.Item) is not {Egg:false, Max:>0} ||
+            !SkillSwitchCN.Has(row)) return next;
+
+        var registered=SkillSwitchCN.Read(row with { StateJson=next });
+        if (registered==null) return next;
+        bool SamePet(SkillSwitchCN.Part part) =>
+            part.Target==26 && part.List==3 && part.Slot==26 &&
+            part.Mark==before.Serial && part.Item==before.Item && part.Period==0 && part.Ability==0;
+        if (!registered.Parts.Any(SamePet)) return next;
+        return SkillSwitchCN.Write(next,registered with
+        {
+            Parts=registered.Parts.Select(p=>SamePet(p) ? p with { Item=after.Item } : p).ToArray()
+        });
+    }
+
     internal static string? Evolve(CharRow row,string state,uint id)
     {
         if (!Eligible(row,id) || !Steps.TryGetValue(id,out var step) || step.Next == 0) return null;
@@ -114,8 +136,7 @@ internal static partial class PetProgress
         // The four tree endings are selected by the quest, not by output index.
         uint next = step.Next switch {153=>63191u,154=>63193u,155=>63192u,156=>63194u,_=>Forms[pet.Item].Output};
         if (Definition(next) is not {Egg:false,Max:>0} form || form.Kind!=step.Next) return null;
-        pets[index] = ChangeForm(pet,next);
-        return PetInventory.Write(state,pets);
+        return WriteProgress(row,state,pets,index,pet,ChangeForm(pet,next));
     }
 
     // Award once at settlement to the same pet that paid the entry cost.
@@ -147,7 +168,6 @@ internal static partial class PetProgress
         if (!f.Quest && f.At>0 && level>=f.At && f.Output>0 && Definition(f.Output) is {Egg:false,Max:>0})
             after=ChangeForm(after,f.Output);
         if (after==pet) return state;
-        pets[i]=after;
-        return PetInventory.Write(state,pets);
+        return WriteProgress(row,state,pets,i,pet,after);
     }
 }

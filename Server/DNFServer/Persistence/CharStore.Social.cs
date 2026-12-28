@@ -17,18 +17,24 @@ public sealed partial class CharStore
 
     internal int SpeechStanding(CharRow row)
     {
-        lock(_gate) return SocialData(row.AccountId).Standing?.GetValueOrDefault(row.Id) ?? 0;
+        lock(_gate) return _file.SocialAccounts.GetValueOrDefault(row.AccountId)?.Standing?.GetValueOrDefault(row.Id) ?? 0;
     }
 
     internal bool BlocksSpeaker(CharRow viewer,CharRow speaker)
     {
-        lock(_gate) return _file.SocialAccounts.GetValueOrDefault(viewer.AccountId)?.Blocks?.Any(
-            b=>b.Account==speaker.AccountId)==true;
+        lock(_gate)
+        {
+            var blocks=_file.SocialAccounts.GetValueOrDefault(viewer.AccountId)?.Blocks;
+            if(blocks==null) return false;
+            foreach(var block in blocks)
+                if(block.Account==speaker.AccountId) return true;
+            return false;
+        }
     }
 
     internal BlockedAccount[] BlockList(string account)
     {
-        lock(_gate) return SocialData(account).Blocks ?? [];
+        lock(_gate) return _file.SocialAccounts.GetValueOrDefault(account)?.Blocks ?? [];
     }
 
     private bool SaveBlocks(string owner,BlockedAccount[] records)
@@ -56,11 +62,18 @@ public sealed partial class CharStore
             if(op==118)
             {
                 reason="未找到对应的角色或冒险团";
-                var matches=_file.Characters.Where(c=>(!byName || SameSocialName(c.Name,name)) &&
-                    (!byGroup || SameSocialName(_file.AdventureGroups.GetValueOrDefault(c.AccountId) ?? "",group)))
-                    .OrderBy(c=>c.Id).ToArray();
-                if(matches.Length==0 || matches.Select(c=>c.AccountId).Distinct().Count()!=1) return null;
-                var target=matches[0];
+                // Keep the first minimum id as in the stable sort, but reject
+                // matches spanning different accounts even if their names agree.
+                CharRow? target=null;
+                bool ambiguous=false;
+                foreach(var candidate in _file.Characters)
+                {
+                    if(byName && !SameSocialName(candidate.Name,name)) continue;
+                    if(byGroup && !SameSocialName(_file.AdventureGroups.GetValueOrDefault(candidate.AccountId) ?? "",group)) continue;
+                    if(target!=null && candidate.AccountId!=target.AccountId) ambiguous=true;
+                    if(target==null || candidate.Id<target.Id) target=candidate;
+                }
+                if(target==null || ambiguous) return null;
                 if(target.AccountId==owner.AccountId) { reason="不能将自己账号的角色加入黑名单"; return null; }
                 string key=_file.AdventureGroups.GetValueOrDefault(target.AccountId) ?? "";
                 if(string.IsNullOrWhiteSpace(key)) { reason="对方尚未登记冒险团名称"; return null; }

@@ -136,7 +136,7 @@ public sealed partial class GameServer
     // entry with C1851 and invitations before binding the paid roster.
     private async Task<bool> TryStartDirectCrowAsync(Stream stream,GameSession s,uint id,byte difficulty)
     {
-        if (!BlackCrowRun.IsWeeklyDungeon(id))
+        if (!BlackCrowRun.IsChargedDungeon(id))
             return await TryStartBlackCrowEntryAsync(stream,s,id,[s],difficulty);
         if (_specialDispatch.Value==s) return false; // internal C16 already has its run
         await _partyGate.WaitAsync();
@@ -203,10 +203,22 @@ public sealed partial class GameServer
             return false;
         }
         // C72 retreat, C1851 resume and C42 abandon all use a real party ID.
-        bool bindWeekly=BlackCrowRun.IsWeeklyDungeon(dungeonId) && s.PartyId==0;
+        // A direct paid C16 needs a real solo party for C72, C42 and disconnect
+        // compensation, just like C1851. Daily maps retain their ordinary exit.
+        bool bindWeekly=BlackCrowRun.IsChargedDungeon(dungeonId) && s.PartyId==0 && !bindSolo;
         if (bindWeekly || bindSolo)
         {
-            s.SpecialPartyMode=bindSolo ? (ushort)6 : (ushort)0;
+#if CN100_SHORTCUTS
+            // 入场已提交。原生单人队可能复用本地队号，先撤下旧名单再建队。
+            await WithdrawCompanionForTransitionAsync(s);
+#endif
+            s.SpecialPartyMode=dungeonId switch
+            {
+                BlackCrowRun.Guide => (ushort)2,
+                BlackCrowRun.Squad => (ushort)5,
+                BlackCrowRun.Solo => (ushort)6,
+                _ => (ushort)0
+            };
             s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
             _parties.SetCapacity(s.PartyId,1);
         }
@@ -221,9 +233,9 @@ public sealed partial class GameServer
             party[i].SpecialRunMembers = party.Length;
         }
         BindCrowJewel(party[0],run);
-        if (bindWeekly) await SendAsync(stream,s,0,9,NativePartyInfo(s),"blackcrow-weekly-direct9");
         _log.Write($"DIAG blackcrow-entry-accepted party={s.PartyId} dungeon={dungeonId} members={party.Length} fatigue={(BlackCrowRun.IsChargedDungeon(dungeonId) ? BlackCrowRun.FatigueCost : 1)}");
         for(int i=0;i<party.Length;i++)await EventFatigueAsync(party[i].Stream,party[i],eventBefore[i],now);
+        if (bindWeekly) await SendAsync(stream,s,0,9,NativePartyInfo(s),"blackcrow-weekly-direct9");
         foreach (var p in party) await SendDungeonCountsAsync(p.Stream, p);
         return true;
     }
@@ -315,7 +327,8 @@ public sealed partial class GameServer
         uint item=BitConverter.ToUInt32(body,3);
         ushort material=BitConverter.ToUInt16(body,7);
         var last=s.LastRemodel;
-        if (last.Until>Environment.TickCount64 && last.Character==before.Id && last.List==list &&
+        if (GoodsReplay(s,before.Id,1734,body) ||
+            last.Until>Environment.TickCount64 && last.Character==before.Id && last.List==list &&
             last.Slot==slot && last.Item==item && last.Material==material)
         {
             await SendAsync(stream,s,1,1734,Packets.Fail(19),"remodel-repeat1734");
@@ -338,6 +351,7 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,reason+" 未扣除材料和金币。");
             return;
         }
+        GoodsReplay(s,before.Id,1734,body,true);
         s.PendingChangeAbility=null;
         ApplyTicketRow(s,result.Row);
         var ack=new System.Collections.Generic.List<byte>{1,2};

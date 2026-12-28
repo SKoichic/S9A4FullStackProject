@@ -96,9 +96,12 @@ public sealed partial class CharStore
                 !calendar.Events.Any(e=>e.Id==eventId && e.Enabled)) return 0;
             return long.MaxValue-1;
         }
-        long weekly=EndOf(2208), flower=EndOf(2370), neo=EndOf(NeoDimensionCN.Event);
+        long weekly=EndOf(2208), flower=EndOf(2370), neo=EndOf(NeoDimensionCN.Event), honey=EndOf(HoneyTimeCN.Id);
         bool Stone(int slot,long item) => item switch
         {
+            490705561 => AllowedBagPosition(row,item,slot), // 每周地下城，次日06:00删除
+            // 313 两种在线礼盒发放的是同一种期限石。和其他活动石一样，在对应活动开启时混付。
+            490018954 => honey>0 && AllowedBagPosition(row,item,slot),
             490022559 => weekly>0 && AllowedBagPosition(row,item,slot),
             490025793 => flower>0 && AllowedBagPosition(row,item,slot),
             490024541 => neo>0 && AllowedBagPosition(row,item,slot),
@@ -109,8 +112,8 @@ public sealed partial class CharStore
         {
             SharedGuidanceStone or DestinyStone when StoneEnd(state,slot) is >0 and var end =>
                 DateTimeOffset.FromUnixTimeSeconds(end).UtcTicks,
-            490708185=>long.MaxValue-4, SharedGuidanceStone=>long.MaxValue-3, 490022159=>long.MaxValue-2,
-            490022559=>weekly, 490025793=>flower, 490024541=>neo, _=>long.MaxValue
+            490705561=>0, 490708185=>long.MaxValue-4, SharedGuidanceStone=>long.MaxValue-3, 490022159=>long.MaxValue-2,
+            490018954=>honey, 490022559=>weekly, 490025793=>flower, 490024541=>neo, _=>long.MaxValue
         };
         var payable = inv.Where(i => Usable(i.Slot, i.Count) &&
                 (pass ? i.ItemId == ticket && (ticket!=PassItems.WatcherPass || AllowedBagPosition(row,i.ItemId,i.Slot))
@@ -138,7 +141,7 @@ public sealed partial class CharStore
     }
 
     internal static bool HasWisdomStones(CharRow row) =>
-        GetInventory(row).Where(i => i.ItemId is 490708185 or 490024545 or 490022159 or 10312874 &&
+        GetInventory(row).Where(i => i.ItemId is 490705561 or 490708185 or 490024545 or 490022159 or 10312874 &&
             i.Slot >= 3 && i.Count > 0 && !LockedInBag(row, i.Slot))
             .Sum(i => Math.Min(i.Count, 18)) >= 18;
 

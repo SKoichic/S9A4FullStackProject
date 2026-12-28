@@ -14,7 +14,7 @@ public sealed partial class GameServer
     partial void UseJoustSupply03(Stream stream,GameSession s,ushort op,byte[] body,ref Task<bool> result);
     partial void BuyActivity03(Stream stream,GameSession s,byte[] body,ref Task<bool> result);
     partial void RecordActivity03Clear(Stream stream,GameSession s,RecommendedClear03? saved,ref Task result);
-    partial void RecordActivity03Fatigue(Stream stream,GameSession s,int used,DateTimeOffset now,ref Task result);
+    partial void RecordActivity03Fatigue(Stream? stream,GameSession s,int used,DateTimeOffset now,ref Task result);
     partial void EnterActivity03(Stream stream,GameSession s,ref Task result);
 
     partial void ClaimActivity03(Stream stream,GameSession s,ushort op,byte[] body,ref Task<bool> result);
@@ -34,7 +34,11 @@ public sealed partial class GameServer
 
     private async Task RouteFestivalRequestAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (body.Length<4) return;
+        if (body.Length<4)
+        {
+            await ReplyActivity03Async(stream,s,0,body,false,"event-short");
+            return;
+        }
         uint id=BitConverter.ToUInt32(body,0);
         // Selection occurs before CurrentPlayer can succeed. Do not apply
         // in-town guards to the existing growth-character selection.
@@ -43,7 +47,11 @@ public sealed partial class GameServer
             await HandleBladeSongRequestAsync(stream,s,body);
             return;
         }
-        if (!CurrentPlayer(s)) return;
+        if (!CurrentPlayer(s))
+        {
+            await ReplyActivity03Async(stream,s,id,body,false,"event-unselected");
+            return;
+        }
         if (id==DestinyCN.Event)
         {
             await RequestDestinyAsync(stream,s,body);
@@ -56,7 +64,8 @@ public sealed partial class GameServer
         }
         Task<bool> request=Task.FromResult(false);
         RouteActivity03(stream,s,id,body,ref request);
-        if (await request) return;
+        if (!await request)
+            await ReplyActivity03Async(stream,s,id,body,false,"event-unhandled");
     }
 
     private async Task RouteFestivalShopAsync(Stream stream,GameSession s,byte[] body)
@@ -108,6 +117,18 @@ public sealed partial class GameServer
         var display=Activities.VisibilityPacket();
         if (changedOnly && s.LastActivityDisplay.AsSpan().SequenceEqual(display)) return;
         await SendAsync(stream,s,0,108,Wire.ZlibCompress(display),label,compressed:true);
+        // 只在活动 2514 或 2615 可见性变化时同步可接任务，不清除已经接取的进度。
+        static int WeekVisible(byte[] packet)
+        {
+            if (packet==null || packet.Length<2) return 0;
+            int count=BitConverter.ToUInt16(packet,0),flags=0;
+            for (int n=0,p=2;n<count && p+15<=packet.Length;n++,p+=15)
+                flags |= BitConverter.ToUInt16(packet,p) switch { 2514=>1, 2615=>2, _=>0 };
+            return flags;
+        }
+        if (changedOnly && s.Phase=="Town" && CurrentPlayer(s) &&
+            WeekVisible(s.LastActivityDisplay)!=WeekVisible(display))
+            await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level, QuestCatalog.Available(s.Selected,Activities)), "weekly-gate-list21");
         s.LastActivityDisplay=display;
     }
 

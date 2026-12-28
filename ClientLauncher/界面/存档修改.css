@@ -1,0 +1,70 @@
+/* 存档管理页沿用原有备份主按钮，存档修改在独立窗口确认。 */
+#saves .se-actions,#saveEditDialog .se-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#saves .se-actions{margin-left:auto;justify-content:flex-end}
+#saves .se-actions .gold{margin-left:0}
+#seOpen{min-height:44px;padding-inline:20px}
+#seOpen:hover:not(:disabled){border-color:var(--gold)}
+#seGate{font-size:14px;color:var(--ivory);text-shadow:0 1px 6px #020717}
+#saveEditDialog{
+  width:min(728px,94vw);max-height:92vh;overflow:auto;
+  --se-rule:#414553;--se-dim:#c0c5d2;--se-pad:24px
+}
+#saveEditDialog[open]{display:flex;flex-direction:column}
+#saveEditDialog .dialoghead{padding:16px var(--se-pad);flex:none}
+#saveEditDialog .se-pick{
+  display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;
+  gap:12px;padding:16px var(--se-pad);flex:none
+}
+#saveEditDialog .se-pick label{font-weight:600}
+#seRole,#seInputs input{height:40px;background:#131720;border:1px solid #515766;color:var(--text);padding:6px 10px}
+#seRole:disabled{opacity:1;color:var(--se-dim)}
+#seBody{min-height:0;overflow:auto;padding:0 var(--se-pad);overscroll-behavior:contain}
+#saveEditDialog table{border-collapse:collapse;width:100%;table-layout:fixed;overflow-wrap:anywhere}
+#saveEditDialog caption{padding:0 0 12px;text-align:left;color:var(--gold);font-size:14px}
+#saveEditDialog thead{background:#151923}
+#saveEditDialog th,#saveEditDialog td{border-block:1px solid var(--se-rule);padding:10px 12px;text-align:right}
+#saveEditDialog thead th{color:var(--se-dim);font-size:14px;font-weight:500;padding-block:8px}
+#saveEditDialog tr>th:first-child{width:42%;text-align:left}
+#saveEditDialog tbody th{font-weight:600}
+#saveEditDialog tbody small{display:block;font-size:13px;font-weight:400;color:var(--se-dim)}
+#saveEditDialog tbody small>span{display:block}
+#saveEditDialog td{font-variant-numeric:tabular-nums}
+#seInputs input{width:100%;text-align:right}
+#seInputs input[aria-invalid=true]{border-color:var(--rose);outline-color:var(--rose)}
+#seInputs td span{color:var(--se-dim);font-size:14px}
+#seReview td:last-child{color:var(--gold);font-weight:600}
+#seHelp{margin:4px 0 16px;color:var(--se-dim);font-size:14px}
+#saveEditDialog table:not([hidden])~#seHelp{margin-top:16px}
+#saveEditDialog .se-footer{border-top:1px solid var(--se-rule);padding:16px var(--se-pad);flex:none}
+#seStatus{font-size:14px;color:var(--text);overflow-wrap:anywhere;max-height:16vh;overflow:auto}
+#seStatus[data-kind=error]{color:#ffaca2}
+#seStatus[data-kind=done]{color:var(--teal)}
+#saveEditDialog .se-actions{margin-top:12px;justify-content:flex-end}
+#seRestore,#seClock{margin-right:auto}
+#seClock{font-size:14px;color:var(--gold);font-variant-numeric:tabular-nums}
+@media(max-width:680px){
+  #saves .se-actions{gap:8px}
+  #seOpen,#saves .se-actions .gold{min-height:40px;padding:8px 13px;gap:5px}
+  #seGate{order:3;width:100%;text-align:right}
+  #saveEditDialog{--se-pad:16px}
+  #saveEditDialog .btn{padding:8px 12px}
+  #saveEditDialog th,#saveEditDialog td{padding:10px 6px}
+  #saveEditDialog tr>th:first-child{width:36%}
+  #saveEditDialog .se-actions{gap:8px}
+}
+@media(max-width:520px){
+  #saveEditDialog .se-pick{grid-template-columns:1fr auto;gap:8px}
+  #seRole{grid-column:1/-1;grid-row:2;width:100%}
+  #seFields thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #saveEditDialog #seFields,#seFields caption,#seFields tbody{display:block}
+  #seFields tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-top:1px solid var(--se-rule);padding:12px 6px}
+  #saveEditDialog #seFields tr>*{border:0;width:auto;padding:0}
+  #seFields tbody th{grid-column:1/-1}
+  #seFields td:nth-child(2){align-self:center;text-align:left}
+  #seFields td:nth-child(2)::before{content:"原值 ";color:var(--se-dim)}
+  #seRestore,#seClock{width:100%;text-align:center}
+}
+@media(max-height:540px),(max-width:520px) and (max-height:640px){
+  #saveEditDialog[open]{display:block}
+  #saveEditDialog .dialoghead,#saveEditDialog .se-pick,#saveEditDialog .se-footer{padding-block:10px}
+}

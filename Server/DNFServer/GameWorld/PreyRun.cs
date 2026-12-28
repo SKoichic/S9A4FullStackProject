@@ -9,7 +9,8 @@ public sealed partial class PreyRun {
  public const long EntryCostItemGuide = 10309342L;
  public const int EntryCostCount = 1;
  public const int DailyEntryCap = 1;
- public const int WeeklyEntryCap = 2;
+ public const int WeeklyClearCap = 2;
+ public const int WeeklyEntryCap = WeeklyClearCap; // Legacy callers of the public constant.
  public const int MinLevel = 95;
  public const int MemberMax = 12;
  public const int TotalSeconds = 3600;
@@ -50,8 +51,14 @@ public sealed partial class PreyRun {
  public bool Finished;
  public bool Failed;
  public DateTimeOffset StartedAt;
+ internal DateTimeOffset SecondPhaseStartedAt { get; private set; }
  public DateTimeOffset ExpiresAt;
  public bool NestEntered;
+ // The single member cannot stay in the old nest while fighting either support map.
+ // Preserve only that member's access after retreat, never a kill or a raid buff.
+ private bool _legacyNestVisited;
+ private bool SoloLegacyPrey => Path==Route.Normal &&
+  Admission is {Paid:EntryCostItem, Paths:RaidPath.PreyNormal, Members.Length:1};
  public readonly HashSet<uint> Cleared = new();
  public int CourtyardsCleared;
  public readonly Dictionary<uint, int> ClearedP1ByChar = new();
@@ -59,6 +66,10 @@ public sealed partial class PreyRun {
  // Raid markers set by clients via cmd 663 RAID_SET_SYMBOL (key -> value).
  public readonly Dictionary<uint, byte> Symbols = new();
  public int CoinsUsed;
+ // Solo dungeons have separate limits. Keep the number already spent when
+ // returning to an uncleared map, including a detour through another map.
+ private readonly Dictionary<uint,int> _soloCoinsByDungeon=new();
+ private uint _soloCoinDungeon;
  public PreyRun(uint leaderCharId, DateTimeOffset now) {
   Id = 0xC90000u | (leaderCharId & 0xFFFFu);
   Phase = 1; StartedAt = now; ExpiresAt = now.AddSeconds(TotalSeconds);
@@ -83,7 +94,7 @@ public sealed partial class PreyRun {
  // FIX-0011 8921. The solo raid has three native defence maps. Reuse a
  // cleared one for a new tower force without counting the original defenders,
  // granting an extra sanctuary or adding a second first-clear receipt.
- private readonly DateTimeOffset[] nextForce=new DateTimeOffset[2];
+ private DateTimeOffset[] nextForce=new DateTimeOffset[2];
  private int pendingForces,encounters,intercepts;
  private uint defending;
  private bool SoloTowers => Phase==1 && !Finished && !Failed && Path==Route.Raid &&
@@ -105,6 +116,8 @@ public sealed partial class PreyRun {
  public bool CanEnter(uint id, DateTimeOffset now) {
   Tick(now);
   if (Finished || Failed || !IsPreyDungeon(id) || defending!=0 && defending!=id) return false;
+  if (SoloPrey && Phase==2 && PathFor(id)==Path && IsPhase2(id))
+   return CanVisitSky(id,now);
   if (Cleared.Contains(id)) {
    if (id is <4988 or >4990 || !SoloTowers) return false;
    AdvanceTowers(now);
@@ -113,12 +126,14 @@ public sealed partial class PreyRun {
   if (Path != Route.None && PathFor(id) != Path) return false;
   if (Branch >= 0 && TypeFor(id) >= 0 && Branch != TypeFor(id)) return false;
   if (Phase == 1 && !IsPhase1(id) || Phase == 2 && !IsPhase2(id)) return false;
-  if (id is 4999 or 5001 or 400000043 or 400000044 && !NestEntered) return false;
+  if (id is 4999 or 5001 && !NestEntered) return false;
+  if (id is 400000043 or 400000044 && !(SoloLegacyPrey ? _legacyNestVisited : NestEntered)) return false;
   return id != 291100397 || Cleared.Contains(291100394);
  }
  public bool Enter(uint id, uint character, DateTimeOffset now) {
   if (character==0 || !CanEnter(id,now)) return false;
-  if (Cleared.Contains(id)) {
+  if ((SoloPrey || SoloLegacyPrey) && (Admission.Members[0].Id!=character || entered.TryGetValue(character,out uint prior) && prior!=id)) return false;
+  if (Cleared.Contains(id) && !SoloSkyVisit(id)) {
    if (Admission.Members[0].Id!=character) return false;
    if (defending!=0) return defending==id && Inside(id,character);
    if (!Credited(id,character)) return false;
@@ -128,6 +143,11 @@ public sealed partial class PreyRun {
    defending=id;
   }
   Path = PathFor(id);
+  if (SoloPrey && Admission.Members[0].Id==character && _soloCoinDungeon!=id) {
+   if (_soloCoinDungeon!=0) _soloCoinsByDungeon[_soloCoinDungeon]=CoinsUsed;
+   CoinsUsed=_soloCoinsByDungeon.GetValueOrDefault(id);
+   _soloCoinDungeon=id;
+  }
   if (TypeFor(id)>=0) Branch = TypeFor(id);
   if (IsSkyNest(id)) NestEntered = true;
   entered[character] = id;
@@ -139,7 +159,12 @@ public sealed partial class PreyRun {
   if (repeat) defending=0;
   if (!cleared && (repeat || !Cleared.Contains(dungeon)) && !entered.ContainsValue(dungeon))
    FailedDefence(dungeon,DateTimeOffset.UtcNow);
-  if (IsSkyNest(dungeon) && !entered.Values.Any(IsSkyNest)) NestEntered=false;
+  if (IsSkyNest(dungeon) && !entered.Values.Any(IsSkyNest)) {
+   if (!cleared && dungeon==400000046 && SoloLegacyPrey && Admission.Members[0].Id==character)
+    _legacyNestVisited=true;
+   NestEntered=false;
+   if (SoloPrey) FinishNestVisit(cleared);
+  }
  }
  public bool Inside(uint id, uint character) => entered.TryGetValue(character,out uint current) && current==id;
  public bool Credited(uint id, uint character) =>
@@ -152,6 +177,14 @@ public sealed partial class PreyRun {
    ++intercepts;
    Leave(charId,cleared:true);
    CoinsUsed=0;
+   return true;
+  }
+  if (SoloSkyVisit(id) && Cleared.Contains(id)) {
+   if (Admission.Members[0].Id!=charId || !CanEnter(id,now)) return false;
+   Leave(charId,cleared:true);
+   CoinsUsed=0;
+   StoreSkySupport(id,now);
+   FlightOnClear(id,now);
    return true;
   }
   if (Credited(id,charId)) return false;
@@ -172,7 +205,8 @@ public sealed partial class PreyRun {
   Cleared.Add(id);
   CoinsUsed=0;
   if (Courtyards.Contains(id)) CourtyardsCleared++;
-  if (PhaseComplete) Phase=2;
+  if (PhaseComplete) { Phase=2; SecondPhaseStartedAt=now; }
+  if (SoloSkyVisit(id)) StoreSkySupport(id,now);
   if (IsSkyNest(id)) Finished=true;
   FlightOnClear(id,now);
   return true;

@@ -2,6 +2,7 @@
 // Private to shortcuts.cpp. Use only the existing, SHA-256 checked V1 host.
 // No executable changes, auxiliary threads or file I/O on the frame thread.
 #include "wide_town.h"
+#include "wide_effects.h"
 namespace WideClient {
 using namespace WideView;
 WideTown::Framing framing;
@@ -103,15 +104,23 @@ template<class Engine> struct Graphics {
             index >= (end - first) / 8 || index >= 64) return false;
         const auto camera = Read<uintptr_t>(first + index * 8);
         if (!camera) return false;
-        // Leave scripted zoom transitions to the game.
-        if (!Read<BYTE>(manager + 0x30) && Read<float>(camera + 0x120) != 1.0f) return false;
+        // Do not adjust a zooming camera. A previously widened scene still
+        // needs its native canvas while a fixed-width sequence plays.
+        if (!Read<BYTE>(manager + 0x30)) {
+            const float zoom=Read<float>(camera + 0x120);
+            if (!std::isfinite(zoom) || zoom<=0.0f) return false;
+            v.scripted=zoom!=1.0f;
+        }
         v.room = Engine::FindRoom(image,camera);
         if (!v.room) return false;
         v.roomW = Engine::Width(image,v.room);
         v.camera = camera;
         v.layout = At<uintptr_t>(v.room,0x2B88);
+        if (v.scripted) return v.Supported() && v.roomW>0 && v.layout;
         v.place = framing.Detect<Engine>(image,v);
-        if (v.aspect) v.art = MapArt(camera,v);
+        // Measure only as a transition diagnostic. Never couple character
+        // size or input scaling to a tile measurement.
+        if (v.aspect && v.Current()!=v.Desired()) v.art = MapArt(camera,v);
         // These locked towns have independent lower strips. The tile pass
         // alone can end 40 rows early even when the full scene is covered.
         v.coveredLock=v.rule>=0 && WideTown::rules[v.rule].action==WideTown::Lock;
@@ -121,6 +130,8 @@ template<class Engine> struct Graphics {
         framing.Observe(sample);
         if (sample.place==Place::Other) return {};
         if (sample.aspect==0) return framing.Native<Engine>(image,sample);
+        if (sample.nativeZoom && result==Result::None && sample.Current()==sample.Desired())
+            return framing.Native<Engine>(image,sample);
         if (controller.disabled) return {};
         if (result!=Result::None && result!=Result::Changed) return {};
         const Size size=sample.Desired();
@@ -134,7 +145,12 @@ template<class Engine> struct Graphics {
                 live.room!=sample.room || live.camera!=sample.camera ||
                 live.layout!=sample.layout || live.place!=sample.place || live.rule!=sample.rule) return {};
         }
-        if (live.rule<0 || WideTown::rules[live.rule].action==WideTown::FitTop || framing.Stable(live)) return {};
+        if (sample.nativeZoom) {
+            live.nativeZoom=true;
+            return framing.Native<Engine>(image,live);
+        }
+        if (live.rule<0 || framing.Stable(live)) return {};
+        if (live.roomW>=live.uiW && WideTown::rules[live.rule].action==WideTown::FitTop) return {};
         if (!Ready(live)) return {};
         return framing.Apply<Engine>(image,live);
     }
@@ -255,20 +271,38 @@ struct Job {
     Coverage art;
     const char* waiting;
     WideTown::Change camera{};
+    unsigned delay=100;
+    bool nativeZoom=false;
+    int effectWidth=0;
+    float actionZoom=0.f;
+    bool actionGap=false;
+    uintptr_t shotCamera=0;
 };
 Job job{};
 enum : LONG { Idle, Queued, Executing, Done };
 volatile LONG phase = Idle;
-bool enabled = false;
+// Only the host worker changes requested. The game thread consumes a
+// snapshot in Job. Keep observing retained rooms after disabling wide mode.
+bool enabled=false, requested=false;
+// Worker-side latch for a terminal resize failure. Do not race the frame
+// thread by reading Controller::disabled from the options worker.
+bool suspended=false;
 ULONGLONG nextCheck = 0;
 ULONGLONG nextReport = 0;
 
+void Request(bool wide) {
+    if (suspended || !GameNotice::runtime || requested==wide) return;
+    requested=wide;
+    enabled=true;
+    nextCheck=0;
+}
+
 void Initialize(const ShortcutHostV1& host) {
     auto choice = ReadOption(module);
-    enabled = choice == Option::Wide && GameNotice::runtime != nullptr;
+    requested=enabled=choice==Option::Wide && GameNotice::runtime!=nullptr;
     host.log(choice == Option::Invalid ? "[wide] unreadable option, original view" :
         choice == Option::Original ? "[wide] off, original view" :
-        enabled ? "[wide] 1.3 map framing" : "[wide] unsupported client or frame API");
+        enabled ? "[wide] 1.9 local action camera" : "[wide] unsupported client or frame API");
 }
 
 void Update() {
@@ -282,6 +316,7 @@ void Update() {
     Graphics38 graphics{reinterpret_cast<uintptr_t>(api->moduleBase()), job.window};
     if (!graphics.image || graphics.image != reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))) return;
     auto v = graphics.Display();
+    v.nativeZoom=job.nativeZoom;
     job.from = v.Current();
     job.waiting = v.aspect == 0 ? nullptr : "waiting for 16:9 or 16:10";
     if (!v.Supported()) {
@@ -295,12 +330,39 @@ void Update() {
     if (!graphics.Room(v)) { state.Wait(); return; }
     job.to = v.Desired();
     job.roomWidth = v.roomW;
+    job.shotCamera=v.camera;
     job.art = v.art;
-    job.result = state.Advance(graphics, v, objects.frameIndex, GetTickCount64());
+    // A skill may animate camera +0x120 throughout several seconds. Do
+    // not rebuild MAIN twice or drop its sprite pass during a local shot.
+    // Never reposition the camera, change the native zoom or sync a root
+    // owned by a script. Only retain our last confirmed dungeon width.
+    const int key=(!state.disabled && !v.nativeZoom)?WideTown::Framing::Key(graphics.image,v):0;
+    const auto sampledAt=GetTickCount64();
+    if (WideEffects::Motion::Keep(graphics.image,v,state,key,objects.charId,job.actionZoom,sampledAt)) {
+        job.to=v.Current();job.effectWidth=v.sceneW;
+        job.delay=12;job.waiting=nullptr;
+        WideEffects::Mark(WideEffects::PatchedMotion);
+        return;
+    }
+    job.result = state.Advance(graphics, v, objects.frameIndex, sampledAt);
+    if (job.result==Result::None && v.scripted)
+        job.actionGap=WideEffects::Motion::Gap(graphics.image,v,state,key,objects.charId,sampledAt);
+    const bool inTown=v.rule>=0 && WideTown::rules[v.rule].key<0;
+    job.delay=state.SampleDelay(v,inTown);
     job.camera = graphics.Align(v,state,job.result);
     job.waiting = graphics.waiting;
+    if (!state.disabled && job.result==Result::None && !v.nativeZoom && !v.scripted &&
+        WideEffects::Eligible(v,v.SameOutput(state.owned) && v.Current()==state.owned.Current(),key)) {
+        job.effectWidth=v.sceneW;
+        WideEffects::Motion::confirmed={At<uintptr_t>(graphics.image,0x08D91C50),
+            v.room,v.layout,key,objects.charId};
+        job.actionZoom=WideEffects::Motion::Local(graphics.image,v,state.owned,key,objects.charId);
+        if (job.actionZoom>0.f) WideEffects::Motion::confirmed.localTick=sampledAt;
+    }
     // A new scene may have created its own root before the width changed.
-    if (job.result == Result::None && v.Current()==v.Desired() &&
+    // Resize restores MAIN once at handoff. Leave subsequent native scene
+    // and root updates to the client, including when entering another map.
+    if (!v.nativeZoom && !v.scripted && job.result == Result::None && v.Current()==v.Desired() &&
         v.SameOutput(state.owned) && v.Current()==state.owned.Current())
         graphics.SyncRoot(v.Current());
 }
@@ -312,13 +374,20 @@ void __cdecl OnFrame(const void*, void*) {
         state.disabled = true;
         job.result = Result::Failed;
     }
+    if ((!job.effectWidth && !job.actionGap) || state.disabled) WideEffects::Motion::confirmed={};
+    // Only a confirmed live dungeon scene on the frame thread owns this pass.
+    if (GameNotice::runtime && GetCurrentThreadId()==job.owner && GameNotice::runtime->moduleBase()==GetModuleHandleW(nullptr))
+        WideEffects::Sync(reinterpret_cast<uintptr_t>(GameNotice::runtime->moduleBase()),
+            state.disabled ? 0 : job.effectWidth,job.window,job.shotCamera);
     InterlockedExchange(&phase,Done);
 }
 
 void Poll(const ShortcutHostV1& host) {
+    WideEffects::Report(host);
     if (!enabled) return;
     const LONG current = InterlockedCompareExchange(&phase,Idle,Done);
     if (current == Done) {
+        if (job.delay<100 && nextCheck>=100) nextCheck=nextCheck-100+job.delay;
         if(job.camera.area!=Place::Other) {
             char report[144]{};
             const int key=job.camera.key;
@@ -327,7 +396,7 @@ void Poll(const ShortcutHostV1& host) {
             else sprintf_s(label,"map=%d",key);
             sprintf_s(report,"[wide] %s %s camera=(%d,%d) scene=%dx%d",
                 label,job.camera.restored?"native":"aligned",
-                job.camera.x,job.camera.y,job.camera.restored?800:job.to.w,job.camera.restored?600:job.to.h);
+                job.camera.x,job.camera.y,job.camera.restored && job.to.w==0?800:job.to.w,job.camera.restored?600:job.to.h);
             host.log(report);
         }
         if (job.result != Result::None) {
@@ -339,7 +408,12 @@ void Poll(const ShortcutHostV1& host) {
                 status,job.from.w,job.from.h,job.to.w,job.to.h,job.roomWidth,job.art.columns,
                 job.art.rows,job.art.bottom,job.art.cameraEnd);
             host.log(message);
-            if (job.result != Result::Changed) { enabled = false; return; }
+            if (job.result != Result::Changed) {
+                enabled=false;
+                suspended=true;
+                GameNotice::Post(host,L"本次真宽屏调整已暂停，请重新启动游戏后再试。",true);
+                return;
+            }
         } else if (job.waiting && GetTickCount64() >= nextReport) {
             char message[144]{};
             sprintf_s(message, "[wide] %s, scene=%dx%d room=%d",job.waiting,job.from.w,job.from.h,job.roomWidth);
@@ -354,6 +428,7 @@ void Poll(const ShortcutHostV1& host) {
     const auto owner = GetWindowThreadProcessId(host.foreground, &pid);
     if (!owner || pid != GetCurrentProcessId() || IsIconic(host.foreground)) return;
     job = {host.foreground,owner,host.character,Result::None,{},{},0,{},nullptr};
+    job.nativeZoom=!requested;
     InterlockedExchange(&phase,Queued);
     if (GameNotice::runtime->enqueue(OnFrame,nullptr) != US100_OK) InterlockedExchange(&phase,Idle);
 }

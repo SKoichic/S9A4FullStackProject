@@ -1,0 +1,31 @@
+#workPicker{width:min(840px,94vw);height:min(580px,91dvh);max-height:91dvh;background:#101826;border-color:#635a4d;overflow:hidden}
+#workPicker[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#workPicker .dialoghead{padding:14px 22px}
+#workPicker .dialoghead h2{color:var(--gold);font-size:20px}
+#workPicker .wpBody{display:grid;grid-template-columns:148px minmax(0,1fr);min-height:0}
+#workPicker nav{display:flex;flex-direction:column;overflow:auto;padding:12px 10px;border-right:1px solid var(--line);background:#121e2d}
+#workPicker nav button{padding:8px 14px;color:var(--dim);flex:none}
+#workPicker .wpMain{min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr);padding:8px 15px 10px;gap:7px}
+#workPicker .wpTop{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px}
+#workPicker .wpTop button{display:grid;place-items:center;width:34px;height:34px}
+#workPicker .wpTop bdi{font-size:14px;white-space:nowrap;overflow:hidden;direction:ltr}
+#wpSearch{min-width:0;background:#0a111e;padding:6px 12px;border:1px solid #34465b;border-radius:4px;font-size:14px}
+#wpSearch::placeholder{color:var(--muted)}
+#wpList{overflow:auto;padding:3px;scrollbar-gutter:stable}
+#wpList button,#wpList label{display:flex;align-items:center;gap:12px;padding:8px 9px;width:100%;cursor:pointer;font-size:14px}
+#wpList bdi{overflow-wrap:anywhere}
+#wpList .icon,#wpList .wpMore{color:var(--gold)}
+#wpList input{width:17px;height:17px;flex:none;accent-color:var(--gold);margin:0}
+#wpList .wpMore,#wpList p{text-align:center;justify-content:center;padding:18px 0}
+#workPicker nav button:hover,#wpList button:hover,#wpList label:hover,#wpList label:has(:checked){background:#203347;color:var(--text)}
+#wpList button:focus-visible{outline-offset:-2px}
+#workPicker footer{display:flex;align-items:center;gap:12px;padding:14px 20px;border-top:1px solid var(--line)}
+#workPicker footer p{margin-right:auto;font-size:14px;overflow-wrap:anywhere;max-height:4.8em;overflow:auto}
+#workPicker .wpError{color:var(--rose)}
+@media(max-height:540px),(max-width:700px){
+ #workPicker .wpBody{grid-template-columns:110px minmax(0,1fr)}
+ #workPicker .dialoghead,#workPicker footer{padding:8px 14px}
+ #workPicker footer{gap:8px}
+ #workPicker footer .btn{padding:7px 12px}
+ #workPicker .wpMain{gap:4px;padding:4px 10px}
+}

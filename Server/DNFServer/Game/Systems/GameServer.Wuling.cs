@@ -31,7 +31,11 @@ public sealed partial class GameServer
     private async Task PrecheckTownAreaAsync(Stream stream,GameSession s,byte[] body)
     {
         bool valid=body.Length==17 && body[16]==3 && CurrentPlayer(s) && s.Phase=="Town";
-        string? denial=valid ? WulingAreaDenial(s.Selected!,BitConverter.ToUInt32(body,0),body[4]) : null;
+        string? denial=valid ? WeddingAreaDenial(s,BitConverter.ToUInt32(body,0),body[4]) ??
+            EmpireArenaAreaDenial(s,BitConverter.ToUInt32(body,0),body[4]) ??
+            WulingAreaDenial(s.Selected!,BitConverter.ToUInt32(body,0),body[4]) : null;
+        if (valid && DenyRoad(s,body)) denial="请先满足该区域的等级和通行条件。";
+        if (valid && denial==null) s.SeriaWarpTown=0;
         // A confirmed type-3 transfer to Elvengard is an explicit destination.
         if (valid && denial==null && s.InLoginRoom && BitConverter.ToUInt32(body,0)==38 && body[4]==0)
             s.InLoginRoom=false;

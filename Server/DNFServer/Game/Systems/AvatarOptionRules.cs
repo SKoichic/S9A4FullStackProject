@@ -5,6 +5,7 @@ public static class AvatarOptionRules {
  private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{
   using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;
   var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
+  FixedPackageAvatars.AddLegacyAccessories(rules);
   foreach(var (id,jobs) in MayRewardsCN.PandaJobs)rules.TryAdd(id,new Rule(jobs,Array.Empty<int>()));
   foreach(var outfit in AeternaCN.Outfits)
    foreach(int id in outfit.Items) rules.TryAdd(id,new Rule(outfit.Jobs,Array.Empty<int>()));
@@ -31,6 +32,21 @@ public static class AvatarOptionRules {
      112600021 => ["at swordman"], _ => ["all"]
     },[]));
   }
+  // CN100 10002631. The 14 tradable wedding weapons carry only [usable job].
+  rules.TryAdd(101600020,new Rule(["swordman","demonic swordman"],[]));
+  rules.TryAdd(102600019,new Rule(["fighter"],[]));
+  rules.TryAdd(103600019,new Rule(["at fighter"],[]));
+  rules.TryAdd(104600019,new Rule(["gunner"],[]));
+  rules.TryAdd(105600018,new Rule(["at gunner"],[]));
+  rules.TryAdd(106600019,new Rule(["mage","creator mage"],[]));
+  rules.TryAdd(107600017,new Rule(["at mage"],[]));
+  rules.TryAdd(108600026,new Rule(["priest"],[]));
+  rules.TryAdd(109600017,new Rule(["thief"],[]));
+  rules.TryAdd(112600017,new Rule(["at swordman"],[]));
+  rules.TryAdd(413600001,new Rule(["knight"],[]));
+  rules.TryAdd(414600001,new Rule(["demonic lancer"],[]));
+  rules.TryAdd(415600000,new Rule(["at priest"],[]));
+  rules.TryAdd(416600003,new Rule(["gun blader"],[]));
   return rules;
  });
  // 角色创建序号 0..15。共享关系只由各件装扮的 Jobs 决定。
@@ -97,10 +113,11 @@ public static class AvatarOptionRules {
  }
  public static int Repair(long item,int option)=>option==0&&Rules.Value.TryGetValue(item,out var r)&&r.Options.Length>0&&!r.Options.Contains(0)?r.Options.Min():option;
  public static bool CanWear(CharRow row,long item,int option){
+  if(!GiftCatalog.CollectionAvatarAllowed(item,row.Job))return false;
   // The original index lacked these rare sets. Do not normalize an older unselected
   // coat into a different skill on login. Newly opened sets always resolve a valid option.
   bool extra=!Rules.Value.TryGetValue(item,out var r);
-  if(extra && !ExtraOption(item,out r))return true;
+  if(extra && !ExtraOption(item,out r) && !FixedPackageAvatars.TryRule(item,out r))return true;
   bool job=r.Jobs.Length==0||r.Jobs.Contains("all")||
            row.Job>=0&&row.Job<Jobs.Length&&r.Jobs.Contains(Jobs[row.Job]);
   return job&&(r.Options.Length==0||r.Options.Contains(option)||extra&&option==0);
@@ -111,6 +128,9 @@ public sealed partial class CharStore {
   if(expected==null)return null;bool changed=false;var bag=GetAvatarInventory(expected);var worn=GetWornAvatars(expected);
   for(int i=0;i<bag.Count;i++){var a=bag[i];int option=AvatarOptionRules.Repair(a.ItemId,a.Ability);if(option!=a.Ability){changed=true;bag[i]=(a.Slot,a.ItemId,a.Period,a.PurchasedAt,a.Count,option);}}
   for(int i=0;i<worn.Count;i++){var a=worn[i];int option=AvatarOptionRules.Repair(a.ItemId,a.Ability);if(option!=a.Ability){changed=true;worn[i]=(a.Slot,a.ItemId,a.Period,a.PurchasedAt,option);}}
+  // 登录及 C19 先走属性归一。另一件缺行时，不能把容错读取的部分结果整体回写。
+  if(changed && (!AvatarRowsIntact(expected,"avatar_inventory",bag.Count,6) ||
+                 !AvatarRowsIntact(expected,"worn_avatars",worn.Count,5)))return expected;
   return changed?CommitCharacterState(expected,WithWornAvatars(WithAvatarInventory(expected.StateJson,bag),worn)):expected;
  }
 }

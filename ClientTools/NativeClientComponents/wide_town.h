@@ -6,7 +6,7 @@
 // movement, NPC positions, collision, or the script's walkable rectangle.
 namespace WideTown {
 using namespace WideView;
-enum Action : int { Lock=1, Scroll, FitTop, Center, Single };
+enum Action : int { Lock=1, Scroll, FitTop, Center, Single, Side };
 struct Rule {
     int key; // negative: -1-town*1024-area, positive: list/map.lst
     uint16_t width;
@@ -14,7 +14,12 @@ struct Rule {
     int16_t correction, action, y;
     int Min() const {return (locked?40:0)+correction;}
     int Max() const {return (locked?40:120*rows)+correction;}
-    int End() const {return action==Scroll?Max():y;}
+    // 43/1 scrolls vertically. The five original tile rows end at Y=1080.
+    // Center the 896-wide art without freezing the camera or exposing a sixth row.
+    int End() const {
+        if (action==Center && !locked) return Max()-120;
+        return (action==Scroll || action==Side || action==FitTop)?Max():y;
+    }
     Place Where() const {
         if (action==Center) return Place::Seria;
         return key==-1-38*1024 ? Place::Elven : Place::Map;
@@ -73,7 +78,22 @@ struct Framing {
     uintptr_t currentData=0, currentCamera=0;
     int currentRule=0, currentAspect=0;
     bool touched=false;
+    // With native bounds already restored, a move can be deferred by the
+    // camera for one frame. Never keep ownership of the restored layout.
+    struct NativeMove {
+        uintptr_t room=0, camera=0, layout=0;
+        int rule=-1, aspect=-1;
+        Bounds limits{};
+        bool centered=false;
+        bool Matches(const View& v,int index) const {
+            return camera && camera==v.camera && layout==v.layout && room==v.room &&
+                aspect==v.aspect && rule==index && !v.scripted &&
+                (aspect==0 ? v.Current()==Size{800,600} :
+                    v.nativeZoom && v.Supported() && v.Current()==View::OriginalScene());
+        }
+    } pendingMove{};
     void Observe(const View& v) {
+        if (pendingMove.camera && !pendingMove.Matches(v,v.rule)) pendingMove={};
         if (v.place==Place::Other || v.layout!=currentData || v.camera!=currentCamera ||
             v.rule!=currentRule || v.aspect!=currentAspect || !v.Supported() || v.Current()!=v.Desired()) {
             currentData=0;
@@ -117,7 +137,8 @@ struct Framing {
             if (r.width!=v.roomW) continue;
             const auto now=Bounds::Read(v.layout);
             const bool owned=saved[i].Owns(v.layout,now);
-            if (!owned && (!v.aspect || !Original(now,r))) continue;
+            const bool recheck=pendingMove.Matches(v,i) && now==pendingMove.limits;
+            if (!owned && !recheck && (!v.aspect || !Original(now,r))) continue;
             if (v.aspect && !owned) {
                 // A nonstandard room can add a separate Y offset. Do not
                 // apply this table on top of that offset or an override.
@@ -133,7 +154,8 @@ struct Framing {
     bool Stable(const View& v) const {
         return v.rule>=0 && v.rule==currentRule && v.aspect==currentAspect &&
             v.layout==currentData && v.camera==currentCamera &&
-            saved[v.rule].Owns(v.layout,Bounds::Read(v.layout));
+            saved[v.rule].Owns(v.layout,Bounds::Read(v.layout)) &&
+            (v.roomW>=v.uiW || At<int>(v.camera)==View::CenterX(v.roomW,v.uiW));
     }
     template<class Engine> Change Apply(uintptr_t image,const View& v) {
         if (v.rule<0 || v.place==Place::Other || !v.Supported() || v.Current()!=v.Desired() ||
@@ -142,23 +164,26 @@ struct Framing {
         auto fresh=v;
         if (Detect<Engine>(image,fresh)!=v.place || fresh.rule!=v.rule) return {};
         const auto& r=rules[v.rule];
-        if (r.action==FitTop || Stable(v)) return {};
+        const bool narrow=v.roomW<v.uiW;
+        const bool keepY=r.action==Side || r.action==FitTop;
+        if ((keepY && !narrow) || Stable(v)) return {};
         const auto now=Bounds::Read(v.layout);
         auto& stamp=saved[v.rule];
         const auto original=stamp.Owns(v.layout,now)?stamp.before:now;
         auto adjusted=original;
         // A locked camera keeps its original raw limits. For a scrolling
         // camera preserve the lower end and correct only the exposed top.
-        if (r.locked) {
+        if (keepY) {
+            // Only the horizontal pair belongs to us in these rooms.
+        } else if (r.locked) {
             (v.aspect==1?adjusted.wide9:adjusted.wide10)=r.y-40;
         } else {
             adjusted.useY=1;
             adjusted.top=r.y-40-r.correction;
             adjusted.bottom=r.End()-40-r.correction;
         }
-        const bool narrow=r.action==Center;
         if (narrow) {
-            adjusted.left=adjusted.right=-(v.uiW-v.roomW)/2;
+            adjusted.left=adjusted.right=View::CenterX(v.roomW,v.uiW);
             adjusted.useX=1;
         }
         const int oldX=At<int>(v.camera),oldY=At<int>(v.camera,4);
@@ -168,7 +193,7 @@ struct Framing {
             return {};
         }
         const int x=narrow?adjusted.left:oldX;
-        const int y=std::clamp(oldY,int(r.y),r.End());
+        const int y=keepY?oldY:std::clamp(oldY,int(r.y),r.End());
         if (x!=oldX || y!=oldY) Engine::Position(image,v.camera,x,y);
         if (At<int>(v.camera)!=x || At<int>(v.camera,4)!=y) {
             now.Write(v.layout);
@@ -184,20 +209,44 @@ struct Framing {
         return {v.place,x,y,false,r.key};
     }
     template<class Engine> Change Native(uintptr_t image,const View& v) {
-        if (!v.layout || !v.camera || v.aspect!=0 || v.sceneW!=800 || v.sceneH!=600 ||
+        const bool original43=v.aspect==0 && v.Current()==Size{800,600};
+        const bool originalWide=v.nativeZoom && v.Supported() && !v.scripted && v.Current()==View::OriginalScene();
+        if (!v.layout || !v.camera || (!original43 && !originalWide) ||
             v.rule<0 || Engine::FindRoom(image,v.camera)!=v.room ||
             At<uintptr_t>(v.room,0x2B88)!=v.layout || Key(image,v)!=rules[v.rule].key) return {};
         auto& stamp=saved[v.rule];
-        if (!stamp.Owns(v.layout,Bounds::Read(v.layout))) return {};
-        stamp.before.Write(v.layout);
-        stamp={};
+        const auto now=Bounds::Read(v.layout);
+        const bool owned=stamp.Owns(v.layout,now);
+        const auto previous=pendingMove;
+        pendingMove={};
+        if (!owned && (!previous.Matches(v,v.rule) || !(now==previous.limits))) return {};
+        const Bounds before=owned ? stamp.before : previous.limits;
+        const bool centered=owned ? stamp.after.useX && !before.useX : previous.centered;
+        if (owned) {
+            before.Write(v.layout);
+            if (!(Bounds::Read(v.layout)==before)) return {};
+            stamp={};
+        }
+        currentData=0; currentCamera=0; currentRule=-1;
         int x=At<int>(v.camera),y=At<int>(v.camera,4);
         const int end=Engine::VerticalLimit(image,v.camera,v.room);
-        if ((v.place==Place::Seria && x<0) || y>end) {
-            if (v.place==Place::Seria && x<0) x=0;
-            y=(std::min)(y,end);
+        const int prevX=x,prevY=y;
+        if (centered) x=std::clamp(x,0,(std::max)(0,v.roomW-v.sceneW));
+        // Return to the active native projection. Explicit vertical bounds add
+        // 40 in all modes. Only a widescreen aspect uses the matching correction.
+        const int correction=!originalWide || !before.hasCorrection ? 0 :
+            (v.aspect==1?before.wide9:before.wide10);
+        const int top=(before.useY?before.top+40:0)+correction;
+        y=std::clamp(y,(std::min)(end,top),end);
+        if (x!=prevX || y!=prevY) {
+            // Recheck only on the next matching sample. Recompute from the
+            // live position so normal movement never replays a stale target.
             Engine::Position(image,v.camera,x,y);
-        }
+            if (At<int>(v.camera)!=x || At<int>(v.camera,4)!=y) {
+                if (owned) pendingMove={v.room,v.camera,v.layout,v.rule,v.aspect,before,centered};
+                return {};
+            }
+        } else if (!owned) return {};
         return {v.place,x,y,true,rules[v.rule].key};
     }
 };

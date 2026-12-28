@@ -12,7 +12,7 @@
     <Tool Condition="'$(Tool)' == ''">$(MSBuildThisFileDirectory)..\..\..\07-工作区工具\制作工具\工具集\PVF-Utility-60-115-重建版</Tool>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="ArchiveAdapter.cs;ModRules.cs;RuleCompiler.cs;CnTextLayout.cs;ScriptMerge.cs;ResourceMerge.cs;StringMerge.cs" />
+    <Compile Remove="WideScene.cs;ArchiveAdapter.cs;ModRules.cs;RuleCompiler.cs;CnTextLayout.cs;ScriptMerge.cs;ResourceMerge.cs;StringMerge.cs" />
     <ProjectReference Include="$(Tool)\后台源码\PvfCode.Services\PvfCode.Services.csproj" AdditionalProperties="CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)ArchiveAdapter.targets" />
     <Reference Include="PvfCode.LoggerBase" HintPath="$(Tool)\后台依赖\PvfCode.LoggerBase.dll" />
     <Reference Include="ServiceLocator" HintPath="$(Tool)\后台依赖\ServiceLocator.dll" />

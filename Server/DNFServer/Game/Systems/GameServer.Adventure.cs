@@ -72,16 +72,25 @@ public sealed partial class GameServer
         var pending = s.PendingAdventureName;
         s.PendingAdventureName = null;
         int size = body.Length >= 4 ? BitConverter.ToInt32(body) : -1;
-        if (!s.Authed || string.IsNullOrEmpty(s.Account) || !TryDecodeClientName(body, 4, size, 16, out var name))
+        if (!s.Authed || string.IsNullOrEmpty(s.Account) || size != body.Length - 4 ||
+            !TryDecodeClientName(body, 4, size, 16, out var name))
         {
-            await SendAsync(stream, s, 1, op, Packets.Fail(1), "adventure-name-invalid");
+            await SendAsync(stream, s, 1, op, Packets.Fail(20), "adventure-name-invalid");
             return;
         }
         bool confirm = op == 1430 && pending is { } previous &&
             previous.Account == s.Account && previous.Name == name;
+        // C1430 success immediately changes the UI (3029D48). A lost or
+        // changed preview must never acknowledge a name which wasn't saved.
+        // Only a replay of the already registered name is idempotent.
+        if (op == 1430 && !confirm && _store.GetAdventureGroup(s.Account) != name)
+        {
+            await SendAsync(stream, s, 1, op, Packets.Fail(20), "adventure-name-recheck1430");
+            return;
+        }
         if ((op == 1436 || confirm) && !_store.RegisterAdventureName(s.Account, name, preview: !confirm))
         {
-            await SendAsync(stream, s, 1, op, Packets.Fail(1), "adventure-name-unavailable");
+            await SendAsync(stream, s, 1, op, Packets.Fail(20), "adventure-name-unavailable");
             return;
         }
         if (op == 1436) s.PendingAdventureName = (s.Account, name);
@@ -89,13 +98,17 @@ public sealed partial class GameServer
             op == 1436 ? "adventure-name-check1436" : "adventure-name-echo1430");
         if (!confirm) return;
         s.AdventureGroup = name;
-        await ShareAdventureProfileAsync(s, _store.GetAdventureProfile(s.Account));
+        if (s.Selected != null && s.Selected.AccountId == s.Account && s.AdventureOwner == s.Selected.Id)
+            await PublishAdventureAsync(stream, s, s, reply: false);
+        else
+            await ShareAdventureProfileAsync(s, _store.GetAdventureProfile(s.Account));
     }
 
     private static void RememberAdventure(GameSession s, int character, AdventureProfile profile)
     {
         s.AdventureGroup = profile.Name;
         s.AdventureOwner = character;
+        s.ProfileMasteryLevel = profile.Mastery.GetValueOrDefault(character);
         s.Adventure = profile.Progress;
         s.AdventureDay = profile.LoginDay;
     }
@@ -162,7 +175,7 @@ public sealed partial class GameServer
         bool skillChange = !reply && roleLevelChanged;
         if (subject == viewer)
         {
-            if (viewer.AdventureOwner == row.Id && viewer.Adventure.Materials != profile.Progress.Materials)
+            if (viewer.AdventureOwner != row.Id || viewer.Adventure.Materials != profile.Progress.Materials)
                 await SendAsync(stream, viewer, 0, 13, Packets.AradInventory(profile.Progress.Materials), "arad-materials13");
             RememberAdventure(viewer, row.Id, profile);
         }
@@ -245,17 +258,25 @@ public sealed partial class GameServer
                 refreshRoster: expertCap || (op == 34 && changed) || before.Level != row.Level,
                 retry: op == 42 || changed);
         }
-        if (!changed && before.Level == row.Level && op is not (39 or 46)) return;
+        // N37 refreshes personal XP only. N1337 cannot carry the highest
+        // mastery or the collection. Republish once on a rank transition,
+        // including capsule uses that never change the account XP balance.
+        bool masteryChanged = row.Level >= 100 && s.ChallengeMasteryLevel != s.ProfileMasteryLevel;
+        if (!changed && !masteryChanged && before.Level == row.Level && op is not (39 or 46)) return;
         bool walletChanged = changed && _store.AdventureMaterials(s.Account) != s.Adventure.Materials;
         bool roleChanged = CharStore.GetGrowType(before) != CharStore.GetGrowType(row);
         // Party power also comes from armor, accessories, avatars and jade.
         // The separate collection page only shows a level-qualified weapon.
-        if ((roleChanged || op is 19 or 80 or 1722) && AradRoster.HeroChanged(before,row))
+        // C404/405 can wear a title directly from the book. Replacing a
+        // rental can also unequip the old item without a separate C19.
+        if ((roleChanged || op is 19 or 80 or 404 or 405 or 485 or 1722 or 1769) && AradRoster.HeroChanged(before,row))
             await RefreshAradHeroesAsync(s);
-        bool memberChanged = (op == 19 || before.Level != row.Level) && AdventureRules.Collectible(row) &&
+        // A failed upgrade can destroy a worn weapon. Replacing either kind of
+        // rental can also return it without C19. N1880 does not update N1331.
+        bool memberChanged = (op is 19 or 80 or 485 or 1769 || before.Level != row.Level) && AdventureRules.Collectible(row) &&
             (before.Level != row.Level || CharStore.GetEquipment(before).FirstOrDefault(e => e.EquipSlot == 11).ItemId !=
                 CharStore.GetEquipment(row).FirstOrDefault(e => e.EquipSlot == 11).ItemId);
-        if (walletChanged || roleChanged || memberChanged)
+        if (walletChanged || roleChanged || memberChanged || masteryChanged)
             await PublishAdventureAsync(stream, s, s, reply: false);
         else if (op is 39 or 46 or 34 or 95 or 160 or 475 or 507 or 510 || before.Level != row.Level ||
             (changed && (row.Level >= 100 || CharStore.GetExp(before) != CharStore.GetExp(row))))
@@ -333,6 +354,12 @@ public sealed partial class GameServer
         else if (op == 1406 && s.Phase == "Town" && body.Length == 9)
         {
             var before = s.Selected;
+            if (GoodsReplay(s, before.Id, op, body))
+            {
+                await SendAsync(stream, s, 1, op, Packets.Fail(1), "adventure-shop-replay1406");
+                await ActivityFeedbackAsync(stream, s, "这笔冒险团购买已经完成，未重复扣款。");
+                return;
+            }
             int priorCoins = s.Adventure.Coins;
             int id = BitConverter.ToInt32(body, 1), quantity = BitConverter.ToInt32(body, 5);
             string failure = "商品或角色状态已变化，请重新打开商店。";
@@ -342,6 +369,7 @@ public sealed partial class GameServer
                     ? _store.BuyAdventureOffer(before, offer, quantity, message=>failure=message) : null;
             if (row != null)
             {
+                GoodsReplay(s, before.Id, op, body, true);
                 ApplyTicketRow(s, row);
                 await SendQuestInventoryChangesAsync(stream, s, before, row);
                 await PublishAdventureAsync(stream, s, s, reply: false);
@@ -405,7 +433,9 @@ public sealed partial class GameServer
                 var chosen = _store.SetAdventureDisplay(s.Account, job, branch, character, set ? (body[^1] >> 4) & 7 : 0);
                 if (chosen != null)
                 {
-                    await SendAsync(stream, s, 1, op, set ? Packets.AdventureMemberChanged(chosen) : Packets.Ack(),
+                    await SendAsync(stream, s, 1, op, set
+                        ? Packets.AdventureMemberChanged(chosen, AdventureMastery.Level(_store.CharacterMastery(chosen)))
+                        : Packets.Ack(),
                         "adventure-display");
                     await PublishAdventureAsync(stream, s, s, reply: false);
                     return;
@@ -420,7 +450,9 @@ public sealed partial class GameServer
         var before = s.Selected;
         CharRow row = null;
         uint[] quests = Array.Empty<uint>();
-        if (before != null && CharStore.AdventureItemUsable(before, slot, product) &&
+        if (before != null &&
+            (product.Effect != ShopEffect.QuestExp || AccelerationParticipant(s)?.HasAcceleration(before.Id) != true) &&
+            CharStore.AdventureItemUsable(before, slot, product) &&
             CharStore.GetInventory(before).Any(i => i.Slot == slot && i.ItemId == product.Item && i.Count == 1) &&
             (product.Effect == ShopEffect.QuestExp || (s.Phase == "Town" &&
                 (DateTimeOffset.UtcNow - s.LastTicketUse).TotalMilliseconds >= product.Cooldown)))
@@ -462,8 +494,7 @@ public sealed partial class GameServer
         var row = s.Selected;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
             (ushort)AvailableSp(s, row.Level)), "adventure-character37");
-        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, row.Level),
-            SkillList(s), CharStore.AvailableTp(row)), "adventure-skills19");
+        await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "adventure-skills19");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "adventure-active-quests561");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)),

@@ -8,7 +8,7 @@ public sealed partial class CharStore
 {
     public static byte GetGrowType(CharRow row)
     {
-        using var doc=JsonDocument.Parse(row.StateJson);
+        var doc=ReadState(row.StateJson);
         byte stored = doc.RootElement.TryGetProperty("grow_type",out var value)?value.GetByte():(byte)0;
         return NormalizeCareer(row.Job,stored);
     }
@@ -40,7 +40,7 @@ public sealed partial class CharStore
         if(!SkillBranches.HasBranch(expected.Job, grow) || GetGrowType(expected) != 0 || grow == 0) return null;
         var state=JsonNode.Parse(expected.StateJson)!.AsObject();state["grow_type"]=grow;
         if (eventOpen && expected.Level is >=1 and <100 && expected.Id>0 &&
-            GetBladeSong(expected.AccountId).CharId==expected.Id && (grow&15)!=0)
+            GetBladeSong(expected.AccountId, expected.Id).CharId==expected.Id && (grow&15)!=0)
             state[GrowthJobMail]=(int)(grow&15);
         GrantGrowthSkills(state, expected.Job, 0, expected.Level, grow, expected.Level);
         return CommitCharacterState(expected,state.ToJsonString());
@@ -79,7 +79,7 @@ public static class SkillBranches
     private static System.Collections.Generic.IEnumerable<int[]> BasicGrants(int job,int branch,int level)
     {
         if (!InitialGrants.Value.TryGetValue(job,out var groups)) yield break;
-        var extra = branch != 0 && groups.TryGetValue(branch,out var branchRows)
+        var extra = branch != 0 && ModCareers.Available(job,branch) && groups.TryGetValue(branch,out var branchRows)
             ? branchRows : Array.Empty<int[]>();
         if (groups.TryGetValue(0,out var common))
             foreach (var row in common)
@@ -113,9 +113,13 @@ public static class SkillBranches
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);
     public static SkillCatalog.Def Get(int job,int id,byte grow)
     {
+        if (ModCareers.ExclusiveSkill(job,id) && ((grow&15)!=5 || !ModCareers.Available(job,5))) return null;
         if(!Data.Value.TryGetValue(job,out var skills)||!skills.TryGetValue(id,out var data))return null;
         int branch=grow&15;if(branch>5)return null;
         int cap=data.Growth.Length>0?(data.Growth.Length>branch?data.Growth[branch]:0):data.Max.FirstOrDefault();
+        // ATGunner 的转换技能在角色表直接授予一级，不开放普通购买。
+        if (job==5 && branch==5 && id==197 && ModCareers.Available(job,branch))
+            cap=1;
         int required=data.Required.FirstOrDefault(1);
         // Awake maxima are separate from the six base-career maxima in the PVF.
         int stage=grow>>4;int? awakeMax=AwakeningProfiles.Maximum(job,branch,stage,id);

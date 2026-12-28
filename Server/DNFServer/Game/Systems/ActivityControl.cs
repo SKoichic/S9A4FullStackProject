@@ -13,6 +13,31 @@ public sealed partial class ActivityControl
     private readonly object _gate = new();
     private readonly string _path;
     private Snapshot _state;
+
+    // 仅服务进程内的在线计时使用。即使一次采样间切了两次开关，也能识别中间停开的时段。
+    internal readonly record struct OnlineChanges(long Journey,long Fruit,long Honey);
+    private OnlineChanges _onlineChanges;
+    internal (Snapshot Settings,OnlineChanges Changes,DateTimeOffset Now,long Tick) ReadOnlineSettings()
+    {
+        lock (_gate) return (_state with {Events=_state.Events.ToArray()},_onlineChanges,
+            DateTimeOffset.UtcNow,Environment.TickCount64);
+    }
+
+    internal OnlineChanges OnlineMarkers()
+    {
+        lock (_gate) return _onlineChanges;
+    }
+
+    private void TrackOnlineChanges(Snapshot next)
+    {
+        static bool Open(Snapshot settings,ushort id) =>
+            settings.MasterEnabled && settings.Events.Any(e=>e.Id==id && e.Enabled) &&
+            // 与 OnlineWelfare03.MachineAvailable 一致，独立 322 启用会停用 2347 的计时。
+            (id!=OnlineWelfare03.Id || !settings.Events.Any(e=>e.Id==322 && e.Enabled));
+        long Mark(ushort id,long previous) => Open(_state,id)==Open(next,id) ? previous : next.Revision;
+        _onlineChanges=new(Mark(389,_onlineChanges.Journey),
+            Mark(OnlineWelfare03.Id,_onlineChanges.Fruit),Mark(HoneyTimeCN.Id,_onlineChanges.Honey));
+    }
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
@@ -28,6 +53,8 @@ public sealed partial class ActivityControl
             // 沿用第 198 批旧表迁移，已有泡点开关优先。2347 只保留为果汁机的存储键。
             new(HoneyTimeCN.Id, "累积在线得好礼", _state.Events.Any(e=>e.Id==2347 && e.Enabled)),
             new(2107, "成长加速作战", false),
+            // 周地下城的旅馆人物和区域移动读取 2514，独立于每周任务 2615。
+            new(2514, "每周地下城 · 扭曲世界的次元", false),
             new(2520, "阿拉德探险记", false),
             // NPC 400001417 opens 2637. Bhan and quests 17000..17004 use 2646.
             // Entries are opt-in and stay in memory until a normal GM save.
@@ -77,6 +104,7 @@ public sealed partial class ActivityControl
             var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try {File.WriteAllText(temp,JsonSerializer.Serialize(next,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,_path,true);}
             finally {if(File.Exists(temp)) File.Delete(temp);}
+            TrackOnlineChanges(next);
             _state=next;
             return Read();
         }
@@ -133,10 +161,60 @@ public sealed partial class ActivityControl
         return true;
     }
 
-    internal ushort[] VisibleEventIds() => VisibleEventIds(Read());
-    internal static ushort[] VisibleEventIds(Snapshot snapshot)
+    // N108、周常、袖珍罐和旅程会在一次心跳里重复查询。只复用当前实例的编号和 N108 固定表头，
+    // 每次仍检查带时间参数的果汁机条件。对外的快照及编号数组都保持独立。
+    private sealed record EventVisibility(Snapshot Settings,bool Juicer,ushort[] Ids)
     {
-        var now=DateTimeOffset.UtcNow;
+        // 仅查活动编号时不序列化。表头随这份名单一起失效，不包含任何附加参数。
+        private readonly Lazy<byte[]> _header=CreateHeader(Ids);
+        private static Lazy<byte[]> CreateHeader(ushort[] active) => new(() =>
+        {
+            var bytes=new List<byte>(2+15*active.Length);
+            Wire.PutU16(bytes,(ushort)active.Length);
+            foreach(var id in active)
+            {
+                Wire.PutU16(bytes,id);
+                bytes.Add(1);
+                Wire.PutU32(bytes,0);
+                Wire.PutU32(bytes,0);
+                Wire.PutU32(bytes,0);
+            }
+            return bytes.ToArray();
+        });
+
+        internal List<byte> BeginPacket()
+        {
+            var header=_header.Value;
+            // 仅预留容量。当前附加参数有一个计数字节和至多三条各 50 字节的记录。
+            var bytes=new List<byte>(header.Length+1+3*50);
+            bytes.AddRange(header.AsSpan());
+            return bytes;
+        }
+    }
+    private EventVisibility? _visibility;
+
+    private EventVisibility ReadVisibility()
+    {
+        Snapshot settings;
+        EventVisibility? cached;
+        lock (_gate) { settings=_state; cached=_visibility; }
+        bool juicer=OnlineWelfare03.MachineAvailable(settings,DateTimeOffset.UtcNow);
+        if (cached!=null && ReferenceEquals(cached.Settings,settings) && cached.Juicer==juicer)
+            return cached;
+
+        // 礼盒表首次加载与名单排序留在锁外。并发保存后不把旧名单写回新设置。
+        var result=new EventVisibility(settings,juicer,BuildVisibleEventIds(settings,juicer));
+        lock (_gate)
+            if (ReferenceEquals(settings,_state)) _visibility=result;
+        return result;
+    }
+
+    internal ushort[] VisibleEventIds() => ReadVisibility().Ids.ToArray();
+    internal static ushort[] VisibleEventIds(Snapshot snapshot) =>
+        BuildVisibleEventIds(snapshot,OnlineWelfare03.MachineAvailable(snapshot,DateTimeOffset.UtcNow));
+
+    private static ushort[] BuildVisibleEventIds(Snapshot snapshot,bool juicer)
+    {
         var activeEvents=snapshot.MasterEnabled
             ? snapshot.Events.Where(e=>e.Enabled).Select(e=>e.Id) : Array.Empty<ushort>();
         if (snapshot.MasterEnabled && snapshot.Events.Any(e=>e.Enabled && e.Id==HoneyTimeCN.Id) && !HoneyTimeCN.RewardsPresent)
@@ -144,18 +222,18 @@ public sealed partial class ActivityControl
         // Native SongOfBlade HUD (A1D8BD) and info2085 (58F8F3) use event851.
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
-        // 同一活动只有一份时段。旧存档中 368、851 的单独开关留存，
-        // 但不能在 2107 已关闭时额外显示无法参与和领取的两个入口。
-        if (snapshot.Events.Any(e=>e.Id==2107))
-            activeEvents=activeEvents.Where(id=>id is not (368 or 851))
-                .SelectMany(id=>id==2107 ? new ushort[]{368,851} : new ushort[]{id});
+        // 旧设置保留原值。即便旧表已满、无法补入 2107，也只按主项显示两个入口。
+        activeEvents=activeEvents.Where(id=>id is not (368 or 851))
+            .SelectMany(id=>id==BladeSongCatalog.ActivityId ? new ushort[]{368,851} : new ushort[]{id});
+        // 购买必须同时开放 2483 和 2484。只关购买入口时，已有合约仍由 2484 提供服务。
+        if (!snapshot.Events.Any(e=>e.Id==2484 && e.Enabled))
+            activeEvents=activeEvents.Where(id=>id!=2483);
         // Native Danjin Journey needs both 312 (ordinary missions) and
         // 389 (challenge and rewards). Never expose 312 independently.
         activeEvents=activeEvents.Where(id=>id!=312)
             .SelectMany(id=>id==389 ? new ushort[]{312,389} : new ushort[]{id});
         // 2347 remains a settings key only. A stale standalone 322 or 295
         // must not reactivate the retired online gift or a second HUD.
-        bool juicer=OnlineWelfare03.MachineAvailable(snapshot,now);
         activeEvents=activeEvents.Where(id=>id!=322 && id!=GoldenDust.Counter)
             .Where(id=>id!=OnlineWelfare03.Id || juicer)
             .Select(id=>id==OnlineWelfare03.Id ? (ushort)322 : id);
@@ -171,10 +249,10 @@ public sealed partial class ActivityControl
     // Same event list for the native activity packet and [show quest on event].
     public byte[] VisibilityPacket()
     {
-        var snapshot=Read();
-        var active=VisibleEventIds(snapshot);
-        var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
-        foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}
+        var view=ReadVisibility();
+        var snapshot=view.Settings;
+        var active=view.Ids;
+        var bytes=view.BeginPacket();
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.
         // Event2520 routes the first absolute Unix timestamp to DE3900.
         // An unset end stays unlimited in storage; 2038 is only the signed-I32 display horizon.

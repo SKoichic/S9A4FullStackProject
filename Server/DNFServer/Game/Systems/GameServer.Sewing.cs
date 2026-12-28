@@ -15,14 +15,15 @@ public sealed partial class GameServer {
   await EnsureBackpackInitAsync(stream, s);
   var before=s.Selected;
   string error=SewingUnavailable(s);
-  var row=CanUseSewing(s) ? _store.BuySewingBasket(before,ids,out error) : null;
+  var row=CanUseSewing(s) && body.Length==4+15*ids.Length ? _store.BuySewingBasket(before,ids,out error) : null;
   if(row==null){
-   await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],ids.Length),"sewing-basket-rejected64");
+   int total=ids.Length>1 ? ids.Length : 0;
+   await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],total,total),"sewing-basket-rejected64");
    if(CurrentPlayer(s))await ActivityFeedbackAsync(stream,s,$"购买未扣点券。{error}");
    return true;
   }
   ApplyTicketRow(s,row);
-  foreach(var g in ids.GroupBy(id=>id))await SendAsync(stream,s,1,64,Packets.CashShopPurchased(g.Key,g.Count(),g.Count()),"sewing-basket-purchased64");
+  await SendPurchaseRowsAsync(stream,s,ids);
   await SendItemMain13Async(stream,s);
   await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(row)),"sewing-basket-wallet53");
   await PublishBagReceiptAsync(stream,s,$"奇迹缝纫机 · 已用 {CharStore.GetCera(before)-CharStore.GetCera(row)} 点券",

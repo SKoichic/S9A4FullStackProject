@@ -181,12 +181,16 @@ public static partial class ModArchiveAdapter
                 else files.Add(new NewNkpiBuildFile{FullPath=path,OriginalIndex=-1,DataType=type,RawData=raw,IsUpdated=true});
                 expected[path]=Digest(raw);
             }
+            AddWideBackgrounds(archive,files,edits,expected,report);
             foreach(var path in registered)
                 if(!expected.ContainsKey(path)&&textFiles.TryGetValue(path,out var table))
                     expected[path]=Digest(archive.GetFileRawData(table));
             report.Insert(0,$"按优先级处理 {edits.Count} 个 PVF 路径，找到 {textFiles.Keys.Count(IsTextIndex)} 份文字目录，登记 {registered.Count} 张表。");
             File.WriteAllLines(Path.Combine(work,"合并明细.txt"),report,Encoding.UTF8);
-            var bound=BindUiLabels(archive,textFiles,windows,files,expected);
+            const string graphics="ui/optionwindowver2/optiongrapic.xui";
+            bool nativeOption=edits.TryGetValue(graphics,out var options) &&
+                options.All(e=>e.Part.RepairKey=="wide-seria-v1");
+            var bound=BindUiLabels(archive,textFiles,windows,files,expected,nativeOption?graphics:null);
             // 仅检查增量物品表明确引用的脚本，允许引用其他已启用作品的新增文件。
             if(links.Count>0)
             {

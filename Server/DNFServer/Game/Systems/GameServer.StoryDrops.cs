@@ -157,7 +157,7 @@ public sealed partial class GameServer
     private static bool IsStoryDropRoom(GameSession s) =>
         s.SpecialRunKind == 0 && s.MiangRun == null && s.SiroccoChallenge == null
         && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId) && s.DungeonId is not (100000151u or SirocoQuestChain.SecondAwakening) && !TutorialCatalog.IsTutorial(s.DungeonId)
-        && (StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
+        && (TimeRifts.OnRoute(s) || StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
             Circulation.Is(s.DungeonId) && s.ActiveDungeonRoute?.Dungeon == s.DungeonId);
 
     // Wire type 5 is an AI character, not a monster grade. Use the grade
@@ -276,6 +276,42 @@ public sealed partial class GameServer
         return held < 0 || held >= fee ? 0 : (int)Math.Min(5L, fee - held);
     }
 
+    // CN100 independent_drop.etc, 64760..64762. All five rate columns agree.
+    // #1065 uses the conservative one-player count shared with Ekern.
+    // The boss's extra 5% ticket row is independent.
+    private void AppendWeddingLoot(GameSession s, ushort actor, uint monster,
+        List<(long Item,long Count)> loot, Random rng)
+    {
+        if (s.MapId != WeddingCN.Room || s.DungeonDifficulty != 2 || s.PartyId != 0 ||
+            s.Phase != "Dungeon" || s.DungeonEnteredAt == default || s.SettlementStarted ||
+            s.SettlementPublished || !CurrentPlayer(s) || !CharStore.WeddingMarried(s.Selected))
+            return;
+
+        void Roll(int item, int chance, int count = 1)
+        {
+            if (rng.Next(1_000_000) < chance) loot.Add((item,count));
+        }
+
+        if ((actor,monster) is (402,64760) or (403,64761))
+        {
+            loot.Add((10002765,1));
+            Roll(10002915,200_000);
+            loot.Add((WeddingCN.Ticket,1));
+            Roll(10002768,50_000);
+            Roll(10002766,50_000);
+            Roll(10002767,50_000);
+        }
+        else if (actor == 404 && monster == 64762)
+        {
+            loot.Add((10002765,1));
+            Roll(10002915,500_000); // #1065 counts 1/2/2/2/2
+            loot.Add((10002901,1));
+            loot.Add((WeddingCN.Ticket,2));
+            Roll(WeddingCN.Ticket,50_000,2);
+            Roll(10002758,30_000);
+        }
+    }
+
     private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor)
     {
         var drops = new List<DungeonGroundDrop>();
@@ -303,7 +339,9 @@ public sealed partial class GameServer
         if (allowItems && KurunCN.Crystal(s,actor)) loot.Add((10094602,1));
         // Ground loot only. Do not turn a quest item, a friend or an APC
         // with a matching number into a second source of monster cards.
-        if (allowItems && s.DungeonId == CharStore.HopeDungeon)
+        if (allowItems && s.DungeonId == WeddingCN.Dungeon)
+            AppendWeddingLoot(s,actor,mob.Item2,loot,Random.Shared);
+        else if (allowItems && s.DungeonId == CharStore.HopeDungeon)
             OperationHope.AppendHopeLoot(s,actor,mob.Item2,mob.Item4,loot,Random.Shared);
         else if (allowItems && Ekern.OnRoute(s) && mob.Item4!=5 &&
             (s.PartyId==0 || _parties.Members(s.PartyId).Count==1))
@@ -325,6 +363,7 @@ public sealed partial class GameServer
             if (mob.Item4 != 5)
             {
                 DungeonRewards.AppendMonsterItems(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
+                AppendTimeRiftCard(loot,s,actor,mob.Item2,Random.Shared);
                 DungeonRewards.AppendStoryFragments(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
                 DungeonRewards.AppendStoryStones(loot,s.DungeonId,s.SirocoChainQuest,s.MapId,
                     actor,mob.Item2,s.DungeonDifficulty,Random.Shared);

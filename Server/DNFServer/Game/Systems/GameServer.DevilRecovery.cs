@@ -14,7 +14,7 @@ public sealed partial class CharStore
 {
     internal static bool PcRestProtected(CharRow row, DateTimeOffset now)
     {
-        using var doc=JsonDocument.Parse(row.StateJson);
+        var doc=ReadState(row.StateJson);
         return doc.RootElement.TryGetProperty("pc_rest_guard_until",out var t) &&
             t.ValueKind==JsonValueKind.Number && t.TryGetInt64(out var until) && until>now.ToUnixTimeMilliseconds();
     }
@@ -22,7 +22,7 @@ public sealed partial class CharStore
     internal static int RestSeconds(CharRow row)
     {
         if (!row.StateJson.Contains("\"town_rest_seconds\"",StringComparison.Ordinal)) return 0;
-        using var doc=JsonDocument.Parse(row.StateJson);
+        var doc=ReadState(row.StateJson);
         return doc.RootElement.TryGetProperty("town_rest_seconds",out var v) &&
             v.ValueKind==JsonValueKind.Number && v.TryGetInt32(out int n) ? Math.Clamp(n,0,600) : 0;
     }
@@ -131,7 +131,7 @@ public sealed partial class GameServer
         CurrentPlayer(s) && s.Phase=="Dungeon" && s.DungeonEnteredAt!=default &&
         s.DungeonId!=0 && !s.SettlementStarted && !s.SettlementPublished &&
         !s.Op31Sent && !PendingClearOnExit(s) && !TutorialCatalog.IsTutorial(s.DungeonId) &&
-        s.Gathering==null &&
+        s.EmpireFight==null && s.Gathering==null && !ReachedStoryObjective(s) &&
         s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && s.SpecialPartyMode==0 && !IsAnyRaidChannel(s) &&
         s.ForestRun==null && s.AccelerationRun==null && s.GrowthRun==null && s.SoulTournament==null &&
         s.WatcherRun==null && s.SanctuaryRun==null && s.MiangRun==null && s.DarkRun==null && s.Hope==null &&

@@ -13,8 +13,8 @@ public sealed partial class CharStore
     // type 101, per-account. The reset is Monday 06:00 Beijing.
     private static bool WeeklyCashBag(long item) => item is >=490710156 and <=490710160;
 
-    private CharRow? CommitWeeklyCashBag(CharRow row, CashShopCatalog.Offer offer,
-        int quantity, long now, string paid)
+    private static DevilService? ReserveWeeklyCashBag(DevilService current, CashShopCatalog.Offer offer,
+        int quantity, long now)
     {
         if (!WeeklyCashBag(offer.Item) || offer.Count!=1 || quantity<1 ||
             !GiftCatalog.Contains(offer.Item)) return null;
@@ -26,23 +26,20 @@ public sealed partial class CharStore
         string week=ShopWeek(at);
         // Apply the already planned inventory and currency only while the
         // same character revision and the account's weekly limit are held.
-        return CommitService(row,at,current =>
-        {
-            if (week!=ShopWeek(DateTimeOffset.UtcNow) ||
-                string.CompareOrdinal(current.WeeklyBagWeek,week)>0) return null;
-            var counts=current.WeeklyBagWeek==week && current.WeeklyBags is { } old
-                ? new Dictionary<long,int>(old) : new Dictionary<long,int>();
-            int bought=counts.GetValueOrDefault(offer.Item);
-            if (bought<0 || bought>limit-quantity) return null;
-            counts[offer.Item]=bought+quantity;
-            return new ServiceEdit(current with { WeeklyBagWeek=week, WeeklyBags=counts },paid);
-        });
+        if (week!=ShopWeek(DateTimeOffset.UtcNow) ||
+            string.CompareOrdinal(current.WeeklyBagWeek,week)>0) return null;
+        var counts=current.WeeklyBagWeek==week && current.WeeklyBags is { } old
+            ? new Dictionary<long,int>(old) : new Dictionary<long,int>();
+        int bought=counts.GetValueOrDefault(offer.Item);
+        if (bought<0 || bought>limit-quantity) return null;
+        counts[offer.Item]=bought+quantity;
+        return current with { WeeklyBagWeek=week, WeeklyBags=counts };
     }
 
     // [weekly delete item] 1, independent from Thursday items. The
     // 30-day avatar combiner and permanent rewards have separate rules.
     internal static bool MondayCashItem(long item) =>
-        item is >=490710156 and <=490710162 or >=490710173 and <=490710177;
+        item is >=490710156 and <=490710162 or 490710165 or >=490710173 and <=490710177;
     private const string MondayBagWeek="monday_shop_inventory_week";
     private const string MondayCargoWeek="monday_shop_cargo_week";
 

@@ -25,30 +25,40 @@ public sealed partial class GameServer
     internal async Task<object> GmPanelAsync(CharRow row,JsonElement request,bool write)
     {
         string panel=request.Required("panel");
+        if(panel=="damage")
+        {
+            if(write)throw new InvalidDataException("伤害对照只供查看。");
+            if(_store.PostgresUp || _store.FindCharacter(row.Id)!=row)throw new InvalidDataException("仅支持本区单机角色，请刷新。");
+            return new{panel,data=ReadBattlePanel100(row),token=""};
+        }
         var edit=write?request.GetProperty("edit"):default;
         string token=write?request.Required("token"):"";
-        void Offline()
+        void CheckRole()
         {
             if(_store.FindCharacter(row.Id)!=row)throw new InvalidDataException("角色状态已改变，请刷新。");
-            if(_store.ListAllCharacters().Any(c=>(c.AccountId==row.AccountId||panel=="guild")&&IsOnline(c.Id)))
-                throw new InvalidDataException(panel=="guild"?"公会操作前请让所有成员返回选角。":"请让同账号的角色返回选角再提交。");
+            RequireGmEdit(row.Id);
+            if(_store.ListAllCharacters().Any(c=>c.Id!=row.Id&&(c.AccountId==row.AccountId||panel=="guild")&&IsOnline(c.Id)))
+                throw new InvalidDataException("其他关联角色仍在线，请先切换到要管理的角色。");
         }
-        if(write&&panel!="rates")Offline();
+        if(panel=="rates")return GmGlobalRates(request,write);
+        if(write)CheckRole();
         if(panel is "post" or "send" or "closet" or "jade")
-            return await PanelDelivery(row,panel,write,edit,token,Offline);
-        if(panel=="rates")
-        {
-            if(write)return GmPanelRates.Write(PanelRuleArgs(edit),token);
-            var data=GmPanelRates.Read();
-            return new{panel,data,token=JsonSerializer.SerializeToElement(data).Required("token")};
-        }
+            return await PanelDelivery(row,panel,write,edit,token,CheckRole);
         if(panel=="perks")
         {
             if(write)return GmPanelRates.WritePerks(_store,row,PanelRuleArgs(edit),token);
             var data=GmPanelRates.ReadPerks(_store,row);
             return new{panel,data,token=JsonSerializer.SerializeToElement(data).Required("token")};
         }
-        return _store.Panel(row,panel,write,edit,token,Offline,Activities);
+        return _store.Panel(row,panel,write,edit,token,CheckRole,Activities);
+    }
+
+    internal static object GmGlobalRates(JsonElement request,bool write)
+    {
+        if(request.Required("panel")!="rates")throw new InvalidDataException("请选择全服掉落与疲劳设置。");
+        if(write)return GmPanelRates.Write(PanelRuleArgs(request.GetProperty("edit")),request.Required("token"));
+        var data=GmPanelRates.Read();
+        return new{panel="rates",data,token=JsonSerializer.SerializeToElement(data).Required("token")};
     }
 
     private static JsonElement PanelRuleArgs(JsonElement edit)
@@ -59,7 +69,7 @@ public sealed partial class GameServer
         return JsonSerializer.SerializeToElement(fields);
     }
 
-    private async Task<object> PanelDelivery(CharRow row,string panel,bool write,JsonElement edit,string token,Action offline)
+    private async Task<object> PanelDelivery(CharRow row,string panel,bool write,JsonElement edit,string token,Action checkRole)
     {
         var st=await EnsureAuctionStateAsync();
         await _auctionLock.WaitAsync();
@@ -78,7 +88,7 @@ public sealed partial class GameServer
                     _=>new {max=9}};
                 return new{panel,data,token=revision};
             }
-            offline();
+            checkRole();
             if(token!=revision)throw new InvalidDataException("角色或邮件已变化，请重新选择。");
             if(panel=="post"&&edit.ActionName()=="delete")
             {
@@ -124,14 +134,14 @@ public sealed partial class GameServer
 
 public sealed partial class CharStore
 {
-    internal object Panel(CharRow row,string panel,bool write,JsonElement edit,string token,Action offline,ActivityControl activities)
+    internal object Panel(CharRow row,string panel,bool write,JsonElement edit,string token,Action checkRole,ActivityControl activities)
     {
         lock(_gate)
         {
             if(PostgresUp || FindCharacter(row.Id)!=row)throw new InvalidDataException("只支持本区单机角色，请重新读取。");
             object? shared=panel switch{
                 "cargo"=>PanelVaultStamp(row),"guild"=>PanelGuildStamp(row),"role"=>PremiumExpirations(row.AccountId),
-                "challenges"=>WeeklySpecialCounts(row).Weekly,"jobs"=>activities.Read().Revision,
+                "challenges"=>PanelChallengeStamp(row),"jobs"=>activities.Read().Revision,
                 _=>null
             };
             string revision=GmToken(new{panel,row,shared,day=FatigueDay(DateTimeOffset.UtcNow)});
@@ -144,7 +154,7 @@ public sealed partial class CharStore
                     _=>throw new InvalidDataException("找不到此管理页。")};
                 return new{panel,data,token=revision};
             }
-            offline();
+            checkRole();
             if(revision!=token)throw new InvalidDataException("页面内容已变动，请刷新。");
             return panel switch{
                 "role"=>PanelProfileWrite(row,edit),"bag" or "cargo"=>PanelInventoryWrite(row,edit,panel=="cargo"),

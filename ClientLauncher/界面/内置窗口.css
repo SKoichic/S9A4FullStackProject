@@ -1,0 +1,15 @@
+.app-prompt{width:min(532px,91vw);border:1px solid #9e8d72;border-radius:6px;background:#141d2c;color:#f9f0df;box-shadow:0 18px 64px #03051091}
+.app-prompt::backdrop{background:rgba(3,7,18,.67)}
+.app-prompt .dialoghead{padding:17px 23px;border-color:#e6cd981f}
+.app-prompt .dialoghead h2{font:600 20px/1.45 "Microsoft YaHei UI",sans-serif;color:#fee2b4;margin:0}
+.app-prompt .close{font:300 24px/1 Arial;color:#d9d2cc;cursor:pointer}
+.app-prompt .app-body{padding:22px 24px 8px}
+.app-prompt p,.app-prompt li{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:400 15px/1.8 "Microsoft YaHei UI",sans-serif;text-align:left;user-select:text;color:#ede8df}
+.app-prompt .app-actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end;padding:18px 24px 23px}
+.app-prompt .app-actions button{border-radius:3px;min-width:78px;margin:0;padding:9px 15px;font:500 14px/1.5 "Microsoft YaHei UI",sans-serif;cursor:pointer}
+.app-prompt .app-actions button:focus-visible,.app-prompt .close:focus-visible{outline:2px solid #f1ce90;outline-offset:3px}
+.app-prompt.app-directory{width:min(675px,92vw)}
+.app-directory .dir-items{padding:0 12px;margin:12px 0 0;list-style:none;max-height:44vh;overflow:auto;background:#0c1320;scrollbar-color:#766649 #111a28}
+.app-directory li{padding:7px 4px;font-size:14px;border-bottom:1px solid #273343}
+.app-directory li.empty{color:#bfc9d9}
+.app-toast{position:fixed;bottom:5%;left:50%;transform:translateX(-50%);padding:12px 18px;color:#fff1cf;background:#101927;border:1px solid #ccb687;z-index:999}

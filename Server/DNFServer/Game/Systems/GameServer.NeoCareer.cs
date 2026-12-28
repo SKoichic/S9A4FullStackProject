@@ -63,6 +63,7 @@ public sealed partial class CharStore
             if (place is <0 or >254 || !used.Add(place)) return null;
             next[id]=(p.Level,place);
         }
+        AwakeningSp.GrantFreeSkill(row.Job,career,row.Level,AwakeningSp.Enabled(row),next);
         return next.Count<=byte.MaxValue ? next : null;
     }
 

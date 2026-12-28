@@ -77,11 +77,14 @@ public sealed partial class CharStore
         lock(_gate)
         {
             if(!CurrentTerraniumRow(row))return null;
+            var started=DateTimeOffset.UtcNow;
             var state=JsonNode.Parse(row.StateJson)!.AsObject();
             var inv=GetInventory(row);
             if(inv.Any(i=>i.Count<=0) || inv.Select(i=>i.Slot).Distinct().Count()!=inv.Count ||
                 inv.Any(i=>(i.ItemId==item || i.ItemId==input) &&
-                    (!AllowedBagPosition(row,i.ItemId,i.Slot) || LockedForCraft(state,i.Slot))))return null;
+                    !AllowedBagPosition(row,i.ItemId,i.Slot)))return null;
+            // ConsumeQuestItems skips locked material stacks. PlaceInBag also
+            // skips locked targets, so an unrelated locked copy does not block trade.
             if(raw && !ReserveTerranium(row,state,n,0))return null;
             int gold=GetGold(row);
             if(!ConsumeQuestItems(row,inv,[input,n*units],ref gold))return null;
@@ -90,7 +93,7 @@ public sealed partial class CharStore
             if(!PlaceInBag(row,inv,item,n,out var added) || LockedForCraft(state,added.Slot))return null;
             state["gold"]=gold;
             var json=WriteReceivedItems(row,state.ToJsonString(),inv);
-            if(json==null || CommitCharacterState(row,json) is not {} saved)return null;
+            if(json==null || CrossedBagExpiry(row,started,inv) || CommitCharacterState(row,json) is not {} saved)return null;
             return new(saved,added.Slot,item,added.Count);
         }
     }
@@ -141,11 +144,20 @@ public sealed partial class GameServer
            s.Account!=row.AccountId)return false;
         bool Near(int x,int y,int extraY=0)=>Math.Abs((long)s.X-x)<=180 && Math.Abs((long)s.Y-y)<=100+extraY;
         bool Done(uint id)=>CharStore.GetCompletedQuests(row).Contains(id);
+        // 29122/29123 are travel flags, never business quests. Use C36's live
+        // eligibility for the matching area. A cached bit cannot open the shop.
+        bool Road()=>QuestCatalog.RoadAllowed(row,AccelerationRoadStage(s,row),s.Town,s.Area);
         // Each town MAP [NPC] entry begins with its NPC number, then facing, X, Y, Z.
+        // Do not enable the retired Luke channel (459) or event 10005 (400001105).
         return npc switch
         {
-            609=>s.Town==54 && s.Area<=1 && row.Level>=90 && Done(5936) && Near(863,82,30),
-            476=>s.Town==31 && s.Area==3 && row.Level>=87 && Done(4840) && Near(873,200,30),
+            618=>s.Town==38 && s.Area==0 && row.Level>=1 && LoginChannelType(s)==22 && Near(2062,160),
+            624=>s.Town==57 && s.Area==1 && row.Level>=90 && IsSpecialChannel(s,115) && Done(8672) && Near(862,315),
+            400001000=>s.Town==59 && s.Area==1 && row.Level>=95 && IsSpecialChannel(s,114) && Near(1159,199),
+            326=>s.Town==19 && s.Area==1 && row.Level>=100 && IsAntonChannel(s) && Near(1048,180),
+            609=>s.Town==54 && s.Area<=1 && row.Level>=90 &&
+                 (Done(5936) || s.Area==1 && Road()) && Near(863,82,30),
+            476=>s.Town==31 && s.Area==3 && row.Level>=87 && (Done(4840) || Road()) && Near(873,200,30),
             100000270=>s.Town==60 && s.Area==1 && row.Level>=93 && (Done(6201)||Done(6212)) && Near(1030,190),
             _=>false
         };
@@ -189,7 +201,8 @@ public sealed partial class GameServer
         {
             uint npc=body.Length==4 ? BitConverter.ToUInt32(body) : 0;
             _terraniumWindows.Remove(s);
-            if(npc is not (609 or 476 or 100000270))return false;
+            // Even closed/unknown traders must end the previous window and
+            // receive a refusal. Never carry an authorization into another stall.
             if(!AtTerranium(s,npc) || s.Selected is not {} row)
             {
                 await SendAsync(stream,s,1,op,Packets.Fail(4),"terranium-location");
@@ -206,17 +219,24 @@ public sealed partial class GameServer
         if(body.Length<4 || BitConverter.ToUInt32(body) is not (TerraniumCN.Stone or TerraniumCN.Refined))
             return false;
         var before=s.Selected;
+        if (before!=null && body.Length==17 && GoodsReplay(s,before.Id,21,body))
+        {
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"terranium-replay21");
+            await ActivityFeedbackAsync(stream,s,"这笔时空石交易已经完成，未重复扣除金币、材料或购买次数。");
+            return true;
+        }
         var result=before!=null && body.Length==17 &&
             HasTerraniumWindow(s,BitConverter.ToUInt32(body,12),BitConverter.ToUInt32(body,8))
             ? _store.ExchangeTerranium(before,BitConverter.ToUInt32(body),BitConverter.ToUInt32(body,4),body[16])
             : null;
         if(result==null)
         {
-            await SendAsync(stream,s,1,21,Packets.Fail(4),"terranium-rejected21");
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"terranium-rejected21");
             if(CurrentPlayer(s))await ActivityFeedbackAsync(stream,s,
                 "时空石交易未扣款。请在对应交易窗口检查余额、材料、道具锁、材料栏和账号当日限购。");
             return true;
         }
+        GoodsReplay(s,result.Row.Id,21,body,true);
         ApplyTicketRow(s,result.Row);
         var ack=new List<byte>{1};
         Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row)); Wire.PutU32(ack,0); Wire.PutU32(ack,0);
@@ -243,6 +263,7 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"时空石未售出。请在交易窗口单独出售，检查道具锁和每日 80 个的账号额度。");
             return true;
         }
+        GoodsReplay(s,row.Id,22,body,true);
         ApplyTicketRow(s,saved);
         var ack=new List<byte>{1};
         Wire.PutU32(ack,(uint)CharStore.GetGold(saved));

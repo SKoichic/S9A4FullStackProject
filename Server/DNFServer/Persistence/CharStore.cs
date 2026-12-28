@@ -14,13 +14,15 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-	// A state string is immutable. Share only the read-only JSON tree, keyed by
-	// reference identity, and let it go with the last copy of that snapshot.
+	// A state string is immutable. Cache the tree and quest IDs by string
+	// reference identity. Both are released with the snapshot.
 	// Each getter still builds fresh collections and checks expiry against now.
 	private sealed class StateView(string state)
 	{
 		internal readonly JsonElement RootElement = JsonElement.Parse(state);
 		internal volatile string? CheckedDay;
+		// Publish a fully built copy only. GetCompletedQuests always returns an editable list of its own.
+		internal volatile uint[]? CompletedQuestIds;
 	}
 
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, StateView> StateViews = new();
@@ -40,9 +42,15 @@ public sealed partial class CharStore
             return next;
         }
 
+		// Missing core lists must not be mistaken for the defaults of a brand new store.
+		[System.Text.Json.Serialization.JsonRequired]
 		public List<AccountRow> Accounts { get; set; } = new List<AccountRow>();
 
+		[System.Text.Json.Serialization.JsonRequired]
 		public List<CharRow> Characters { get; set; } = new List<CharRow>();
+
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,long>? FormerCharacterNames { get; set; }
 
 		public int NextCharId { get; set; } = 1;
         public Guid LatestAuctionChange { get; set; }
@@ -60,12 +68,18 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
+        public Dictionary<string,int> AccountCera {get;set;} = new();
+        public Dictionary<string,long[]> AccountCubes {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         public Dictionary<string,SeasonState> Seasons {get;set;} = new();
+        public GuildBook GuildRegistry {get;set;} = new();
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,RosterOrder>? RosterOrders {get;set;}
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
         public Dictionary<string, AdventureAccount> AdventureAccounts { get; set; } = new();
-        public GuildBook GuildRegistry {get;set;}=new();
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public GuildBook? Guilds { get; set; }
         public Dictionary<string, SocialAccount> SocialAccounts { get; set; } = new();
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, NativeGameOptions>? NativeOptions { get; set; }
@@ -125,15 +139,134 @@ public sealed partial class CharStore
 		_filePath = Path.Combine(root, "state", "store.json");
         GmPanelRates.Initialize(root,log);
 		Directory.CreateDirectory(Path.Combine(root, "state"));
-		if (File.Exists(_filePath))
+		// File.Exists also returns false on access errors. Only an absent main
+		// file with no player-owned auction state can start a new database.
+		try { _ = File.GetAttributes(_filePath); }
+		catch (FileNotFoundException)
 		{
-			// A broken save must never become a fresh account database on the next write.
-			_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath))
-				?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
-			if (_file.Accounts == null || _file.Characters == null)
-				throw new InvalidDataException("存档内容不完整。" + _filePath);
+			GameServer.EnsureNoOrphanedAuction(StateDir);
+			return;
 		}
+
+		_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath))
+			?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
+		if (_file.Accounts == null || _file.Characters == null)
+			throw new InvalidDataException("存档内容不完整。" + _filePath);
+		PrepareAccountCera(_file);
+		PrepareAccountCubes(_file);
 	}
+
+    // Local CN100 uses a single wallet per account. Keep the character view
+    // in sync so existing purchases still validate against the exact row read.
+    private static void PrepareAccountCera(FileDb db)
+    {
+        db.AccountCera ??= new();
+        foreach (var group in db.Characters.GroupBy(c => c.AccountId))
+        {
+            // Without an account entry the individual amounts have never
+            // been shared. Once established, never sum the mirrors again.
+            if (!db.AccountCera.ContainsKey(group.Key))
+                db.AccountCera[group.Key] = (int)Math.Min(int.MaxValue, group.Sum(c => (long)GetCera(c)));
+        }
+        for (int i = 0; i < db.Characters.Count; ++i)
+        {
+            var row = db.Characters[i];
+            int amount = db.AccountCera[row.AccountId];
+            if (GetCera(row) != amount)
+                db.Characters[i] = row with { StateJson = WithCera(row.StateJson, amount) };
+        }
+    }
+
+    // 只标记当前 C64 请求。GM 调整、仓库操作、寄售等其他点券变化不属于商城消费。
+    private readonly System.Threading.AsyncLocal<CashPassScope?> _cashPassScope=new();
+
+    private sealed class CashPassScope(CharStore store,string account,CashPassScope? previous) : IDisposable
+    {
+        internal readonly string Account=account;
+        internal volatile bool Closed;
+        public void Dispose()
+        {
+            Closed=true;
+            store._cashPassScope.Value=previous;
+        }
+    }
+
+    internal IDisposable BeginCashPassPurchase(string account)
+    {
+        var scope=new CashPassScope(this,account,_cashPassScope.Value);
+        _cashPassScope.Value=scope;
+        return scope;
+    }
+
+    // 已持有 _gate。只改本次准备落盘的副本，写盘失败时钱包、商品和经验一起回滚。
+    private void StageCashPassExperience(FileDb next,string account,long spent)
+    {
+        if (spent<=0 || _cashPassScope.Value is not {Closed:false} scope ||
+            scope.Account!=account || !ActivitySwitches.Enabled(2520)) return;
+
+        next.BattlePass.TryGetValue(account,out var draft);
+        _file.BattlePass.TryGetValue(account,out var prior);
+        var pass=draft==null ? new BattlePassState {AccountId=account} : CopyPass(draft);
+        if (pass.AccountId!=account || pass.Level is <1 or >100 || pass.Experience<0 ||
+            pass.Claimed is not {Length:28} || pass.Daily==null || pass.Weekly==null || pass.Seasonal==null)
+            throw new InvalidDataException("探险记状态无效，商城点券未扣除。");
+        // 同一笔高级凭证购买已在 SaveBattlePass 中改变等级并递增修订，直接沿用。
+        long revision=checked((prior?.Revision??0)+1);
+        if (pass.Revision!=(prior?.Revision??0) && pass.Revision!=revision)
+            throw new InvalidDataException("探险记进度已变化，商城点券未扣除。");
+        GameServer.ApplyCashPassExperience(pass,spent);
+        pass.Revision=revision;
+        next.BattlePass=new(next.BattlePass) { [account]=pass };
+    }
+
+    private void StageAccountCera(FileDb next)
+    {
+        if (ReferenceEquals(next.Characters, _file.Characters)) return;
+        Dictionary<string,long> deltas = null;
+        for (int i = 0; i < next.Characters.Count; ++i)
+        {
+            var updated = next.Characters[i];
+            var old = i < _file.Characters.Count ? _file.Characters[i] : null;
+            if (ReferenceEquals(old, updated)) continue;
+            if (old?.Id != updated.Id)
+            {
+                // Keep the old first match without capturing updated inside the roster loop.
+                old = null;
+                foreach (var candidate in _file.Characters)
+                {
+                    if (candidate.Id != updated.Id) continue;
+                    old = candidate;
+                    break;
+                }
+            }
+            // Creation inherits the balance. Deletion never deletes the wallet.
+            string account = updated.AccountId;
+            int before = old == null ? _file.AccountCera.GetValueOrDefault(account) : GetCera(old);
+            int after = GetCera(updated);
+            if (after == before) continue;
+            deltas ??= new();
+            deltas[account] = deltas.GetValueOrDefault(account) + after - before;
+        }
+        if (deltas == null) return;
+        next.AccountCera = new(_file.AccountCera);
+        foreach (var (account, delta) in deltas)
+        {
+            long balance = next.AccountCera.GetValueOrDefault(account) + delta;
+            if (balance is < 0 or > int.MaxValue) throw new InvalidDataException("账号点券余额超出范围。");
+            next.AccountCera[account] = (int)balance;
+            if (delta<0) StageCashPassExperience(next,account,-delta);
+        }
+        for (int i = 0; i < next.Characters.Count; ++i)
+        {
+            var row = next.Characters[i];
+            if (!deltas.ContainsKey(row.AccountId)) continue;
+            int amount = next.AccountCera[row.AccountId];
+            if (GetCera(row) == amount) continue;
+            var updated = row with { StateJson = WithCera(row.StateJson, amount) };
+            if (GetCera(updated) != amount) throw new InvalidDataException("账号点券未同步。");
+            next.Characters[i] = updated;
+        }
+    }
 
     // Publish only after the flushed temporary file has replaced store.json.
     // A later save must never pick up an earlier, rejected character change.
@@ -141,7 +274,12 @@ public sealed partial class CharStore
 	{
 		lock (_gate)
 		{
-			string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			if (next != null)
+            {
+                StageAccountCera(next);
+                StageAccountCubes(next);
+            }
+            string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			try
 			{
 				using (FileStream file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -184,7 +322,9 @@ public sealed partial class CharStore
         {
             [row.AccountId] = RetainedAdventureContribution(row)
         };
+        if (!StageWeddingRemoval(next,row)) return false;
         DropCharacterOptions(next,row);
+        RemoveRosterPosition(next,row);
         next.Characters.RemoveAt(index);
         SaveFile(next);
         return true;
@@ -326,8 +466,12 @@ public sealed partial class CharStore
 		{
 			if (!_file.Accounts.Any((AccountRow a) => a.Id == accountId))
 			{
-				_file.Accounts.Add(new AccountRow(accountId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), null));
-				SaveFile();
+				var next = _file.Stage();
+				next.Accounts = new(_file.Accounts)
+				{
+					new AccountRow(accountId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), null)
+				};
+				SaveFile(next);
 			}
 		}
 	}
@@ -540,9 +684,11 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			_file.Accounts.RemoveAll((AccountRow a) => a.Id == accountId);
-			_file.Accounts.Add(new AccountRow(accountId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), text));
-			SaveFile();
+			var next = _file.Stage();
+			next.Accounts = new(_file.Accounts);
+			next.Accounts.RemoveAll((AccountRow a) => a.Id == accountId);
+			next.Accounts.Add(new AccountRow(accountId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), text));
+			SaveFile(next);
 		}
 		return true;
 	}
@@ -620,7 +766,7 @@ public sealed partial class CharStore
 								var (level, job) = ParseState(stateJson);
 								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
 							}
-							return OrderRoster(list);
+							return list;
 						}
 						finally
 						{
@@ -644,14 +790,14 @@ public sealed partial class CharStore
 			}
 		}
 		lock (_gate)
-			return OrderRoster(_file.Characters.Where(c => c.AccountId == accountId).ToList());
+			return DisplayRoster(accountId);
 	}
 
 	public static (int Level, int Job) ParseState(string stateJson)
 	{
 		try
 		{
-			using JsonDocument jsonDocument = JsonDocument.Parse(stateJson);
+			var jsonDocument = ReadState(stateJson);
 			int item = ((!jsonDocument.RootElement.TryGetProperty("level", out var value)) ? 1 : value.GetInt32());
 			int item2 = (jsonDocument.RootElement.TryGetProperty("job", out var value2) ? value2.GetInt32() : 0);
 			return (Level: item, Job: item2);
@@ -818,26 +964,25 @@ public sealed partial class CharStore
 			var jsonDocument = ReadState(row.StateJson);
 			if (jsonDocument.RootElement.TryGetProperty("equipment", out var value) && value.ValueKind == JsonValueKind.Array)
 			{
-				List<(int, uint)> list = new List<(int, uint)>();
+				var list = new List<(int, uint)>(Math.Min(value.GetArrayLength(), 32));
 				foreach (JsonElement item in value.EnumerateArray())
 				{
 					if (item.ValueKind != JsonValueKind.Array)
 					{
 						continue;
 					}
-					List<long> list2 = new List<long>();
-					foreach (JsonElement item2 in item.EnumerateArray())
+					// Only successfully parsed integers count towards the pair.
+					long slot = 0, id = 0;
+					int numbers = 0;
+					foreach (var part in item.EnumerateArray())
 					{
-						if (item2.ValueKind == JsonValueKind.Number && item2.TryGetInt64(out var value2))
-						{
-							list2.Add(value2);
-						}
+						if (part.ValueKind != JsonValueKind.Number || !part.TryGetInt64(out long number)) continue;
+						if (++numbers == 1) slot = number;
+						else if (numbers == 2) id = number;
 					}
-					if (list2.Count == 2 && ((list2[0] >= 0 && list2[0] <= 23) || list2[0] == 24 || list2[0] == OffHandSlot || list2[0] == 32) && list2[1] > 0)
-					{
-				if (!GrowthGearExpired(jsonDocument.RootElement, 65536 + (int)list2[0], list2[1]))
-					list.Add(((int)list2[0], (uint)list2[1]));
-					}
+					if (numbers == 2 && ((slot >= 0 && slot <= 24) || slot == OffHandSlot || slot == 32) && id > 0 &&
+						!GrowthGearExpired(jsonDocument.RootElement, 65536 + (int)slot, id))
+						list.Add(((int)slot, (uint)id));
 				}
 				// 脱下最后一件后 equipment 为 []。读取时不能凭空补一套新手装。
 				return list;
@@ -882,7 +1027,7 @@ public sealed partial class CharStore
 		// 空数组表示玩家已脱空，格式异常时也不覆盖原数据。
 		try
 		{
-			using var doc = JsonDocument.Parse(row.StateJson);
+			var doc = ReadState(row.StateJson);
 			if (doc.RootElement.ValueKind != JsonValueKind.Object ||
 				doc.RootElement.TryGetProperty("equipment", out _))
 				return (row, false);
@@ -951,7 +1096,11 @@ public sealed partial class CharStore
 				PostgresUp = false;
 			}
 		}
-		return (from c in _file.Characters
+		// Every roster writer publishes a new list. Pin one committed version
+		// under the same lock, then sort it without holding up other readers.
+		List<CharRow> roster;
+		lock (_gate) roster = _file.Characters;
+		return (from c in roster
 			orderby c.AccountId, c.Slot, c.Id
 			select c).ToList();
 	}
@@ -1006,7 +1155,25 @@ public sealed partial class CharStore
 				PostgresUp = false;
 			}
 		}
-		return _file.Characters.FirstOrDefault((CharRow c) => c.Id == charId);
+        // 和多角色入场、活动消费共用发布锁，重连只读取已经提交的名单。
+        lock (_gate)
+        {
+            foreach (var row in _file.Characters)
+                if (row.Id == charId) return row;
+            return null;
+        }
+	}
+
+	// Caller holds _gate. Keep first-match order even for duplicate row IDs.
+	private int IndexOfRosterRowLocked(int charId, string accountId)
+	{
+		var rows = _file.Characters;
+		for (int i = 0; i < rows.Count; i++)
+		{
+			var row = rows[i];
+			if (row.Id == charId && row.AccountId == accountId) return i;
+		}
+		return -1;
 	}
 
 	public (int Accounts, int Characters) Counts()
@@ -1040,7 +1207,8 @@ public sealed partial class CharStore
 				PostgresUp = false;
 			}
 		}
-		return (Accounts: _file.Accounts.Count, Characters: _file.Characters.Count);
+		lock (_gate)
+			return (Accounts: _file.Accounts.Count, Characters: _file.Characters.Count);
 	}
 
 	private CharRow? MutateState(string accountId, int charId, Func<string, string> mutate)
@@ -1119,7 +1287,7 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			int num = IndexOfRosterRowLocked(charId, accountId);
 			if (num < 0)
 			{
 				return null;
@@ -1232,7 +1400,12 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithCera(st, Math.Max(0, cera)));
 	}
 
-	public static List<(int Slot, long ItemId, long Count)> GetInventory(CharRow row)
+	public static List<(int Slot, long ItemId, long Count)> GetInventory(CharRow row) =>
+		ReadInventoryRows(row, warehouseOnly: false);
+
+	// CubeView needs only warehouse rows. Still parse and filter every entry so
+	// expiry checks and malformed-input handling agree with the full reader.
+	private static List<(int Slot, long ItemId, long Count)> ReadInventoryRows(CharRow row, bool warehouseOnly)
 	{
 		try
 		{
@@ -1241,14 +1414,20 @@ public sealed partial class CharStore
 			{
 				return new List<(int, long, long)>();
 			}
-			List<(int, long, long)> list = new List<(int, long, long)>();
+			var list = new List<(int, long, long)>(warehouseOnly ? 0 : Math.Min(value.GetArrayLength(), 512));
+			// FixedCubeSlot maps each soul to a distinct slot in CubeItems.
+			Span<int> soulRows = stackalloc int[CubeItems.Length];
+			soulRows.Fill(-1);
 			foreach (JsonElement item in value.EnumerateArray())
 			{
 				if (item.ValueKind == JsonValueKind.Array && item.GetArrayLength() >= 3)
 				{
-					int num = ((item[0].ValueKind == JsonValueKind.Number) ? item[0].GetInt32() : (-1));
-					long num2 = ((item[1].ValueKind == JsonValueKind.Number) ? item[1].GetInt64() : 0);
-					long num3 = ((item[2].ValueKind == JsonValueKind.Number) ? item[2].GetInt64() : 0);
+					var slot = item[0];
+					int num = slot.ValueKind == JsonValueKind.Number ? slot.GetInt32() : -1;
+					var id = item[1];
+					long num2 = id.ValueKind == JsonValueKind.Number ? id.GetInt64() : 0;
+					var count = item[2];
+					long num3 = count.ValueKind == JsonValueKind.Number ? count.GetInt64() : 0;
 					if ((num >= 3 || num == 1 && num2 == 1) && num2 > 0 && num3 > 0)
 					{
 						if (num2 == SpiritStone && OldSpiritBag(jsonDocument.RootElement)) continue;
@@ -1262,13 +1441,17 @@ public sealed partial class CharStore
 						int fixedSlot = FixedCubeSlot(num2);
 						if (fixedSlot >= 369)
 						{
-							int existing = list.FindIndex(x => x.Item1 == fixedSlot && x.Item2 == num2);
+							int ledgerIndex = fixedSlot - FirstCubeSlot;
+							int existing = soulRows[ledgerIndex];
 							if (existing >= 0)
 								list[existing] = (fixedSlot, num2, Math.Min(2147483647L, list[existing].Item3 + num3));
 							else
+							{
+								soulRows[ledgerIndex] = list.Count;
 								list.Add((fixedSlot, num2, num3));
+							}
 						}
-						else
+						else if (!warehouseOnly || (num >= FirstCubeSlot && num < FirstCubeSlot + CubeItems.Length))
 						{
 							list.Add((num, num2, num3));
 						}
@@ -1326,10 +1509,31 @@ public sealed partial class CharStore
 		}
 	}
 
+    // Keep the stored keys intact for inventory checks, transfers and the vault.
+    // Only the worn packet reader needs to disambiguate a bare seal position.
+    internal sealed class UnsealedSnapshot(CharRow? owner)
+        : Dictionary<int,(byte Count,byte[] Ids,byte[] W1,byte[] W2)>
+    {
+        private HashSet<int>? legacyWorn;
+
+        internal bool HasLegacyWorn(int slot)
+        {
+            if (owner==null || (slot is <11 or >23 && slot!=OffHandSlot) || !ContainsKey(slot)) return false;
+            if (legacyWorn==null)
+            {
+                // Match TransferEquipmentRecords. An occupied bag slot always owns its bare key.
+                var eligible=GetEquipment(owner).Select(e=>e.EquipSlot).ToHashSet();
+                eligible.ExceptWith(GetInventory(owner).Select(e=>e.Slot));
+                legacyWorn=eligible;
+            }
+            return legacyWorn.Contains(slot);
+        }
+    }
+
 	// ---- 魔法封印开封态：StateJson 顶层 "unsealed"，按格子存 {count, ids[], w1[], w2[]}；老存档无此属性时视为空 ----
 	public static Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)> GetUnsealed(CharRow? row)
 	{
-		var result = new Dictionary<int, (byte, byte[], byte[], byte[])>();
+		var result = new UnsealedSnapshot(row);
 		if (row == null) return result;
 		try
 		{
@@ -1362,14 +1566,17 @@ public sealed partial class CharStore
 	private static byte[]? ReadByteArray(JsonElement el, string name, int count)
 	{
 		if (!el.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
-		var list = new List<byte>();
+		var bytes = new byte[count];
+		int length = 0;
 		foreach (JsonElement n in arr.EnumerateArray())
 		{
 			if (n.ValueKind != JsonValueKind.Number) return null;
-			list.Add((byte)n.GetInt32());
+			// Even surplus entries must undergo the original conversion before the length check.
+			byte value = (byte)n.GetInt32();
+			if (length < count) bytes[length] = value;
+			length++;
 		}
-		if (list.Count != count) return null;
-		return list.ToArray();
+		return length == count ? bytes : null;
 	}
 
 	public CharRow? SetUnsealed(string accountId, int charId, int slot, byte count, byte[] ids, byte[] w1, byte[] w2)
@@ -1390,13 +1597,22 @@ public sealed partial class CharStore
 	public static Dictionary<int, int> GetDurability(CharRow? row)
 	{
 		var result = new Dictionary<int, int>();
-		if (row == null) return result;
+		ReadDurability(row, 0, result);
+		return result;
+	}
+
+	// A single-slot query still reads every numeric key in order: a later alias can
+	// replace a value, and an invalid number stops the scan with the prior values.
+	private static int ReadDurability(CharRow? row, int targetSlot, Dictionary<int, int>? result)
+	{
+		int found = -1;
+		if (row == null) return found;
 		try
 		{
 			var jsonDocument = ReadState(row.StateJson);
 			if (!jsonDocument.RootElement.TryGetProperty("durability", out var value) || value.ValueKind != JsonValueKind.Object)
 			{
-				return result;
+				return found;
 			}
 			foreach (JsonProperty prop in value.EnumerateObject())
 			{
@@ -1404,14 +1620,15 @@ public sealed partial class CharStore
 				if (prop.Value.ValueKind != JsonValueKind.Number) continue;
 				int v = prop.Value.GetInt32();
 				if (v < 0) continue;
-				result[slot] = v;
+				if (result != null) result[slot] = v;
+				else if (slot == targetSlot) found = v;
 			}
 		}
 		catch
 		{
-			return result;
+			return found;
 		}
-		return result;
+		return found;
 	}
 
 	// 当前耐久：有记录用记录值，无记录用满耐久；不可修理的物品（上限 0）返回 0。
@@ -1419,12 +1636,8 @@ public sealed partial class CharStore
 	{
 		int max = RepairCatalog.MaxDurability(itemId);
 		if (max <= 0) return 0;
-		var map = GetDurability(row);
-		if (map.TryGetValue(canonicalSlot, out int v))
-		{
-			return v > max ? max : v;
-		}
-		return max;
+		int current = ReadDurability(row, canonicalSlot, null);
+		return current < 0 ? max : Math.Min(current, max);
 	}
 
 	public CharRow? SetDurability(string accountId, int charId, int slot, int value)
@@ -1442,6 +1655,7 @@ public sealed partial class CharStore
 		try
 		{
 			using JsonDocument jsonDocument = JsonDocument.Parse(stateJson);
+			string slotKey = slot.ToString();
 			using var stream = new MemoryStream();
 			using (var writer = new Utf8JsonWriter(stream))
 			{
@@ -1457,9 +1671,9 @@ public sealed partial class CharStore
 						bool replaced = false;
 						foreach (JsonProperty p2 in prop.Value.EnumerateObject())
 						{
-							if (p2.Name == slot.ToString())
+							if (p2.Name == slotKey)
 							{
-								writer.WriteNumber(p2.Name, value);
+								writer.WriteNumber(slotKey, value);
 								replaced = true;
 							}
 							else
@@ -1467,7 +1681,7 @@ public sealed partial class CharStore
 								p2.WriteTo(writer);
 							}
 						}
-						if (!replaced) writer.WriteNumber(slot.ToString(), value);
+						if (!replaced) writer.WriteNumber(slotKey, value);
 						writer.WriteEndObject();
 					}
 					else
@@ -1479,12 +1693,12 @@ public sealed partial class CharStore
 				{
 					writer.WritePropertyName("durability");
 					writer.WriteStartObject();
-					writer.WriteNumber(slot.ToString(), value);
+					writer.WriteNumber(slotKey, value);
 					writer.WriteEndObject();
 				}
 				writer.WriteEndObject();
 			}
-			return Encoding.UTF8.GetString(stream.ToArray());
+			return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
 		}
 		catch
 		{
@@ -1501,6 +1715,7 @@ public sealed partial class CharStore
 			{
 				return stateJson;
 			}
+			string slotKey = slot.ToString();
 			using var stream = new MemoryStream();
 			using (var writer = new Utf8JsonWriter(stream))
 			{
@@ -1513,7 +1728,7 @@ public sealed partial class CharStore
 						writer.WriteStartObject();
 						foreach (JsonProperty p2 in prop.Value.EnumerateObject())
 						{
-							if (p2.Name == slot.ToString()) continue;
+							if (p2.Name == slotKey) continue;
 							p2.WriteTo(writer);
 						}
 						writer.WriteEndObject();
@@ -1525,7 +1740,7 @@ public sealed partial class CharStore
 				}
 				writer.WriteEndObject();
 			}
-			return Encoding.UTF8.GetString(stream.ToArray());
+			return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
 		}
 		catch
 		{
@@ -1736,8 +1951,8 @@ public sealed partial class CharStore
 	// == the fixed slot makes AddInventoryItem stack/place them there
 	// instead of first-free in 65-120. Route A (user chose 2026-12-02):
 	// cubes stay in the crystal warehouse, they do NOT go to materials.
-	// Storage stays per-character (FreshRoot has no account-level
-	// inventory infra); only the slot is S100-aligned.
+	// AccountCubes owns all twelve balances. The per-role views allow existing
+	// costs and rewards to use these same native slots in one roster commit.
 	public static int FixedCubeSlot(long itemId)
 	{
 		switch (itemId)
@@ -1802,7 +2017,7 @@ public sealed partial class CharStore
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
-        if (ModCatalog.Coin(itemId)!=null || ModCatalog.HiddenCollectionCoin(itemId)) return (121,176);
+        if (itemId==490013621 || ModCatalog.Coin(itemId)!=null || ModCatalog.HiddenCollectionCoin(itemId)) return (121,176);
         if (itemId is >=490009250 and <=490009254 or 490009487 or 490009751 or 490009758) return (121,176);
         if (itemId is 490009248 or 490009249 or >=490009736 and <=490009750 or >=490009752 and <=490009757 or
             >=490009759 and <=490009805) return (65,120);
@@ -1816,7 +2031,7 @@ public sealed partial class CharStore
 		// 六色小晶块的新增物品使用 363～368。读取历史材料格时不改位置。
         if (itemId is >=10157249 and <=10157251 or >=10310267 and <=10310280 or
             >=10312108 and <=10312110 or 10318029) return (177,232);
-        if (itemId is 10002610 or 10002617 or 10315249 or 10315250 or 10315958 or 490016040) return (121,176);
+        if (itemId is 2683401 or 10002610 or 10002617 or 10315249 or 10315250 or 10315958 or 490016040) return (121,176);
         if ((itemId is >=2500000 and <=2500004 or >=2510000 and <=2510004 or
             >=2520000 and <=2520004 or >=2530000 and <=2530004)) return (Start: 289, End: 344);
         if (itemId is >=490009181 and <=490009183 or 490022047 or 490706389 or 490025097)
@@ -1827,6 +2042,8 @@ public sealed partial class CharStore
             itemId>0 && itemId<uint.MaxValue && FestivalTradeGoods.Prices.ContainsKey((uint)itemId))
             return (Start:65,End:120);
         if (itemId==490016968 || HarlemPass(itemId)) return (Start:121,End:176);
+        if (TimeRiftMaterials(itemId)) return (Start:121,End:176);
+        if (TimeRiftQuestItems(itemId)) return (Start:177,End:232);
         if (DarkDimensionCN.Weekly(itemId) || itemId==10315717) return (Start:65,End:120);
         if (itemId is SewingThread or 490708134 or 490711014 or 490711037 or 490711038) return (Start:121,End:176);
         if (ElfRewards.SetJar(itemId) || itemId is SewingMachine or 490708133 or 490708135 or 490711012 or
@@ -1969,7 +2186,7 @@ public sealed partial class CharStore
 			{
 				return new List<(int, long, int, long, long, int)>();
 			}
-			List<(int, long, int, long, long, int)> list = new List<(int, long, int, long, long, int)>();
+			var list = new List<(int, long, int, long, long, int)>(Math.Min(value.GetArrayLength(), 256));
 			foreach (JsonElement item3 in value.EnumerateArray())
 			{
 				if (item3.ValueKind == JsonValueKind.Array && item3.GetArrayLength() >= 6)
@@ -1994,11 +2211,10 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null, Dictionary<int, string>? initialSockets = null)
+	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items)
 	{
 		try
 		{
-			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item7 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) i) => i.Slot))
@@ -2016,7 +2232,6 @@ public sealed partial class CharStore
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
 				jsonArray2.Add(item6);
-				jsonArray2.Add(initialSockets != null && initialSockets.TryGetValue(item, out var seeded) ? seeded : TakeAvatarSocket(oldSockets, item2, item4));
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;
@@ -2026,6 +2241,28 @@ public sealed partial class CharStore
 		{
 			return stateJson;
 		}
+	}
+
+	// B 兼容：A 对齐装扮代码写入带徽章槽的第 7 列，1.2 原生 2 参版本保留 6 列布局。
+	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items,
+		Dictionary<string, List<string>>? oldSockets, Dictionary<int, string>? initialSockets)
+	{
+		try
+		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
+			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
+			JsonArray jsonArray = new JsonArray();
+			foreach (var item in items.OrderBy(i => i.Slot))
+			{
+				var row = new JsonArray(item.Slot, item.ItemId, item.Period, item.PurchasedAt, item.Count, item.Ability,
+					initialSockets != null && initialSockets.TryGetValue(item.Slot, out var seeded)
+						? seeded : TakeAvatarSocket(oldSockets, item.ItemId, item.PurchasedAt));
+				jsonArray.Add(row);
+			}
+			jsonObject["avatar_inventory"] = jsonArray;
+			return jsonObject.ToJsonString();
+		}
+		catch { return stateJson; }
 	}
 
 	public (CharRow? Row, int Slot, long NewCount, bool IsNew, long PurchasedAt) AddAvatarItem(string accountId, int charId, long itemId, int period, long count, long purchasedAt, int ability)
@@ -2058,7 +2295,7 @@ public sealed partial class CharStore
 			{
 				return new List<(int, long, int, long, int)>();
 			}
-			List<(int, long, int, long, int)> list = new List<(int, long, int, long, int)>();
+			var list = new List<(int, long, int, long, int)>(Math.Min(value.GetArrayLength(), 32));
 			foreach (JsonElement item3 in value.EnumerateArray())
 			{
 				if (item3.ValueKind == JsonValueKind.Array && item3.GetArrayLength() >= 5)
@@ -2235,6 +2472,17 @@ public sealed partial class CharStore
     {
         var doc = ReadState(row.StateJson);
         var skills = StoredSkills(doc.RootElement);
+        // 191 is the enchanter's passive [expert skill]. It is learned on
+        // becoming an enchanter, never by spending SP. Both skill styles read
+        // this trained rank, retaining their own free slot allocation.
+        if (skills.TryGetValue(191,out var passive))
+        {
+            if (doc.RootElement.TryGetProperty("expert_job",out var job) && job.ValueKind==JsonValueKind.Object &&
+                job.TryGetProperty("id",out var id) && id.TryGetInt32(out var number) && number==1 &&
+                job.TryGetProperty("level",out var level) && level.TryGetInt32(out var rank) && rank is >=1 and <=11)
+                skills[191]=(Math.Min(rank,10),passive.Slot);
+            else skills.Remove(191);
+        }
         if (skills.Count != 0) return skills;
         return StartingSkills(row.Job, GetGrowType(row), row.Level);
     }
@@ -2280,15 +2528,25 @@ public sealed partial class CharStore
 		try
 		{
 			var jsonDocument = ReadState(row.StateJson);
+			if (jsonDocument.CompletedQuestIds is { } cached) return new List<uint>(cached);
 			if (jsonDocument.RootElement.TryGetProperty("completed_quests", out var value) && value.ValueKind == JsonValueKind.Array)
 			{
-				List<uint> list = new List<uint>();
+				const int capacityLimit = 4096;
+				int length = value.GetArrayLength();
+				var list = new List<uint>(Math.Min(length, capacityLimit));
 				foreach (JsonElement item in value.EnumerateArray())
 				{
 					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2))
 					{
 						list.Add(value2);
 					}
+				}
+				// Bound retention to the existing preallocation limit. Keep the original
+				// filtering and capacity behavior for mixed or oversized arrays.
+				if (length <= capacityLimit && list.Count == length)
+				{
+					try { jsonDocument.CompletedQuestIds = list.ToArray(); }
+					catch (OutOfMemoryException) { return list; } // Optional cache must not erase parsed progress.
 				}
 				return list;
 			}
@@ -2323,15 +2581,16 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithCompletedQuests(st, quests));
 	}
 
-	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds)
+	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds, string manualDay = null)
 	{
 		CharRow charRow = FindCharacter(charId);
 		if ((object)charRow == null || charRow.AccountId != accountId)
 		{
 			return (Completed: new List<uint>(), AlreadyCompleted: new List<uint>(), Row: null);
 		}
-		List<uint> accepted = GetAcceptedQuests(charRow);
-		List<uint> completed = GetCompletedQuests(charRow);
+		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueDay(DateTimeOffset.UtcNow));
+		List<uint> accepted = GetAcceptedQuests(view);
+		List<uint> completed = GetCompletedQuests(view);
 		List<uint> list = new List<uint>();
 		List<uint> list2 = new List<uint>();
 		foreach (uint questId in questIds)
@@ -2345,23 +2604,26 @@ public sealed partial class CharStore
 			accepted.Remove(questId);
 			list.Add(questId);
 		}
-		CharRow item = MutateState(accountId, charId, (string st) => WithCompletedQuests(WithAcceptedQuests(st, accepted), completed));
+		if (list.Count == 0) return (list, list2, charRow);
+		CharRow item = MutateState(accountId, charId, st => WithCompletedQuests(
+			WithAcceptedQuests(RequireManualBase(st, charRow, view), accepted), completed));
 		return (Completed: list, AlreadyCompleted: list2, Row: item);
 	}
 
-	public (int Deleted, CharRow? Row) UncompleteQuest(string accountId, int charId, uint questId)
+	public (int Deleted, CharRow? Row) UncompleteQuest(string accountId, int charId, uint questId, string manualDay = null)
 	{
 		CharRow charRow = FindCharacter(charId);
 		if ((object)charRow == null || charRow.AccountId != accountId)
 		{
 			return (Deleted: 0, Row: null);
 		}
-		List<uint> completed = GetCompletedQuests(charRow);
+		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueDay(DateTimeOffset.UtcNow));
+		List<uint> completed = GetCompletedQuests(view);
 		if (!completed.Remove(questId))
 		{
 			return (Deleted: 0, Row: charRow);
 		}
-		CharRow charRow2 = MutateState(accountId, charId, (string st) => WithCompletedQuests(st, completed));
+		CharRow charRow2 = MutateState(accountId, charId, st => WithCompletedQuests(RequireManualBase(st, charRow, view), completed));
 		return (Deleted: ((object)charRow2 != null) ? 1 : 0, Row: charRow2);
 	}
 
@@ -2372,7 +2634,7 @@ public sealed partial class CharStore
 			var jsonDocument = ReadState(row.StateJson);
 			if (jsonDocument.RootElement.TryGetProperty("accepted_quests", out var value) && value.ValueKind == JsonValueKind.Array)
 			{
-				List<uint> list = new List<uint>();
+				var list = new List<uint>(Math.Min(value.GetArrayLength(), 4096));
 				foreach (JsonElement item in value.EnumerateArray())
 				{
 					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2))
@@ -2388,7 +2650,7 @@ public sealed partial class CharStore
 		}
 		if (ParseState(row.StateJson).Level > 1 || IsTutorialFinished(row))
 		{
-			return new uint[]{3145u}.Where(id=>!GetCompletedQuests(row).Contains(id)).ToList();
+			return GetCompletedQuests(row).Contains(3145u) ? new List<uint>() : new List<uint>(1) { 3145u };
 		}
 		return new List<uint>();
 	}
@@ -2519,7 +2781,7 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			int num = IndexOfRosterRowLocked(charId, accountId);
 			if (num < 0)
 			{
 				return null;
@@ -2658,7 +2920,7 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			int num = IndexOfRosterRowLocked(charId, accountId);
 			if (num < 0)
 			{
 				return null;
@@ -2679,10 +2941,11 @@ public sealed partial class CharStore
 		}
 	}
 
-    // Only inspect the roster here. C5 must recheck inside the same lock as
+    // C5 and C135 must recheck the roster and old names in the same lock as
     // insertion, since another creation may have claimed the name after C684.
     private bool FileCharacterNameTaken(string name) =>
-        _file.Characters.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        _file.Characters.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ||
+        FormerCharacterNameHeld(name,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
     internal bool IsCharacterNameAvailable(string name)
     {
@@ -2709,6 +2972,7 @@ public sealed partial class CharStore
 
 	public CharRow? CreateCharacter(string accountId, string name, int job, int slot, byte growType = 0)
 	{
+        if (!ModCareers.Available(job,growType & 15)) return null;
 		//IL_0047: Unknown result type (might be due to invalid IL or missing references)
 		//IL_004d: Expected Obj, but got Unknown
 		//IL_0059: Unknown result type (might be due to invalid IL or missing references)
@@ -2768,9 +3032,20 @@ public sealed partial class CharStore
             if (highest >= ushort.MaxValue || id > ushort.MaxValue) return null;
             id = Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
+            int wallet = _file.AccountCera.GetValueOrDefault(accountId);
+            if (wallet > 0) charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
+            if (_file.AccountCubes.TryGetValue(accountId,out var cubes))
+                charRow=WithAccountCubes(charRow,cubes);
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
-            SaveFile(next);
+            // 仍持有 _gate。SaveFile 在替换成功后才发布 next，失败已记日志。
+            // 只将未提交的写入失败作为建角失败回复，保留原名单、余额与下一个编号。
+            try { SaveFile(next); }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) &&
+                                       !ReferenceEquals(_file, next))
+            {
+                return null;
+            }
 			return charRow;
 		}
 	}
@@ -2840,7 +3115,7 @@ public sealed partial class CharStore
 		}
 	}
 
-	public int? DeleteCharacterByName(string accountId, string name)
+	public int? DeleteCharacterByName(string accountId, string name, int? expectedId = null)
 	{
 		//IL_002a: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0030: Expected Obj, but got Unknown
@@ -2864,7 +3139,8 @@ public sealed partial class CharStore
 						return null;
 					}
 				}
-				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE account_id=@a AND name=@n RETURNING id", val);
+				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE account_id=@a AND name=@n AND (@expected=-1 OR id=@expected) RETURNING id", val);
+                    val2.Parameters.AddWithValue("expected", expectedId ?? -1);
 					try
 					{
 						val2.Parameters.AddWithValue("a", (object)accountId);
@@ -2897,6 +3173,7 @@ public sealed partial class CharStore
 				return null;
 			}
             int id = _file.Characters[num].Id;
+            if (expectedId.HasValue && expectedId.Value != id) return null;
             return SaveRosterRemoval(num) ? id : null;
 		}
 	}
@@ -2974,7 +3251,7 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			int num = IndexOfRosterRowLocked(charId, accountId);
 			if (num < 0)
 			{
 				return (Level: 1, TotalExp: 0uL);
@@ -3021,7 +3298,7 @@ public sealed partial class CharStore
 
 	private static (int Level, ulong TotalExp) AddExpToState(string stateJson, ulong amount)
 	{
-		using var doc = JsonDocument.Parse(stateJson);
+		var doc = ReadState(stateJson);
 		int oldLevel = doc.RootElement.TryGetProperty("level", out var lv) ? lv.GetInt32() : 1;
 		ulong saved = doc.RootElement.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number &&
 			exp.TryGetUInt64(out ulong raw) ? raw : 0UL;
@@ -3133,7 +3410,7 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
-			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			int num = IndexOfRosterRowLocked(charId, accountId);
 			if (num < 0)
 			{
 				return (Remaining: 156, Used: 0);

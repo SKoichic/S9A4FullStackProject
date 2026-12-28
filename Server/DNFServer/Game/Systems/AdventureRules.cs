@@ -51,4 +51,5 @@ internal readonly record struct AdventureRecord(int Recommended, int Fiend, int 
 
 internal sealed record AdventureProfile(string Name, int Since, AdventureProgress Progress,
     CharRow[] Members, CharRow[] Collection, int CharacterCount, int LoginDay, int LoginDays,
-    IReadOnlyDictionary<int,int> Purchases, AdventureRecord Record, IReadOnlyDictionary<int, uint> Mastery);
+    IReadOnlyDictionary<int,int> Purchases, AdventureRecord Record, IReadOnlyDictionary<int, uint> Mastery,
+    CharRow? HighestMastery);

@@ -61,6 +61,9 @@ public sealed partial class GameServer {
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)>1){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
   ushort sourceSlot=BitConverter.ToUInt16(body,2);
   long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot).ItemId;
+  if(WeddingJarCN.IsJar(source)){
+   await OpenWeddingJarAsync(stream,s,sourceSlot,source,body);return;
+  }
   // The standard jar window repeats C27 itself. The first word is the
   // optional double reward selection, never a quantity or an "open all".
   if(body[0]==1){
@@ -69,6 +72,7 @@ public sealed partial class GameServer {
    }
    await OpenLegacyJarAsync(stream,s,sourceSlot,source,null,true);return;
   }
+  if(source==JoannGoldJar.Item){await OpenJoannGoldJarAsync(stream,s,sourceSlot,null);return;}
   if(source==490711013){await OpenDanjinItemAsync(stream,s,sourceSlot,source,null);return;}
   if(NeoDimensionCN.Jar(source)){await OpenNeoRelicAsync(stream,s,sourceSlot,source,null);return;}
   if(LegacyJars.Handles(source)){await OpenLegacyJarAsync(stream,s,sourceSlot,source,null);return;}

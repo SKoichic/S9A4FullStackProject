@@ -20,6 +20,11 @@ public sealed partial class CharStore {
    if(floor==0)planned.Remove(pair.Key);else planned[pair.Key]=(floor,pair.Value.Slot);
   }
   SkillBranches.Grant(planned,grow,expected.Level,expected.Job);
+  AwakeningSp.GrantFreeSkill(expected.Job,grow,expected.Level,discount,planned);
+  if(discount && AwakeningSp.FreeSkill(expected.Job,grow) is >0 and var freeId &&
+     skills.TryGetValue(freeId,out var old) && planned.TryGetValue(freeId,out var next) &&
+     !planned.Any(p=>p.Key!=freeId && p.Value.Slot==old.Slot))
+    planned[freeId]=(next.Level,old.Slot);
   // A complete known-skill reset leaves only free ranks. Remove legacy SP
   // bookkeeping residue too; retain the residual charge for unknown skills.
   bool unknown=planned.Keys.Any(id=>!ExpertJobs.IsSkill(id)&&SkillBranches.Get(expected.Job,id,grow)==null);
