@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -50,39 +49,33 @@ public sealed partial class CharStore
         return "";
     }
 
-    private (CharRow Row, T Value) GuildMutate<T>(CharRow actor, Func<GuildBook, Guild?, (CharRow Row, T Value)> mutate)
+    private (CharRow Row, T Value) GuildMutate<T>(CharRow actor, Func<GuildBook, Guild?, (CharRow Row, T Value)> mutate, Func<T,int>? walletCredit=null)
     {
         lock (_gate)
         {
-            if (!PostgresUp)
+            if (!_startedOnPostgres)
             {
-                var previous = _file.GuildRegistry;
-                int index = _file.Characters.IndexOf(actor);
-                if (index < 0) throw new GuildOpException("角色数据已变化，请重试");
-                var local = JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(previous)) ?? new GuildBook();
-                NormalizeGuildRanks(local);
-                var localOwn = local.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
-                var (nextRow, nextValue) = mutate(local, localOwn);
-                string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
+                var localBook = ReadGuildBook();
+                NormalizeGuildRanks(localBook);
+                AdvanceScores(localBook,DateTimeOffset.UtcNow);
+                var memberGuild = localBook.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
+                var result = mutate(localBook, memberGuild);
+                int credit=walletCredit?.Invoke(result.Value)??0;
+                if(credit==0) SaveGuildFile(actor,result.Row,localBook);
+                else
                 {
-                    _file.GuildRegistry = local;
-                    _file.Characters[index] = nextRow;
-                    using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    bool had=_file.AccountCera.TryGetValue(actor.AccountId,out int old);
+                    if(credit<0 || old<0 || old>int.MaxValue-credit)throw new GuildOpException("点券余额超限");
+                    _file.AccountCera[actor.AccountId]=old+credit;
+                    try { SaveGuildFile(actor,result.Row,localBook); }
+                    catch
                     {
-                        JsonSerializer.Serialize(file, _file);
-                        file.Flush(true);
+                        if(had)_file.AccountCera[actor.AccountId]=old;
+                        else _file.AccountCera.Remove(actor.AccountId);
+                        throw;
                     }
-                    File.Move(temp, _filePath, true);
                 }
-                catch
-                {
-                    _file.GuildRegistry = previous;
-                    _file.Characters[index] = actor;
-                    if (File.Exists(temp)) File.Delete(temp);
-                    throw;
-                }
-                return (nextRow, nextValue);
+                return result;
             }
             using var conn = new NpgsqlConnection(_cfg.ConnectionString);
             conn.Open();
@@ -94,9 +87,20 @@ public sealed partial class CharStore
                 init.CommandText = "SELECT registry FROM fresh_guilds WHERE world=1 FOR UPDATE";
                 book = JsonSerializer.Deserialize<GuildBook>((string)init.ExecuteScalar()!) ?? new GuildBook();
                 NormalizeGuildRanks(book);
+                AdvanceScores(book,DateTimeOffset.UtcNow);
             }
             var own = book.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
+            if (own != null) GuildRewardRules.SettleGuildTimers(own, DateTimeOffset.UtcNow);
             var (updated, value) = mutate(book, own);
+            int gain=walletCredit?.Invoke(value)??0;
+            if(gain!=0)
+            {
+                using var wallet=new NpgsqlCommand("UPDATE accounts SET cera=cera+@gain WHERE id=@account AND cera BETWEEN 0 AND @cap",conn,tx);
+                wallet.Parameters.AddWithValue("gain",gain);
+                wallet.Parameters.AddWithValue("account",actor.AccountId);
+                wallet.Parameters.AddWithValue("cap",int.MaxValue-Math.Max(0,gain));
+                if(gain<0 || wallet.ExecuteNonQuery()!=1)throw new GuildOpException("点券入账失败");
+            }
             if (updated.StateJson != actor.StateJson)
             {
                 using var cmd = new NpgsqlCommand("UPDATE characters SET state_json=@state, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@old", conn, tx);
@@ -307,7 +311,7 @@ public sealed partial class CharStore
             {
                 if (g.Master == actor.Id) throw new GuildOpException("会长不能直接退出，请先转让或解散公会");
                 if (!g.Members.Remove(actor.Id)) throw new GuildOpException("当前角色不在公会");
-                g.Members.Remove(actor.Id);
+                g.LeaveCircle(actor.Id);
                 return (actor, (Row: actor, Guild: g, TargetId: actor.Id, TargetName: actor.Name, Kind: (byte)1));
             }
             byte grade = g.GradeOf(actor.Id);
@@ -317,6 +321,7 @@ public sealed partial class CharStore
             byte targetGrade = g.GradeOf(targetId);
             if (targetGrade <= grade) throw new GuildOpException("只能踢出职级更低的成员");
             g.Members.Remove(targetId);
+            g.LeaveCircle(targetId);
             var removedName = targetName ?? "";
             g.Invitations.Remove(targetId); g.InviteTimes.Remove(targetId);
             return (actor, (Row: actor, Guild: g, TargetId: targetId, TargetName: removedName, Kind: (byte)2));
@@ -380,6 +385,22 @@ public sealed partial class CharStore
             var g = RequireGuild(own);
             if (g.GradeOf(actor.Id) is not (1 or 2)) throw new GuildOpException("没有权限修改公告");
             if (g.Notice != text) { g.Notice = text; g.ServicesRevision++; }
+            return (actor, (actor, g));
+        }).Value;
+    }
+
+    public (CharRow Row, Guild Guild) SetGuildRecommendedChannel(CharRow actor, uint region, uint channelId)
+    {
+        return GuildMutate(actor, (book, own) =>
+        {
+            var g = RequireGuild(own);
+            if (g.GradeOf(actor.Id) is not (1 or 2)) throw new GuildOpException("没有权限设置公会频道", 7);
+            if (g.RecommendedRegion != region || g.RecommendedChannel != channelId)
+            {
+                g.RecommendedRegion = region;
+                g.RecommendedChannel = channelId;
+                g.ServicesRevision++;
+            }
             return (actor, (actor, g));
         }).Value;
     }
@@ -463,12 +484,16 @@ public sealed partial class CharStore
         var states = GetCraftState(row);
         string? craft = states.TryGetValue(slot, out var state) && state.Item == itemId ? JsonSerializer.Serialize(state) : null;
         item = new Guild.GuildCargoItem { ItemId = itemId, Count = 1, Durability = durability, Craft = craft };
+        if (GetUnsealed(row).TryGetValue(slot, out var seal))
+            item.Seal = new Guild.CargoSeal(seal.Ids, seal.W1, seal.W2);
         return "";
     }
 
     private static void ApplyGearState(string state, int slot, Guild.GuildCargoItem item, out string newState)
     {
-        newState = state;
+        newState = WithoutUnsealed(state, slot);
+        if (item.Seal is { Count: > 0 } seal)
+            newState = WithUnsealed(newState, slot, seal.Count, seal.Ids, seal.W1, seal.W2);
         if (item.Durability >= 0) newState = WithDurability(newState, slot, item.Durability);
         if (!string.IsNullOrEmpty(item.Craft))
         {
@@ -519,10 +544,11 @@ public sealed partial class CharStore
             string state = WithInventory(actor.StateJson, inv);
             if (gear)
             {
-                state = WithoutDurability(state, sourceSlot);
+                state = WithoutUnsealed(WithoutDurability(state, sourceSlot), sourceSlot);
                 var states = GetCraftState(actor);
                 if (states.Remove(sourceSlot)) state = WithCraftState(state, states);
             }
+            g.RecordCargo(1, actor.Name, templateId, count, g.CargoItems[destinationSlot].Seal);
             g.CargoRevision++;
             return (actor with { StateJson = state }, new GuildCargoResult(actor with { StateJson = state }, g, destinationSlot));
         });
@@ -562,7 +588,12 @@ public sealed partial class CharStore
             item.Count -= count;
             if (item.Count <= 0) g.CargoItems.Remove(cargoSlot);
             string state = WithInventory(actor.StateJson, inv);
-            if (gear) ApplyGearState(state, dest, item, out state);
+            if (gear)
+            {
+                ApplyGearState(state, dest, item, out state);
+                state = EnsureMythOptions(state);
+            }
+            g.RecordCargo(2,actor.Name,templateId,count,item.Seal);
             g.CargoRevision++;
             var updated = actor with { StateJson = state };
             return (updated, new GuildCargoResult(updated, g, (ushort)dest));
@@ -577,6 +608,7 @@ public sealed partial class CharStore
         {
             var g = RequireGuild(own);
             if (g.GradeOf(actor.Id) is not (>= 1 and <= 4)) throw new GuildOpException("没有仓库权限");
+            if (destinationSlot >= g.CargoCapacity) throw new GuildOpException("仓库容量不足");
             if (!g.CargoItems.TryGetValue(sourceSlot, out var source) || source.ItemId != sourceTemplate)
                 throw new GuildOpException("仓库源物品已变化");
             g.CargoItems.TryGetValue(destinationSlot, out var target);
@@ -591,21 +623,45 @@ public sealed partial class CharStore
         return res with { Row = row };
     }
 
-    public GuildGrowthResult DonateGuild(CharRow actor, int amount)
+    public GuildDonationResult DonateGuild(CharRow actor, int amount)
     {
         if (amount <= 0 || amount > 10000000 || amount % 1000 != 0)
             throw new GuildOpException("捐献金额须为正整数，单次最多1000万金币，且为1000的整数倍。");
         int gold = GetGold(actor);
         if (gold < amount) throw new GuildOpException("金币不足，无法捐献。");
-        var (row, guild) = GuildMutate(actor, (book, own) =>
+        var (row, result) = GuildMutate(actor, (book, own) =>
         {
             var g = RequireGuild(own, "当前角色尚未加入公会");
             if (g.Funds + amount > int.MaxValue) throw new GuildOpException("本次捐献将超过公会金币基金上限。");
             g.Funds += amount;
+            ulong units = (ulong)(amount / 1000);
+            ulong expGain = units * 100ul;
+            byte level = g.GuardianLevel is >= 1 and <= 5 ? g.GuardianLevel : (byte)1;
+            uint rawFunds = (uint)Math.Min(units * 10ul, uint.MaxValue);
+            uint rawCoin = (uint)Math.Min(units, uint.MaxValue);
+            uint beforeFunds = g.PublicFunds;
+            g.PublicFunds = GuildRewardRules.AddCapped(g.PublicFunds, rawFunds, GuildRewardRules.PublicFundsCap(level));
+            uint addedFunds = g.PublicFunds - beforeFunds;
+            g.Experience = unchecked(g.Experience + expGain);
+            g.WeeklyContribution = GuildRewardRules.AddCapped(g.WeeklyContribution, (uint)Math.Min(expGain, uint.MaxValue),
+                GuildRewardRules.WeeklyContributionCap(level));
+            uint addedCoin = 0;
+            if (g.Members.TryGetValue(actor.Id, out var member))
+            {
+                uint beforeCoin = member.GuildCoin;
+                uint coin = GuildRewardRules.AddCapped(member.GuildCoin, rawCoin, GuildRewardRules.GuildCoinCap(level));
+                addedCoin = coin - beforeCoin;
+                member = member with
+                {
+                    GuildCoin = coin,
+                    WeeklyContribution = GuildRewardRules.AddSaturated(member.WeeklyContribution, (uint)Math.Min(expGain, uint.MaxValue)),
+                };
+                g.Members[actor.Id] = member;
+            }
             var next = actor with { StateJson = WithGold(actor.StateJson, gold - amount) };
-            return (next, g);
+            return (next, new GuildDonationResult(next, g, addedFunds, expGain, addedCoin));
         });
-        return new GuildGrowthResult(row, guild, false, true);
+        return result with { Row = row };
     }
 
     public GuildGrowthResult BuyGuildContent(CharRow actor, uint contentId)

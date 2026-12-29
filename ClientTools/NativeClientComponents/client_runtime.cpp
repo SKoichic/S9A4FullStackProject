@@ -373,7 +373,7 @@ static uint32_t QueryOnlineCharacter(void)
 #if defined(CN100_SHORTCUTS)
     char rep[512];
     int id = 0;
-    if (GmCall("{\"operation\":\"convenience-shortcut\",\"payload\":{\"action\":\"current\"}}",
+    if (GmCall("{\"operation\":\"client-current\",\"payload\":{}}",
                rep, sizeof(rep)) && JsonInt(rep, "cid", &id) && id > 0) return (uint32_t)id;
     return 0;
 #else

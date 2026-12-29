@@ -27,6 +27,11 @@ public static class MedalDaphne {
  internal static bool GuildGem(long item)=>item is >=90000 and <=90123 && item%10<=3;
 }
 public sealed partial class CharStore {
+ // 只有松散来源带有效期；已镶嵌的徽章继续提供自身属性。
+ private static bool EmblemInTime(CharRow row,int slot,long item,long now) =>
+     item is not (2510012 or 2510018) && !EmblemRecipesCN.Expired(item,now) &&
+     (!EmblemRecipesCN.ThreeDay(item) ||
+      !VoucherExpired(ReadState(row.StateJson).RootElement,slot,item,now));
  public sealed record MedalItem(int Slot,long Item,long Count,string Gems="",int Upgrade=0);
  public static List<MedalItem> GetMedals(CharRow row)=>JsonNode.Parse(row.StateJson)?["medal_inventory"]?.Deserialize<List<MedalItem>>()??new();
  // 关闭作品后只过滤发给客户端的勋章；存档与其他槽位的操作始终读取全量装备。

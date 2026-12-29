@@ -205,7 +205,9 @@ public static class Program
 					CharStore.CN100RosterSelfTest(),
 					CharStore.GmDirectSelfTest(),
 					CharStore.CombatWearSelfTest(),
-					GameServer.CN100DisassemblySelfTest()
+					GameServer.CN100DisassemblySelfTest(),
+					GameServer.CN100S3SelfTest(),
+					GameServer.CN100S4SelfTest()
 				};
 				foreach (string cn100Test in cn100Tests) Console.WriteLine(cn100Test);
 				return cn100Tests.All(t => t.Contains(" PASS ")) ? 0 : 1;

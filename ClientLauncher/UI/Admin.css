@@ -2,7 +2,7 @@
 body.gm-page,body.in-management{margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;background:#101013;grid-template-columns:minmax(0,1fr);color:#f7efdd}
 .gm-preview{width:min(96vw,1360px)}
 .hall{
-  --scenery:url("壁纸/流放者山脉.jpg");--sun:#f1d5a4;--ivory:#fff4df;--ink:#0b101d;--paper:#111a2be6;
+  --scenery:url("Wallpapers/exile-mountain.jpg");--sun:#f1d5a4;--ivory:#fff4df;--ink:#0b101d;--paper:#111a2be6;
   --mist:#bcc5d9;--rule:#acbbd137;--steel:#8495b2;
   --heading:"STZhongsong","SimSun","Songti SC",serif;
   --gold:var(--sun);--text:var(--ivory);--dim:#d1d7e4;--muted:#b2bfd3;--line:var(--rule);

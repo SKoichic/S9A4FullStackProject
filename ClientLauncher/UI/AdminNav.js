@@ -5,7 +5,7 @@ const hallNav=(()=>{
   const standalone=header.dataset.hall==="gm";
   const params=new URLSearchParams(location.search);
   const tile=window.self!==window.top?params.get("panel"):null;
-  const wallpapers=["希洛克","黑鸦之境","流放者山脉","鬼剑士"];
+  const wallpapers=["sirocco","black-crow","exile-mountain","swordsman"];
   const chosen=params.get("art");
   const fromLink=/^[0-3]$/.test(chosen)?Number(chosen):null;
   const navItems=[["mods","box","MOD 管理"],["saves","save","存档管理"],["gm","gm","GM 管理"]];
@@ -23,20 +23,20 @@ const hallNav=(()=>{
   }
   function update(name){
     const suffix=pageSuffix();
-    const launcher=standalone?"启动器.html"+suffix:"";
+    const launcher=standalone?"Launcher.html"+suffix:"";
     header.querySelector(".hall-home").href=launcher+"#home";
     for(const a of header.querySelectorAll("[data-panel]")){
       const id=a.dataset.panel;
-      a.href=id==="gm"?(standalone?"#mail":"GM管理.html"+suffix+"#mail"):launcher+"#"+id;
+      a.href=id==="gm"?(standalone?"#mail":"GmAdmin.html"+suffix+"#mail"):launcher+"#"+id;
       a.setAttribute("aria-current",id===name?"page":"false");
     }
   }
   function paint(index){
     art=tile?2:index;
     shell.classList.toggle("mountains",art===2);
-    shell.style.setProperty("--scenery",'url("壁纸/'+wallpapers[art]+'.jpg")');
+    shell.style.setProperty("--scenery",'url("Wallpapers/'+wallpapers[art]+'.jpg")');
     if(!standalone){
-      for(const a of document.querySelectorAll('#stage a[href^="GM管理.html"]'))a.href="GM管理.html"+pageSuffix()+"#mail";
+      for(const a of document.querySelectorAll('#stage a[href^="GmAdmin.html"]'))a.href="GmAdmin.html"+pageSuffix()+"#mail";
       document.querySelector("#cinema").classList.toggle("mountains",art===2);
     }
   }

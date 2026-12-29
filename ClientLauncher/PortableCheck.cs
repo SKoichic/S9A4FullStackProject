@@ -27,12 +27,12 @@ internal static class PortableCheck
     internal sealed record Group(string Name,string Directory,string[] Files);
 
     // 两个入口页直接加载的脚本和样式。壁纸、原画等允许缺省的素材不参与启动检查。
-    private static readonly Group Interface = new("启动器界面",Path.Combine(AppContext.BaseDirectory,"界面"),
-        ["启动器.html","GM管理.html",
-         "共用.css","桌面.css","管理界面.css","内置窗口.css","图标.js","管理导航.js","内置窗口.js",
-         "启动器.css","冒险工具.css","日志阅读.css","作品选择.css","存档修改.css",
-         "启动器.js","冒险工具.js","日志阅读.js","作品选择.js","备份页.js","存档修改.js","MOD管理.js",
-         "GM管理.css","GM拓展.css","GM控制台.css","GM管理.js","GM活动.js","任务名称.js","GM控制台.js","GM操作.js"]);
+    private static readonly Group Interface = new("启动器界面",Path.Combine(AppContext.BaseDirectory,"UI"),
+        ["Launcher.html","GmAdmin.html",
+         "Common.css","Desktop.css","Admin.css","Dialog.css","Icons.js","AdminNav.js","Dialog.js",
+         "Launcher.css","Tools.css","LogReader.css","ModSelect.css","SaveEditor.css",
+         "Launcher.js","Tools.js","LogReader.js","ModSelect.js","Backup.js","SaveEditor.js","ModAdmin.js",
+         "GmAdmin.css","GmExtra.css","GmConsole.css","GmAdmin.js","GmEvents.js","QuestNames.js","GmConsole.js","GmActions.js"]);
 
     // 直接开窗或重新加载页面也须检查，避免关键脚本缺失后只报等待超时。
     internal static string RequireInterface()

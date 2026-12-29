@@ -130,7 +130,7 @@ internal static class UniqueBeasts
         return folder;
     }
 
-    internal static Dictionary<long,BeastKind> Registered(string home,JsonElement root,ModRules rules)
+    internal static Dictionary<long,BeastKind> Registered(string home,JsonElement root,ModRules rules,HashSet<long>? skinSockets=null)
     {
         var result=new Dictionary<long,BeastKind>();
         if (rules.Avatars.Count==0) return result;
@@ -173,6 +173,10 @@ internal static class UniqueBeasts
                     if (!path.EndsWith(".equ",StringComparison.OrdinalIgnoreCase)) continue;
                     if (!path.StartsWith("equipment/",StringComparison.OrdinalIgnoreCase))path="equipment/"+path;
                     var equip=Script(folder,files,"pvf/"+path);
+                    // The compiled v1 avatar table omits socket data. Reuse the same
+                    // committed, digest-checked file as the avatar-type lookup.
+                    if (equip!=null && rules.Kinds.GetValueOrDefault(item)=="[skin avatar]" &&
+                        GiftCatalog.DeclaresSkinSockets(equip)) skinSockets?.Add(item);
                     if (equip==null || !int.TryParse(Type.Match(equip).Groups[1].Value,out int code)) continue;
                     if (code is >=0 and <28) result[item]=new((byte)code,1000);
                     else if (added.TryGetValue(code,out var kind)) result[item]=kind;

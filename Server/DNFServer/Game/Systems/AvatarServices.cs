@@ -5,6 +5,9 @@ namespace FreshRoot;
 internal static partial class AvatarServices
 {
     private const int Width=6;
+    // 达芙妮接受所有符合条件的永久稀有装扮，包括与克隆券来源表不同的旧外观。
+    internal static int UniqueIngredientPart(int job,long id) =>
+        Find(job,id,out int part,out _)==3 && part is >=0 and <8 ? part : -1;
     private static int Find(int job,long id,out int part,out bool dye)
     {
         part=-1;

@@ -22,7 +22,13 @@ public sealed partial class CharStore {
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
      FusionPart? Fusion=null,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-     uint TitleEnchant=0)
+     uint TitleEnchant=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     ulong ChronicleFirst=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     ulong ChronicleSecond=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     bool NoTransportStone=false)
 {
      // B 兼容：1.2 将称号珠表号与序号打包为 TitleEnchant，展开为旧字段供 A 对齐代码读取。
      public ushort TitleTable => (ushort)TitleEnchant;

@@ -42,6 +42,20 @@ public sealed partial class CharStore
                 $"{ArenaBoxSkillPrefix}{WeavingName(plan.Profession)}制作熟练度达到 {plan.MakingLevel} 级。原盒已保留，仍可在帝国竞技场商店退换。");
     }
 
+    private static bool ReadWeavingExperience(CharRow row,string kind,out int xp)
+    {
+        xp=0;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        if(root.TryGetPropertyValue(WeavingKey,out var node))
+        {
+            if(node is not JsonObject byType) return false;
+            if(byType.TryGetPropertyValue(kind,out var entry) &&
+               (entry is not JsonValue value || !value.TryGetValue<int>(out xp) || xp is <0 or >140))
+                return false;
+        }
+        return true;
+    }
+
     private static bool WeavingReady(CharRow row,int slot,long paper,string kind,int level,int required,
         out int xp,out string reason)
     {
@@ -52,14 +66,7 @@ public sealed partial class CharStore
         reason=$"这张设计图需要角色达到 {level} 级。";
         if(row.Level<level) return false;
         reason="制作熟练度记录异常，无法制作。";
-        var root=JsonNode.Parse(row.StateJson)!.AsObject();
-        if(root.TryGetPropertyValue(WeavingKey,out var node))
-        {
-            if(node is not JsonObject byType) return false;
-            if(byType.TryGetPropertyValue(kind,out var entry) &&
-               (entry is not JsonValue value || !value.TryGetValue<int>(out xp) || xp is <0 or >140))
-                return false;
-        }
+        if(!ReadWeavingExperience(row,kind,out xp)) return false;
         int rank=WeavingRank(row.Level,xp);
         reason=$"{WeavingName(kind)}制作熟练度需要 {required} 级，当前 {rank} 级。可用同材质稀有设计图练习。";
         return rank>=required;

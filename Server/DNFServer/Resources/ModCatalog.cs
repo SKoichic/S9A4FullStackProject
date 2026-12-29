@@ -12,6 +12,8 @@ namespace FreshRoot;
 internal static class ModCatalog
 {
     private static readonly Lazy<ModRules> Snapshot=new(Read);
+    private static readonly System.Collections.Generic.HashSet<long> SkinSockets=new();
+    internal static bool HasSkinSockets(long item) { _=Data; return SkinSockets.Contains(item); }
     internal static ModRules Data=>Snapshot.Value;
     private static bool _stormWeek;
     private static bool _gallery;
@@ -177,7 +179,7 @@ internal static class ModCatalog
             throw new InvalidDataException(message);
         using var pvf=File.OpenRead(Path.Combine(client,"Script.pvf"));
         if(Convert.ToHexString(SHA256.HashData(pvf))!=expected)throw new InvalidDataException(message);
-        _beasts=UniqueBeasts.Registered(home,root,result);
+        _beasts=UniqueBeasts.Registered(home,root,result,SkinSockets);
         ModCareers.Register(root);
         _stormWeek=StormWeekly.Included(root);
         var packs=root.GetProperty("Packs").EnumerateArray();

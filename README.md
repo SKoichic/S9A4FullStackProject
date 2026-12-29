@@ -30,7 +30,7 @@ S9A4FullStackProject/
 │   ├── Launcher.ico / ActivityPeriods.json
 │   ├── *.cs                          # 窗口、单机启动、GM、存档、工具与热键
 │   ├── ModManagement/                # 直接编入启动器的通用 MOD 管理源码
-│   ├── 界面/                         # 启动器 / GM / MOD 页面（运行期按相对路径读取）
+│   ├── UI/                           # 启动器 / GM / MOD 页面（运行期按相对路径读取）
 │   └── StartupEntry/                 # 独立 .NET Framework 启动入口（单独编译，不参与启动器）
 ├── ClientPatchs/                     # 客户端补丁源码与数据
 │   ├── README.md                     # 补丁组织与构建期打包说明
@@ -94,13 +94,13 @@ S9A4FullStackProject/
 | 根目录 | `Program.cs`（项目入口）、`Client100Launcher.csproj`（构建入口）、`Launcher.ico`、`ActivityPeriods.json` |
 | 根目录 `*.cs` | WebView2 宿主、单机启动、账号档案、存档、内置 GM 面板、热键、宽屏和日志 |
 | `ModManagement/` | 直接编入启动器的通用 MOD 管理代码 |
-| `界面/` | 启动器、GM 与 MOD 页面资源（运行期按相对路径读取） |
+| `UI/` | 启动器、GM 与 MOD 页面资源（运行期按相对路径读取） |
 | `StartupEntry/` | 独立 .NET Framework 启动入口 `LaunchSingle.cs`（由 `build.ps1` 单独编译） |
 
 ## 关键边界与放置约定
 
-1. **GM 归属**：GM 能力保留在启动器（`ClientLauncher/LauncherGm.cs` 与 `ClientLauncher/界面/`）和服务端（`Server/DNFServer/GmWeb/`），不单独迁出为独立 GM 工具。
-2. **命名规范**：源码目录优先英文；启动器界面和发行目录沿用运行时要求的中文名。
+1. **GM 归属**：GM 能力保留在启动器（`ClientLauncher/LauncherGm.cs` 与 `ClientLauncher/UI/`）和服务端（`Server/DNFServer/GmWeb/`），不单独迁出为独立 GM 工具。
+2. **命名规范**：源码目录与启动器页面文件均使用英文；仅发行目录中与运行校验绑定的目录名沿用中文，详见 [英文命名对照](Docs/Build/MigrationAndBuildGuide.md#英文命名对照)。
 3. **登录器 vs 客户端工具**：`ClientLauncher` 只放登录器本体；周边工具、C++ 组件、制作期辅助工程放 `ClientTools`。
 4. **补丁隔离**：`ClientPatchs/Mods/` 下每个补丁独立打包；`BuiltInRepairs.zip` 为内置修复集，`WideRoomBorders.zip` 为宽屏补边动画，均由启动器构建期内嵌。
 5. **Plugins vs Tools**：参与业务扩展的插件源码放 `Plugins`；SDK、运行库、第三方程序放 `Tools`。

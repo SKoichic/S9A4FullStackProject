@@ -1,6 +1,6 @@
 # 100CN 1.1–1.3 客户端与 1.3 公开版服务端迁移计划
 
-**状态：C1、C2、C3、S1、S2 已完成代码迁移与离线验证，S3–S4 暂缓。** 目标为 S9A4 `develop`，盘点基线 `010b625`。以下盘点表格保留迁移前的差异基线；本阶段实际结果、验证证据和跨端待办见第 5、6 节及 [执行进度记录](OpcodeAndLogicGapAnalysis.md#100cn-11–13-客户端与-13-公开版服务端2026-12-29-规划)。本轮没有覆盖正在使用的发行目录、玩家数据或推送远端。
+**状态：C1、C2、C3、S1、S2、S3、S4 已完成代码迁移与离线验证；实机验收待用户在同版发行环境执行。** 目标为 S9A4 `develop`，盘点基线 `010b625`。以下盘点表格保留迁移前的差异基线；本阶段实际结果和验证证据见第 5–7 节及 [执行进度记录](OpcodeAndLogicGapAnalysis.md#100cn-11–13-客户端与-13-公开版服务端2026-12-29-规划)。本轮没有覆盖正在使用的发行目录、玩家数据或推送远端。
 
 ## 1. 依据与取舍
 
@@ -46,11 +46,11 @@
 
 | 参考 | 参考 / B / 共同 | 仅参考 / 守卫覆盖 / MISSING | 仅 B |
 | --- | ---: | ---: | ---: |
-| poemtry | 313 / 408 / 272 | 41 / 41 / 0 | 136 |
-| 1.2 修复版 | 342 / 408 / 342 | 0 / 0 / 0 | 66 |
-| 1.3 公开版 | 364 / 408 / 348 | 16 / 0 / 16 | 60 |
+| poemtry | 325 / 433 / 283 | 42 / 42 / 0 | 150 |
+| 1.2 修复版 | 342 / 433 / 342 | 0 / 0 / 0 | 91 |
+| 1.3 公开版 | 364 / 433 / 364 | 0 / 0 / 0 | 69 |
 
-上表 B 列是 S1 补齐 C48、C408 后的实测口径（迁移前为 406 / 342 / 346，见 [执行进度记录](OpcodeAndLogicGapAnalysis.md#100cn-11–13-客户端与-13-公开版服务端2026-12-29-规划)）。历史 318/318 是此前迁移时点的结果。当前 1.3 相对 1.2 新增 23 个 case，其中 16 个 B 未命中，7 个同号；不再列出的 C14 与 1.2 队友分支有关，保留 B 的处理。剩余 16 项全部属于 S3/S4：`237, 271, 370, 406, 595, 1410, 1413, 1556, 1585, 1587, 1596, 1597, 1636, 1737, 1847, 1950`。
+上表 B 列是 S3/S4 完成后的实测口径（S1 补齐 C48、C408 后为 408；迁移前为 406 / 342 / 346，见 [执行进度记录](OpcodeAndLogicGapAnalysis.md#100cn-11–13-客户端与-13-公开版服务端2026-12-29-规划)）。历史 318/318 是此前迁移时点的结果。S3/S4 补齐了 1.3 剩余的 16 个 opcode；同时 poemtry 参考源在迁移期间更新到 `eee1610`（A 由 313 增至 325），新增的公会小组/红包/排名（C1294/1296/1297/1298/1498/1499/1774/1775）、C262 货物历史、C47 禁止丢弃与 C604 怪物卡片备用入口也已按实现迁入并接入，三套口径均达到 `MISSING 0`。
 
 `精灵的诗歌/src/FreshRoot` 从 977 到 1,042 个文件：新增 96、变更 345、公开版不再提供 31、未变 601。新增中 95 个未匹配，另 1 个 `GameServer.CrystalContract.cs` 已有本地实现；变更中 201 个本地仍等于 1.2、143 个存在独立差异、1 个 `GuildDungeonProgress.cs` 属旧公会模型。31 个缺省文件涉及队友、`ModCareers`、`ATInfighterSkills`、`ATParamedicSkills` 等，均非删除列表。另计 `服务端规则/ModRules.cs`，不混入上述数字。
 
@@ -79,7 +79,7 @@
 
 ### C2　MOD、资源、检索和启动器界面
 
-- MOD 核心：`ClientLauncher/ModManagement/` 的 16 个顶层源文件全部对齐 1.3，新增 `ModSkillReplay.cs`；保留 `replayCount` 界面计数（这是 `MOD管理.js` 相对 1.3 的唯一有意差异）。导入、替换和失败恢复继续走原有原子提交与 CAS 路径。
+- MOD 核心：`ClientLauncher/ModManagement/` 的 16 个顶层源文件全部对齐 1.3，新增 `ModSkillReplay.cs`；保留 `replayCount` 界面计数（这是 `UI/ModAdmin.js`，原名 `MOD管理.js`，相对 1.3 的唯一有意差异）。导入、替换和失败恢复继续走原有原子提交与 CAS 路径。
 - 启动器业务与界面：更新 1.3 的 GM 发放、活动与日志展示、存档换机检查及相应界面；保留智能队友日志、AI/职业相关提示、回放计数和仓库自有离线构建。GM 直接入包需服务端 `status.directGifts=true`，旧服务端会被明确拒绝；活动 2646 与 `ExtraRosterSlots` 的完整联动属于 S2/S4，不在本阶段上线。
 - 资源：`BuiltInRepairs.zip`、`CN100.Repairs.zip`、`CN100.Items.gz`、`CN100.ModRuntime.zip` 对齐 1.3；内置修复共 16,144 条、35 个 `_variants` 目录、945 条变体文件，物品索引 295,324 条。制作期 `PvfMerge`/`ItemCatalog` 规则和适配器同步；其中 `PvfMerge` 与 `ItemCatalog` 依赖外部 PVF-Utility 制作工作区，本轮只做脚本解析和工程检查，未构建制作工具或访问私有 PVF。
 - 验证：`-项目 启动器`、`-项目 全部` 编译通过；`TestLauncherMods.ps1` 在临时目录读取 84 个内置修复分组、295,324 条物品目录，验证 1.4 REP 路径映射、CRC 错误拒绝及每周任务变体；各更新 JS 经 `node --check`，PowerShell 脚本经解析器检查。
@@ -87,7 +87,7 @@
 ### C3　原生宿主、插件 V1、内辅和版本识别
 
 - 完成：迁入 `us100_plugin_api.h`、`plugin_host.h`、`plugin_native_notice.h`、`wide_cinematic_custom.h` 和原生 `build.cmd`；`client_runtime.cpp` 接入通用 DLL 插件工作线程与帧回调；`wide_client.h` 接入剧情镜头固定宽度与本地镜头保护。`build.ps1` 先编译原生组件并将本次 `us100_shortcuts.dll` 的 SHA-256 写入启动器程序集元数据 `CN100MenuBuild`。
-- 保留：本项目 12 个 AI/队友专用原生头文件，以及 B 版菜单、设置和快捷键提示。公开版 1.3 中移除这些扩展的差异不据以删功能；`client_runtime.cpp` 继续调用现有服务端支持的 `convenience-shortcut current`，服务端 `client-current` 留待 S2/S3 迁移后统一。
+- 保留：本项目 12 个 AI/队友专用原生头文件，以及 B 版菜单、设置和快捷键提示。公开版 1.3 中移除这些扩展的差异不据以删功能；`client_runtime.cpp` 已在 S3/S4 阶段切换到服务端 `client-current` 契约。
 - 验证：`build.ps1 -项目 客户端组件` 与 `-项目 全部` 成功，两个 DLL 均为 x64；启动器元数据与本次内辅摘要一致。受控原生测试验证 ABI 不匹配拒绝、重复 ID 拒绝、`on_load`/`on_tick`/`on_frame`/`on_unload` 顺序和工作线程启停。
 
 ## 6. S1、S2 阶段结果（2026-12-29）
@@ -112,9 +112,27 @@
 - 既有 31 项离线自检全量运行 PASS；`audit_opcodes.py` 默认口径 **313 / 408 / common 272 / MISSING 0**，1.2 口径 **342 / 408 / MISSING 0**，1.3 口径 **364 / 408 / MISSING 16**（全部为 S3/S4）。
 - 未覆盖 `dist/` 与运行目录，未启动真实客户端或游戏；实机登录、GM 发放、角色栏扩容、存档兼容与 MOD 联动需用户在同版成套发行环境验收。
 
-### 跨端待办（下个阶段）
+## 7. S3、S4 阶段结果（2026-12-29）
 
-- S3：装备、交易、外观相关 16 个 1.3 缺口中的主体与配套模型；同步背包扩展、强化保护、继承、附魔、护石、金库与礼盒。
-- S4：任务、地图与结算，含活动 2646、移动药剂 C237 等；完成后重新核对三套 opcode 对账。
-- 原生 `client_runtime.cpp` 从 `convenience-shortcut current` 切换到服务端 `client-current`，并与启动器成套验收。
-- 实机验收：启动器窗口、MOD 导入/撤销、宽屏/剧情镜头、AI 队友、内辅快捷键、原生插件、新职业、GM 直接入包与角色栏均由用户在同版成套发行环境中验证；本阶段没有启动真实窗口或游戏。
+### S3　装备、交易、外观
+
+- 主体处理器：迁入并对齐 1.3 的 `NativeConversionCN`（C271）、`CharStore.ChronicleBreath`（C370）、`GameServer.MonsterCards` 与 `MonsterCards.Pvf`（C406/595）、`EpicProductionCN`（C1410/1413）、`CharStore.PreyCraft` 与 `PreyCraftCN.Pvf`（C1556/1596/1636）、`CharStore.DarkRevelation`（C1597）、`AdditionalRaidTrophyCN`（C1737）、`EpicChoiceCN`/`EpicProductionCN`（C1847）、`CharStore.AvatarWindows`（C1585/1587）、`GameServer.NativeAvatarForms`（C1950 武器克隆），以及 `AvatarSkinSockets`、`CharStore.AvatarCopies`、`AvatarCraftCatalog`、`GiftCatalog` 双彩孔皮肤字段适配；C1787 神器装扮沿用本仓库既有 `GameServer.AvatarCompound.cs`，不重复覆盖。`CraftState` 增加 1.3 的称号附魔字段；`AvatarServices`、`ModCatalog`、`GiftCatalog` 与 `EmblemRecipesCN` 同步依赖。
+- 既有配套：背包扩展、强化/继承/附魔/护石、账号金库、兑换及本地礼盒仍使用本仓库成熟实现；1.3 独有的辅助表（`BagExpansionCN`、`NativeGearLimitsCN`、`GiftCatalog.NativePacks/NativeSelection`、`InventoryRepackCN` 等）未整包覆盖，避免绕过本地 CAS、锁定与存档迁移路径。C26/C408 因此仍沿用本地 `NoDisassembly` craft mark 校验。
+- 验证：Release 构建 0 警告 0 错误；`CN100S3SelfTest` 覆盖转换票/保留物品/输入与目标、1410/1413 帧解码与重复槽拒绝、普雷材料与暗黑启示选项、追加战利品表、怪物卡片工具与升级概率、C47 拒绝包；全部 PASS。
+
+### S4　任务、地图与结算 / 公会扩展
+
+- C237 移动药剂：迁入 `TravelPotionsCN`，八个传送物品的保留集合、等级与旅馆目标按 1.3 口径；`TownResume.PotionLanding`/`PotionInnExit` 适配本地 `TownResume` 权限落点。
+- 默认基线补齐：poemtry 参考源更新后新增的公会小组/红包/排行榜（C1294/1296/1297/1298/1498/1499/1774/1775）、C262 货物历史、C47 禁止丢弃、C604 怪物卡片备用入口，均按 poemtry 实现迁入：`GameServer.GuildExtras.cs`、`CharStore.GuildExtras.cs`、`Guilds.cs`/`CharStore.GuildClient.cs` 的 Circle/Envelope/评分与货物历史/密印模型、`GameServer.Guild.cs` 的 C262 回包与 1499 正式月榜替换旧空榜桩。`TryGuildAsync` 守卫补 262。
+- 既有 S4 能力复核：活动 2646 已在 `ActivityControl` 的实装集合中并保持 1.3 口径；爱莎、乔安许可/次数（本地 `LandLeft` 账本）、双祭坛、代号希望、智慧引导、裂缝、圣域、漩涡、希洛克、黑鸦、奥兹玛与公会副本沿用本仓库既有实现；1.3 的独立辅助文件（`JoannEntry/Tickets`、`MetroRiftCN`、`Sanctuary*`、`TpTraining`、`NativeGrowthCN` 等）未整包覆盖，避免替换本地已验收的结算/回执/理智/同行限制逻辑。
+- 原生契约：`client_runtime.cpp` 的在线角色查询由 `convenience-shortcut current` 切换到服务端 `client-current`，与启动器/服务端成套构建。
+- 验证：`CN100S4SelfTest` 覆盖传送药剂物品/等级/旅馆目标、公会评分与月榜结转、C1498 117 字节与 C1499 列表/拒绝包、C262 货物历史与密印选项、红包有效期/账号限领。
+
+### 验收结果
+
+- `dotnet build Server/DNFServer/DNFServer.csproj -c Release`：默认、`CN100Shortcuts=false`、`CN100Shortcuts=true` 均 **0 警告 0 错误**。
+- `pwsh -NoProfile -File .\build.ps1 -项目 全部`：服务端、客户端组件、启动器、独立入口全部成功。
+- `cn100-selftest` 6 项（S1/S2 4 项 + S3/S4 2 项）与既有 31 项离线自检全量 PASS。
+- `TestLauncherLayout.ps1`、`TestLauncherMods.ps1` PASS。
+- `audit_opcodes.py`：poemtry 口径 **325 / 433 / common 283 / 42 项守卫覆盖 / MISSING 0**；1.2 口径 **342 / 433 / 342 / MISSING 0**；1.3 口径 **364 / 433 / 364 / MISSING 0**。
+- 未修改 `dist/`、玩家数据，未推送远端，未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键、插件加载、新职业、角色扩容、任务与副本仍由用户在同版成套发行环境验收。

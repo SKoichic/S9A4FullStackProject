@@ -53,7 +53,7 @@ if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst }
 
 - **本目录放什么**：面向客户端的补丁资源包、补丁专属源码与说明；每个补丁保持独立，不跨包引用。
 - **不放什么**：
-  - 登录器本体源码与 MOD 管理框架 → `ClientLauncher/`（根目录、`ModManagement/`、`界面/` 等）
+  - 登录器本体源码与 MOD 管理框架 → `ClientLauncher/`（根目录、`ModManagement/`、`UI/` 等）
   - 客户端周边工具与制作期辅助工程（C++ 组件、PVF 合并器、物品索引）→ `ClientTools/`
   - 构建期离线 NuGet 包、内嵌资源成品与构建脚本 → `Tools/`
   - 可插拔业务插件源码 → `Plugins/`

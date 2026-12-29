@@ -50,7 +50,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 | `02-开发源码/精灵的诗歌/src/FreshRoot/*.json*` | `Server/DNFServer/Resources/` | 74 个静态资源表，嵌入式逻辑名保持 `FreshRoot.<文件名>` |
 | `02-开发源码/精灵的诗歌/服务端规则/ModRules.cs` | `Server/DNFServer/Resources/ModRules.cs` | 服务端专用规则，与合并器版本分离 |
 | `02-开发源码/100CN启动器/*.cs` | `ClientLauncher/` | 主体代码平铺 |
-| `02-开发源码/100CN启动器/界面/` | `ClientLauncher/界面/` | 运行期按相对路径读取 |
+| `02-开发源码/100CN启动器/界面/` | `ClientLauncher/UI/` | 运行期按相对路径读取，页面资源统一改为英文文件名 |
 | `02-开发源码/100CN启动器/内置修复/` | `ClientPatchs/Mods/BuiltInRepairs.zip` | 16144 份 1.3 修复数据，按原相对路径打包，减少入库文件数 |
 | `02-开发源码/100CN启动器/100CN启动器.csproj` | `ClientLauncher/Client100Launcher.csproj` | 移除外部索引重建与重复打包目标，统一由 `Directory.Build.targets` 驱动 |
 | `02-开发源码/MOD管理核心/*.cs` | `ClientLauncher/ModManagement/` | 直接编入启动器的 15 个通用 MOD 管理源码 |
@@ -64,7 +64,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 
 ## 英文命名对照
 
-源码和工具优先英文；界面及发行布局保留运行期所需的中文名：
+源码、工具和启动器页面统一英文；仅发行布局保留运行期校验所需的中文名：
 
 | 原中文名称 | 英文名称 |
 | --- | --- |
@@ -72,14 +72,14 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 | `准备内置.ps1` | `Tools/BuildScripts/PrepareEmbeddedResources.ps1` |
 | `启动器.ico` / `活动周期.json` | `ClientLauncher/Launcher.ico` / `ActivityPeriods.json` |
 | `启动单机.cs` | `ClientLauncher/StartupEntry/LaunchSingle.cs` |
-| `界面/` | `ClientLauncher/界面/`（保留原文件名） |
+| `界面/` | `ClientLauncher/UI/`（全部文件与 `Wallpapers/` 改为英文名） |
 | `构建合并器.ps1` / `打包通用组件.ps1` | `ClientTools/PvfMerge/BuildMerger.ps1` / `PackageCommonComponents.ps1` |
 | `生成索引.ps1` | `ClientTools/ItemCatalog/GenerateCatalogIndex.ps1` |
 | `Docs/构建/` / `Docs/发行对照/` / `Docs/参考/` | `Docs/Build/` / `ReleaseComparison/` / `Reference/` |
 | `迁移与构建说明.md` / `原版编译说明.txt` | `Docs/Build/MigrationAndBuildGuide.md` / `OriginalBuildInstructions.txt` |
 | `1.0增量修复.txt` / `9项发行文件.csv` 等 7 份核对表 | `Docs/ReleaseComparison/` 下对应英文文件名 |
 
-> `ClientLauncher/PortableCheck.cs` 检查两个页面依赖的样式与脚本；勿将 `界面/` 改名为 `UI/`。
+> `ClientLauncher/PortableCheck.cs` 检查 `UI/` 下两个入口页依赖的样式与脚本；`Client100Launcher.csproj` 排除不发布的 `UI/FrameSettings.*`。改名后须同步两个 HTML 的 `href`/`src`、`AdminNav.js` 与 `Launcher.js` 的壁纸路径、`Common.css`/`Admin.css` 的 `--art`/`--scenery`、`LauncherWindow.Local` 的页面白名单以及 `PortableCheck` 文件表。
 
 ## 构建入口优化点
 
@@ -92,7 +92,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 ## 已知边界与待办
 
 - **运行数据不包含**：`Script.pvf`、`sk.dat`、`DNF.exe`、完整客户端与运行库、账号/存档数据库均不在仓库中；服务端运行布局为程序旁 `Data/Pvf/Script.pvf`，详见 `Server/DNFServer/Data/Pvf/README.md`。
-- **GM 归属**：GM 能力保留在启动器（`ClientLauncher/LauncherGm.cs`、`ClientLauncher/界面/`）和服务端（`Server/DNFServer/GmWeb/`），不设独立 GM 目录。
+- **GM 归属**：GM 能力保留在启动器（`ClientLauncher/LauncherGm.cs`、`ClientLauncher/UI/`）和服务端（`Server/DNFServer/GmWeb/`），不设独立 GM 目录。
 - **数据库**：原服务端使用 PostgreSQL（Npgsql），未包含 SQLite schema；已移除预留的 `Sqlite/` 目录。
 - **制作期辅助工程**：`ClientTools/PvfMerge/` 与 `ClientTools/ItemCatalog/` 依赖外部 `PVF-Utility-60-115-重建版`，不参与常规主程序构建；可通过 `-p:Tool=<路径>`、`BuildMerger.ps1 -Tool` 或 `GenerateCatalogIndex.ps1 -Workspace` 指定外部目录。缺少外部工具时脚本明确拒绝，不改用空索引。
 - **C++ 客户端组件**：需 Visual Studio 2022 Build Tools（C++ x64）与 Windows SDK；`-项目 客户端组件` 或 `-项目 全部` 编译，启动器会在编译时嵌入本次 `us100_shortcuts.dll` 的 SHA-256。通用插件接口位于 `ClientTools/NativeClientComponents/us100_plugin_api.h`；本阶段保留的 AI 队友专用头文件与菜单实现不与通用接口混用。

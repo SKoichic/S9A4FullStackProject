@@ -416,6 +416,26 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
+    // ACK262 follows the native fixed-width cargo history record.
+    public static byte[] CargoHistory(Guild g)
+    {
+        var rows = (g.CargoHistory ?? new()).Where(row => row != null).Take(50).ToArray();
+        var w = new List<byte>(5 + 57 * rows.Length) { 1 };
+        Wire.PutU32(w, (uint)rows.Length);
+        foreach (var row in rows)
+        {
+            Wire.PutU32(w, (uint)Math.Clamp(row.Timestamp, 0, uint.MaxValue));
+            w.Add(row.Kind);
+            var name = new byte[30];
+            Gbk.GetEncoder().Convert(row.Name.AsSpan(), name.AsSpan(0, 29), true, out _, out _, out _);
+            w.AddRange(name);
+            Wire.PutU32(w, row.Item);
+            Wire.PutU32(w, row.Count);
+            w.AddRange(row.Options is { Length: 14 } options ? options : new byte[14]);
+        }
+        return w.ToArray();
+    }
+
     // ACK261 带前导成功字节；N237 不带。
     public static byte[] CargoSnapshot(Guild g, bool accepted)
     {
@@ -437,7 +457,10 @@ public static class GuildClientPackets
                 }
                 catch { }
             }
-            var row156 = Packets.UpdateItem14(kv.Key, item.ItemId, item.Count, null, dur, craft);
+            Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? seals = null;
+            if (item.Seal is { Count: > 0 } seal)
+                seals = new() { [kv.Key] = (seal.Count, seal.Ids, seal.W1, seal.W2) };
+            var row156 = Packets.UpdateItem14(kv.Key, item.ItemId, item.Count, seals, dur, craft);
             w.AddRange(row156.AsSpan(3));
         }
         return w.ToArray();
@@ -1172,6 +1195,18 @@ public sealed partial class GameServer
                     _log.Write($"DIAG guild-recruitment id={s.Selected.Id} guild={r.Guild.Id} mode={r.Guild.RecruitmentMode} tags={r.Guild.Tags}");
                     break;
                 }
+                case 262:
+                {
+                    byte[] result;
+                    try
+                    {
+                        result = body.Length == 0 ? GuildClientPackets.CargoHistory(_store.ReadGuildCargo(s.Selected).Guild)
+                            : GuildClientPackets.Rejected(0);
+                    }
+                    catch (GuildOpException) { result = GuildClientPackets.Rejected(0); }
+                    await SendAsync(stream, s, 1, 262, result, "guild-cargo-history262");
+                    break;
+                }
                 case 261:
                 {
                     if (body.Length != 0) { await SendAsync(stream, s, 1, 261, GuildClientPackets.Rejected(0), "guild-cargo-bad261"); break; }
@@ -1238,7 +1273,7 @@ public sealed partial class GameServer
                 {
                     if (body.Length != 4) { await SendAsync(stream, s, 1, 346, GuildClientPackets.Rejected(0), "guild-donate-bad346"); break; }
                     int amount = BitConverter.ToInt32(body, 0);
-                    GuildGrowthResult r;
+                    GuildDonationResult r;
                     try { r = _store.DonateGuild(s.Selected, amount); }
                     catch (GuildOpException ex)
                     {
@@ -1251,7 +1286,7 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 346, GuildClientPackets.Accepted(), "guild-donate346");
                     await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-donate70");
                     await SendGuildBagAsync(stream, s, "guild-donate-bag");
-                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-donate488");
+                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功：公会资金 +{r.AddedFunds}、公会经验 +{r.AddedExperience}、个人公会硬币 +{r.AddedCoin}。金币基金余额：{r.Guild.Funds}金币。"), "guild-donate488");
                     _log.Write($"DIAG guild-donated id={s.Selected.Id} guild={r.Guild.Id} amount={amount} fund={r.Guild.Funds}");
                     break;
                 }
@@ -1345,7 +1380,7 @@ public sealed partial class GameServer
                         return;
                     }
                     if (s.Phase != "Town") { await SendAsync(stream, s, 1, 17, GuildClientPackets.Rejected(0), "guild-chat-not-town17"); await SendAsync(stream, s, 0, 488, CrystalNotice488("当前角色尚未就绪，请进入城镇后再进行公会操作。"), "guild-chat-not-town488"); return; }
-                    GuildGrowthResult r;
+                    GuildDonationResult r;
                     try { r = _store.DonateGuild(s.Selected, amount); }
                     catch (GuildOpException ex)
                     {
@@ -1357,7 +1392,7 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 17, GuildClientPackets.Accepted(), "guild-chat-donate17");
                     await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-chat-donate70");
                     await SendGuildBagAsync(stream, s, "guild-chat-donate-bag");
-                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-chat-donate488");
+                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功：公会资金 +{r.AddedFunds}、公会经验 +{r.AddedExperience}、个人公会硬币 +{r.AddedCoin}。金币基金余额：{r.Guild.Funds}金币。"), "guild-chat-donate488");
                     return;
                 }
                 valid = TryGuildCommandAmount(text, "/公会扩容 ", out amount) && amount is 500 or 700 or 1000;

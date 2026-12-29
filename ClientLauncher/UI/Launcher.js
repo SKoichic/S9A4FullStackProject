@@ -3,10 +3,10 @@
   const get = id => document.getElementById(id);
   const all = selector => [...document.querySelectorAll(selector)];
   const art = [
-    ["希洛克","无形之希洛克","50% 26%"],
-    ["黑鸦之境","黑鸦之境","50% 35%"],
-    ["流放者山脉","流放者山脉","50% 40%"],
-    ["鬼剑士","鬼剑士","50% 24%"]
+    ["sirocco","无形之希洛克","50% 26%"],
+    ["black-crow","黑鸦之境","50% 35%"],
+    ["exile-mountain","流放者山脉","50% 40%"],
+    ["swordsman","鬼剑士","50% 24%"]
   ];
   // 浏览器只保存原画偏好。作品目录及开关以本机启动器返回的结果为准。
   const storageKey="poe.100cn.desktop.v1";
@@ -26,7 +26,7 @@
         localStorage.setItem(storageKey,JSON.stringify({picture,wallEdition:3}));
     }catch{ /* 无法使用本地偏好时，显示默认原画。 */ }
   }
-  const imagePath = i => "壁纸/"+art[i][0]+".jpg";
+  const imagePath = i => "Wallpapers/"+art[i][0]+".jpg";
   function pickImage(i){
     picture=i;
     hallNav.paint(i);

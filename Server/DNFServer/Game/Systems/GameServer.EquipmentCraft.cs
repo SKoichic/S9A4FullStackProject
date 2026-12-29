@@ -32,7 +32,7 @@ public sealed partial class GameServer {
   }
   return copy;
  }
- private async Task SendCraftChangesAsync(Stream stream,GameSession s,CharRow before,int refreshSlot=-1){
+ private async Task SendCraftChangesAsync(Stream stream,GameSession s,CharRow before,int refreshSlot=-1,int? sentGear=null){
   // Use a single pair of character snapshots for this update, even across sends.
   var after=s.Selected;
   var old=CharStore.GetInventory(before).ToDictionary(i=>i.Slot);
@@ -42,6 +42,7 @@ public sealed partial class GameServer {
   var seals=CharStore.GetUnsealed(after);
   var wear=CharStore.GetDurability(after);
   foreach(int slot in old.Keys.Union(next.Keys).OrderBy(i=>i)){
+   if(slot==sentGear) continue; // 轮回完成的装备格已在 A271 展示前刷新。
    var a=old.GetValueOrDefault(slot);
    var b=next.GetValueOrDefault(slot);
    if(a==b && slot!=refreshSlot && priorCraft.GetValueOrDefault(slot)==currentCraft.GetValueOrDefault(slot))continue;

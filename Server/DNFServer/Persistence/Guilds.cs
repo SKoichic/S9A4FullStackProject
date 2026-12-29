@@ -7,12 +7,14 @@ using System.Text.RegularExpressions;
 using Npgsql;
 namespace FreshRoot;
 
-public sealed partial class Guild
+public sealed class Guild
 {
     public int Id {get;set;}
     public string Name {get;set;}="";
     public int Master {get;set;}
     public uint Mark {get;set;}=1;
+    public uint RecommendedRegion {get;set;}
+    public uint RecommendedChannel {get;set;}
     public long CreatedAt {get;set;}
     public string Notice {get;set;}="";
     public string Introduction {get;set;}="";
@@ -24,28 +26,81 @@ public sealed partial class Guild
     public int CargoCapacity {get;set;}=8;
     public Dictionary<int,GuildCargoItem> CargoItems {get;set;}=new();
     public long CargoRevision {get;set;}
+    public sealed record CargoSeal(byte[] Ids, byte[] W1, byte[] W2)
+    {
+        internal byte Count => Ids is { Length: >= 1 and <= 3 } && W1?.Length == Ids.Length &&
+            W2?.Length == Ids.Length ? (byte)Ids.Length : (byte)0;
+
+        internal byte[] HistoryOptions()
+        {
+            // C262 interleaves id and the two weights, whereas C261 stores
+            // three consecutive columns. Unused option fields stay zero.
+            var options = new byte[14];
+            for (int i = 0; i < Count; i++)
+            {
+                options[3 * i] = Ids[i];
+                options[3 * i + 1] = W1[i];
+                options[3 * i + 2] = W2[i];
+            }
+            return options;
+        }
+    }
+    public sealed record CargoLog(long Timestamp, byte Kind, string Name, uint Item, uint Count, byte[]? Options = null);
+    public List<CargoLog> CargoHistory { get; set; } = new();
+    public void RecordCargo(byte kind, string name, uint item, uint count, CargoSeal? seal = null)
+    {
+        CargoHistory ??= new();
+        CargoHistory.Insert(0, new(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), kind, name, item, count, seal?.HistoryOptions()));
+        if(CargoHistory.Count > 50) CargoHistory.RemoveRange(50, CargoHistory.Count - 50);
+    }
     public long ServicesRevision {get;set;}
     public long GuildPoints {get;set;}
     public ulong Experience {get;set;}
     public uint PublicFunds {get;set;}
     public uint GuildCrystal {get;set;}
+    public uint WeeklyContribution {get;set;}
+    public string WeeklyResetKey {get;set;}="";
+    public uint CrystalCraftBenefitId {get;set;}
+    public long CrystalCraftEndsAt {get;set;}
     public long Funds {get;set;}
     public long Mileage {get;set;}
     public HashSet<uint> PurchasedContents {get;set;}=new();
     public Dictionary<uint,uint> DungeonGauges {get;set;}=new();
     public byte GuardianLevel {get;set;}=1;
     public long GuardianUpgradeEndsAt {get;set;}
-    // poemtry GuildRewards 所需的公会新字段（P5 简化模型上补字段，不替换既有公会模型）。
-    public uint WeeklyContribution {get;set;}
-    public string WeeklyResetKey {get;set;}="";
-    public uint CrystalCraftBenefitId {get;set;}
-    public long CrystalCraftEndsAt {get;set;}
-    public Dictionary<int,long> LastClearReward {get;set;}=new();
     public Dictionary<int,int> Cargo {get;set;}=new();
     public List<Post> History {get;set;}=new();
     public Dictionary<int,long> LastDungeonClear {get;set;}=new();
+    public Dictionary<int,long> LastClearReward {get;set;}=new();
     public Dictionary<int,int> Clears {get;set;}=new();
     public Dictionary<int,Member> Members {get;set;}=new();
+    public List<Circle> Circles {get;set;}=new();
+    public int ScoreMonth {get;set;}
+    public int ScoreClears {get;set;}
+    public int PreviousRank {get;set;}
+    public int OlderRank {get;set;}
+    public int[] PreviousScores {get;set;}=new int[6];
+    public int NextCircle {get;set;}=1;
+    public sealed class Circle
+    {
+        public int Id {get;set;}
+        public int Leader {get;set;}
+        public string Name {get;set;}="";
+        public string Description {get;set;}="";
+        public string Access {get;set;}="";
+        public HashSet<int> Users {get;set;}=new();
+    }
+    public void LeaveCircle(int id)
+    {
+        foreach(var c in Circles)c.Users.Remove(id);
+        Circles.RemoveAll(c=>c.Leader==id || c.Users.Count==0);
+    }
+    public List<Envelope> Envelopes {get;set;}=new();
+    public sealed record Claim(string Account,string Name,int Amount,long When);
+    public sealed record Envelope(int Id,int Item,string Sender,int Shares,int Total,long Until,List<Claim> Claims)
+    {
+        public bool Available(string account,long at) => at<Until && Claims.Count<Shares && !Claims.Any(x=>x.Account==account);
+    }
     public HashSet<int> Applications {get;set;}=new();
     public Dictionary<int,string> ApplicationMessages {get;set;}=new();
     public Dictionary<int,long> ApplicationTimes {get;set;}=new();
@@ -65,6 +120,7 @@ public sealed partial class Guild
         public long Count {get;set;}
         public int Durability {get;set;}=-1;
         public string? Craft {get;set;}
+        public CargoSeal? Seal {get;set;}
     }
     // Grade 等字段必须作为主构造参数，System.Text.Json 才能稳定往返；
     // 放 record 正文时旧数据可能只剩默认值 0。
@@ -94,6 +150,7 @@ public sealed partial class CharStore
     public sealed class GuildBook
     {
         public int Next {get;set;}=1;
+        public int NextEnvelope {get;set;}=1;
         public List<Guild> Guilds {get;set;}=new();
     }
     // 旧版本把 Member.Grade 写在 record 正文，JSON 往返后可能丢成 0；
@@ -171,9 +228,9 @@ public sealed partial class CharStore
                 case "decline":Need(g.Invitations.Remove(id));break;
                 case "approve":Need(staff&&peer!=null&&g.Applications.Contains(target));Join(g,peer!);break;
                 case "deny":Need(staff&&g.Applications.Remove(target));g.ApplicationMessages.Remove(target);g.ApplicationTimes.Remove(target);break;
-                case "leave":Need(!master&&g.Members.Remove(id));break;
+                case "leave":Need(!master&&g.Members.Remove(id));g.LeaveCircle(id);break;
                 case "kick":Need(staff&&target!=id&&target!=g.Master&&g.Members.ContainsKey(target)
-                    &&(master||!g.Members[target].Officer));g.Members.Remove(target);break;
+                    &&(master||!g.Members[target].Officer));g.Members.Remove(target);g.LeaveCircle(target);break;
                 case "promote":case "demote":case "transfer":
                     Need(master&&target!=id&&g.Members.ContainsKey(target));
                     g.Members[target]=g.Members[target] with{Officer=action=="promote",Grade=action=="promote"?(byte)2:(byte)4};
@@ -189,9 +246,10 @@ public sealed partial class CharStore
                     g.Board.RemoveAt(amount);break;
                 case "memo":Need(own==g);g.Members[id]=g.Members[id] with{Memo=text};break;
                 case "attend":
-                    string day=DateTime.UtcNow.AddHours(8).ToString("yyyyMMdd");
+                    string day=GuildRewardRules.DayKey(DateTimeOffset.UtcNow);
                     Need(own==g&&g.Members[id].Attendance!=day);
-                    g.Members[id]=g.Members[id] with{Attendance=day};break;
+                    GuildRewardRules.SettleGuildTimers(g,DateTimeOffset.UtcNow);
+                    g.Members[id]=GuildRewardRules.ApplyAttendanceReward(g,g.Members[id] with{Attendance=day},DateTimeOffset.UtcNow);break;
                 case "dungeon-clear":
                     Need(own==g&&clearTime>0&&clearTime>g.LastDungeonClear.GetValueOrDefault(id)
                          &&GuildDungeon.Find((uint)amount)!=null);
@@ -253,28 +311,39 @@ public sealed partial class CharStore
             }
             else
             {
-                var previous=_file.GuildRegistry;
-                int index=_file.Characters.IndexOf(actor);
-                string temp=_filePath+"."+Guid.NewGuid().ToString("N")+".tmp";
-                try
-                {
-                    _file.GuildRegistry=book;_file.Characters[index]=updated;
-                    using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    {JsonSerializer.Serialize(file,_file);file.Flush(true);}
-                    File.Move(temp,_filePath,true);
-                }
-                catch
-                {
-                    _file.GuildRegistry=previous;_file.Characters[index]=actor;
-                    if(File.Exists(temp))File.Delete(temp);
-                    throw;
-                }
+                SaveGuildFile(actor, updated, book);
             }
             return new {action,guildId=g!.Id,g.Name,gold=GetGold(updated)};
         }
     }
+    // Caller holds _gate. Persist the registry together with the matching character revision.
+    private void SaveGuildFile(CharRow actor, CharRow updated, GuildBook book)
+    {
+        var previous=_file.GuildRegistry;
+        int index=_file.Characters.IndexOf(actor);
+        if(index<0)throw new GuildOpException("角色数据已变化，请重试");
+        string temp=_filePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            _file.GuildRegistry=book;_file.Characters[index]=updated;
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(file,_file);file.Flush(true);}
+            File.Move(temp,_filePath,true);
+        }
+        catch
+        {
+            _file.GuildRegistry=previous;_file.Characters[index]=actor;
+            if(File.Exists(temp))File.Delete(temp);
+            throw;
+        }
+    }
+
     public GuildBook ReadGuildBook()
     {
+        if (!_startedOnPostgres)
+        {
+            lock (_gate) return JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
+        }
         try
         {
             using var db=new NpgsqlConnection(_cfg.ConnectionString);

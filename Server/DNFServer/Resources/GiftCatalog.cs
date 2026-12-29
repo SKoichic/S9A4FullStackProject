@@ -50,7 +50,11 @@ public static partial class GiftCatalog
         string[] slots={"hat avatar","hair avatar","face avatar","coat avatar","pants avatar","shoes avatar","breast avatar","waist avatar","skin avatar","aurora avatar","weapon avatar","aura skin avatar"};
         return Array.IndexOf(slots,kind.Trim('[',']'));
     }
-    public sealed record Reward(long Item,long Count,string Kind,int Model=3,int Ability=0,int Upgrade=0,byte Forge=0);
+    public sealed record Reward(long Item,long Count,string Kind,int Model=3,int Ability=0,int Upgrade=0,byte Forge=0)
+    {
+        // 皮肤装扮孔的 socket 槽位只在原生皮肤道具上生效，随礼盒内容一起标记。
+        internal bool NativeSkin {get;init;}
+    }
     public sealed partial record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
         List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> Avatars,
         List<Reward> Rewards,List<int> NewAvatarSlots)
@@ -625,7 +629,10 @@ public static partial class GiftCatalog
                     else if(GrowingRelic.Equipment(values[i]))actual="equipment";
                     else throw new InvalidDataException("圣物产物与原版不一致。");
                 }
-                products.Add(new(values[i],values[i+1],actual,kind=="avatar"?(int)values[i+2]:3));
+                products.Add(new(values[i],values[i+1],actual,kind=="avatar"?(int)values[i+2]:3)
+                {
+                    NativeSkin = kind=="avatar" && actual=="avatar" && AvatarSlot(values[i])==8
+                });
             }
         }
         // Reject modifiers rather than silently issuing an incorrectly configured item.

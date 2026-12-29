@@ -443,9 +443,9 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 
 ### 100CN 1.1–1.3 客户端与 1.3 公开版服务端（2026-12-29，阶段进展）
 
-- `develop` 基线 `010b625`；[迁移计划与分批验收](CN100MigrationPlan.md)。本次重新纳入启动器、MOD 管理、独立入口、原生组件和内置修复；先补齐启动链与资源，再合服务端增量。**C1–C3、S1、S2 已完成代码迁移与离线验证；S3–S4 尚未开始**，不得将客户端已迁能力视为超出服务端实际范围。
+- `develop` 基线 `010b625`；[迁移计划与分批验收](CN100MigrationPlan.md)。本次重新纳入启动器、MOD 管理、独立入口、原生组件和内置修复；先补齐启动链与资源，再合服务端增量。**C1–C3、S1、S2、S3、S4 已完成代码迁移与离线验证**，待用户实机验收；不得将客户端已迁能力视为超出服务端实际范围。
 - 当前启动器顶层源码、界面和原生组件已有 1.2 基础；发布目录、入口接管事件、宽屏侧图资源及内嵌运行库仍需配套。1.3 公开包不含典藏专属职业和智能组队扩展，不以其缺少的 12 个原生文件和 31 个服务端文件为删除依据。
-- 同一脚本复核（S1 后最新口径）：poemtry **313 / B 408 / common 272 / 41 项守卫覆盖 / MISSING 0**；独立指定 1.2 为源 **342 / 408 / 342 / MISSING 0**；1.3 公开版 **364 / 408 / 348 / MISSING 16**（`237, 271, 370, 406, 595, 1410, 1413, 1556, 1585, 1587, 1596, 1597, 1636, 1737, 1847, 1950`，均属 S3/S4）。迁移前 B 为 406，1.2 口径 MISSING 2（48、408），1.3 口径 MISSING 18；此前 318/318 为历史时点；三套口径分开记录。另有 7 个相对 1.2 新增、B 已有同号的入口须逐项核验语义。
+- 同一脚本复核（S3/S4 后最新口径）：poemtry **325 / B 433 / common 283 / 42 项守卫覆盖 / MISSING 0**；独立指定 1.2 为源 **342 / 433 / 342 / MISSING 0**；1.3 公开版 **364 / 433 / 364 / MISSING 0**。迁移前 B 为 406，1.2 口径 MISSING 2（48、408），1.3 口径 MISSING 18；此前 318/318 为历史时点；三套口径分开记录。poemtry 参考源在迁移期间更新到 `eee1610`（A 由 313 增至 325），新增的公会小组/红包/排名、C262、C47、C604 已一并补齐。
 
 #### C1 独立运行入口和启动器发布布局（已完成代码验证）
 
@@ -454,7 +454,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 
 #### C2 MOD、修复资源、检索和启动器界面（已完成代码验证）
 
-- `ClientLauncher/ModManagement/` 16 个顶层源文件迁移到 1.3；新增回放格式校验、待部署媒体事务、修复模板和物品索引能力。`ClientLauncher/界面/MOD管理.js` 在 1.3 基础上补入 `replayCount` 展示，避免纯回放作品无类别计数。启动器业务、界面与日志更新保留本项目 AI/职业相关文案、日志映射和回放扩展。
+- `ClientLauncher/ModManagement/` 16 个顶层源文件迁移到 1.3；新增回放格式校验、待部署媒体事务、修复模板和物品索引能力。`ClientLauncher/UI/ModAdmin.js`（原 `界面/MOD管理.js`）在 1.3 基础上补入 `replayCount` 展示，避免纯回放作品无类别计数。启动器业务、界面与日志更新保留本项目 AI/职业相关文案、日志映射和回放扩展。
 - `ClientPatchs/Mods/BuiltInRepairs.zip`、`Tools/EmbeddedResources/CN100.Repairs.zip`、`CN100.Items.gz`、`CN100.ModRuntime.zip` 对齐 1.3 公开版（16,144 条修复、35 个变体目录、945 条变体文件、295,324 条物品索引）；`PrepareEmbeddedResources.ps1` 只从固定侧图条目读取。制作期 `PvfMerge`/`ItemCatalog` 增加 `GmMergedItemFields`、纯文字引用、回放等适配，但外部 PVF-Utility 未在本机执行，未读取私有 PVF。
 - 跨端边界：GM 页面现在要求 `status.directGifts=true`，旧服务端会被拒绝而非静默寄信；`ExtraRosterSlots` 校验与活动 2646 开关需要 S2/S4 的存档和活动模型配套，现阶段只完成客户端/启动器侧。
 - 验证：`pwsh -NoProfile -File .\build.ps1 -项目 启动器`、`-项目 全部` 通过；[MOD 测试](../../Tools/BuildScripts/TestLauncherMods.ps1) 通过（84 个修复分组、295,324 条物品目录、合成 1.4 REP 的路径、CRC、越界拒绝、每周任务变体）；更新 JS 执行 `node --check`，PowerShell 脚本经解析检查。
@@ -463,7 +463,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 
 - 新增 `us100_plugin_api.h`、`plugin_host.h`、`plugin_native_notice.h`、`wide_cinematic_custom.h`、原生 `build.cmd`。`client_runtime.cpp` 接入 `ThirdPartyTick`、帧回调渲染、插件停止与 `DllMain` 清理；`wide_client.h` 接入 `WideCinematic::Tracker` 的剧情镜头观察和释放逻辑；`build_shortcuts.cmd` 支持客户端/插件单独构建及 `/Brepro`。
 - `build.ps1` 先编译原生组件，再将 `artifacts/客户端组件/us100_shortcuts.dll` 的 SHA-256 通过 `CN100MenuBuild` 写入启动器程序集；`LauncherShortcuts.cs` 识别本次摘要并保留本项目已有旧组件摘要。
-- 保留 12 个 AI/队友原生头文件和 B 版菜单/设置/快捷键代码（1.3 公开版对这些文件的差异是移除典藏扩展或改称内辅，不是新增功能）。`client_runtime.cpp` 仍使用本项目已支持的 `convenience-shortcut current`；1.3 服务端 `client-current` 的切换归入 S2/S3。
+- 保留 12 个 AI/队友原生头文件和 B 版菜单/设置/快捷键代码（1.3 公开版对这些文件的差异是移除典藏扩展或改称内辅，不是新增功能）。`client_runtime.cpp` 已在 S3/S4 阶段切换到服务端 `client-current`。
 - 验证：`pwsh -NoProfile -File .\build.ps1 -项目 客户端组件` 与 `-项目 全部` 成功，两个 DLL 为 x64；受控样例验证 ABI 不匹配和重复 ID 被跳过，加载、三次 tick、一帧、卸载顺序正确；启动器元数据与本次内辅摘要一致。未打开真实客户端窗口。
 
 #### S1 C48 耐久报损与 C408 单件提取（已完成代码验证）
@@ -481,7 +481,22 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - 条件编译修复：`GameSession.RelayVisit` 移出 `CN100_SHORTCUTS` 守卫，`-p:CN100Shortcuts=false` 与 `true` 均 0 警告 0 错误。
 - 验证：`cn100-selftest` 4 项与既有 31 项离线自检全量 PASS；默认 `audit_opcodes.py` MISSING 0，1.2 MISSING 0，1.3 MISSING 16（S3/S4 范围）。
 
-#### 本阶段未做与交接
+#### S3 装备、交易、外观（已完成代码验证）
 
-- 未修改 `dist/`、运行中启动器/服务端，也未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键、插件加载、GM 直接入包和角色栏扩容由用户在同版成套发行环境验证。
-- S3–S4 仍按计划第 3 节执行，1.3 口径剩余 16 个 opcode 缺口属该范围；活动 2646 留待 S4。原生 `client_runtime.cpp` 仍使用 `convenience-shortcut current`，服务端已提供 `client-current`，切换留待 S3 与客户端成套处理。默认与 1.2 opcode 对账本轮均为 `MISSING 0`，不靠空 handler 或放宽统计达标。
+- 迁入 1.3 主体与依赖：`NativeConversionCN`（C271）、`CharStore.ChronicleBreath`（C370）、`GameServer.MonsterCards`/`MonsterCards.Pvf`（C406/595）、`EpicProductionCN`（C1410/1413）、`CharStore.PreyCraft`/`PreyCraftCN.Pvf`（C1556/1596/1636）、`CharStore.DarkRevelation`（C1597）、`AdditionalRaidTrophyCN`（C1737）、`EpicChoiceCN`（C1847）、`CharStore.AvatarWindows`（C1585/1587）、`GameServer.NativeAvatarForms`（C1950 武器克隆），以及 `AvatarSkinSockets`、`CharStore.AvatarCopies`、`AvatarCraftCatalog`、`GiftCatalog`、`EmblemRecipesCN`、`OzmaChange.Pvf`、`UniqueBeasts.Pvf` 等依赖；`CraftState` 增加称号附魔字段。
+- 配套边界：背包扩展、强化/继承/附魔/护石、账号金库、兑换及本地礼盒沿用本仓库既有实现；1.3 独有的 `BagExpansionCN`、`NativeGearLimitsCN`、`GiftCatalog.NativePacks/NativeSelection`、`InventoryRepackCN` 等辅助表未整包覆盖，C26/C408 保留本地 `NoDisassembly` craft mark 校验。
+- 同号裁决：C1787 神器装扮保留 `GameServer.AvatarCompound.cs`；C1782–1784/1822/1823/1891 等继续走本地 Miang 路由；C201/467/527/1539 等不因同号直接覆盖。
+
+#### S4 任务、地图、结算与公会扩展（已完成代码验证）
+
+- `TravelPotionsCN`（C237）及 `TownResume.PotionLanding`/`PotionInnExit` 适配本地权限落点；活动 2646 已在 `ActivityControl` 实装集合中；爱莎、乔安许可/次数（本地 `LandLeft` 账本）、双祭坛、代号希望、智慧引导、裂缝、圣域、漩涡、希洛克、黑鸦、奥兹玛与公会副本沿用本地已验收实现。
+- 默认基线更新补齐：`GameServer.GuildExtras.cs`、`CharStore.GuildExtras.cs` 与 `Guilds.cs`/`CharStore.GuildClient.cs`/`GameServer.Guild.cs` 迁入公会评分与月榜（C1498/C1499）、小组（C1774/C1775/1908–1912）、红包（C1294/1296/1297/1298/1256/1910）、C262 货物历史与密印；`TryGuildAsync` 守卫补 262；C47 返回禁止丢弃包；C604 复用怪物卡片升级入口但仅接受城镇 `body.Length==4+3*body[3]` 备用布局。旧的 C1499 空榜拒绝桩已由正式月榜替换。
+- 原生 `client_runtime.cpp` 的在线角色查询切换为 `client-current`；`GmApplication` 已提供该操作。
+- 1.3 独有的 `JoannEntry/Tickets`、`MetroRiftCN`、`Sanctuary*`、`TpTraining.Pvf`、`NativeGrowthCN` 等辅助文件未整包覆盖，保留本地对应的许可/次数、地图与结算模型。
+
+#### 验证与交接
+
+- 构建：默认、`CN100Shortcuts=false`、`CN100Shortcuts=true` 均 **0 警告 0 错误**；`build.ps1 -项目 全部` 通过（服务端、两个原生组件、启动器、独立入口）。
+- 自检：`cn100-selftest` 6 项与既有 31 项全量 PASS；`CN100S3SelfTest`/`CN100S4SelfTest` 覆盖新增规则、协议构包与入口判定。启动器布局与 MOD 测试 PASS。
+- 对账：poemtry **325 / 433 / common 283 / 42 项守卫覆盖 / MISSING 0**；1.2 **342 / 433 / 342 / MISSING 0**；1.3 **364 / 433 / 364 / MISSING 0**；`opcode-audit.json/.txt` 已同步。
+- 未修改 `dist/`、玩家数据，未推送远端，未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键、插件加载、新职业、角色扩容、GM 直接入包、任务与副本由用户在同版成套发行环境验收。1.3 独有辅助表若后续需要与本仓库等价能力合并，应逐项核对扣费提交、锁定、存档迁移与回执后再迁入，不以覆盖替代。

@@ -64,7 +64,7 @@ internal sealed partial class LauncherWindow : Form
         if(!Uri.TryCreate(source,UriKind.Absolute,out var uri) || uri.Scheme!="https" ||
            uri.Host!=Host || !uri.IsDefaultPort || uri.UserInfo.Length!=0)return false;
         var path=Uri.UnescapeDataString(uri.AbsolutePath);
-        return path=="/启动器.html" || (!mainOnly && path=="/GM管理.html");
+        return path=="/Launcher.html" || (!mainOnly && path=="/GmAdmin.html");
     }
     private async Task LoadView()
     {
@@ -164,7 +164,7 @@ internal sealed partial class LauncherWindow : Form
             core.ProcessFailed+=(_,e)=>{
                 if(!IsDisposed&&browser?.CoreWebView2==core)FailPage("本地界面进程异常。"+e.ProcessFailedKind);
             };
-            core.Navigate($"https://{Host}/启动器.html?v={DisplayVersion}&ui=20261226audit3");
+            core.Navigate($"https://{Host}/Launcher.html?v={DisplayVersion}&ui=20261226audit3");
         }
         catch(Exception ex)
         {

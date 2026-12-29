@@ -3003,16 +3003,19 @@ public sealed partial class GameServer
         case 17 when PriestRequest(s,body):
             await SpeakToPriestAsync(stream,s,remote,body);
             break;
+        case 271: await HandleNativeConversionAsync(stream,s,body);break;
+        case 370: await HandleChronicleBreathAsync(stream,s,body);break;
         case 272: await HandleBeadEnchantAsync(stream,s,body);break;
         case 1956: await HandleDanjinJarAsync(stream,s,body);break;
         case 1724: await SelectRosterImageAsync(stream,s,body);break;
         case 1786: await HandleBeastAsync(stream,s,body);break;
         case 1782: case 1783: case 1784: case 1822: case 1823: case 1891: await HandleMiangPacketAsync(stream,s,remote,op,body);break;
         case 780: await MakeCatalogEpicAsync(stream,s,body);break;
-        case 1409: case 1411: case 1412: await EpicMachineAsync(stream,s,op,body);break;
+        case 1409: case 1410: case 1411: case 1412: case 1413: await EpicMachineAsync(stream,s,op,body);break;
         case 1421: await SetSwitchAsync(stream,s,body);break;
         case 1418: await RequestSeriaExitAsync(stream,s,body);break;
         case 874: await HandleOzmaChangeAsync(stream,s,body);break;
+        case 1847: await HandleEpicConverterAsync(stream,s,body);break;
         case 1902: await HandleOzmaPatternsAsync(stream,s,body);break;
         case 1903: await HandleOzmaCompoundAsync(stream,s,body);break;
         case 1901: await HandleBidAsync(stream,s,body);break;
@@ -3118,13 +3121,16 @@ public sealed partial class GameServer
         case 1940:await HandleNeoAsync(stream,s,1940,body);break;
         case 1941:await HandleNeoAsync(stream,s,1941,body);break;
         case 1942:await HandleNeoAsync(stream,s,1942,body);break;
-        case 1586:await RefuseWardrobePresetAsync(stream,s,body);break;
+        case 1585: case 1586: case 1587: await HandleAvatarWindowAsync(stream,s,op,body);break;
         case 1767:await HandleBattlePassMissionAsync(stream,s,body);break;
         case 1768:await HandleBattlePassRewardAsync(stream,s,body);break;
         case 1772:await HandleBattlePassCommunityAsync(stream,s,body);break;
         case 1721:await HandleEquipmentCarvingAsync(stream,s,body);break;
         case 1722:await HandleEquipmentInheritanceAsync(stream,s,body);break;
         case 1561: await HandleQuestExchangeAsync(stream,s,body);break;
+        case 1556: case 1596: case 1636: await HandlePreyCraftAsync(stream,s,op,body);break;
+        case 1597: await HandleDarkRevelationAsync(stream,s,body);break;
+        case 1737: await BuyAdditionalTrophyAsync(stream,s,body);break;
         case 1738: case 1739: case 1740: await HandleAmalgamationAsync(stream,s,op,body);break;
         case 204:
             await HandlePurifyAsync(stream,s,body);break;
@@ -3151,6 +3157,8 @@ public sealed partial class GameServer
             await ConvertMythAsync(stream,s,body);break;
         case 1937:
             await ChooseDanjinEpicAsync(stream,s,body);break;
+        case 1950:
+            await HandleWeaponCloneAsync(stream,s,body);break;
         case 1854:
             await HandleRandomChangeAbilityAsync(stream,s,body);break;
         case 1855:
@@ -3320,6 +3328,9 @@ public sealed partial class GameServer
             await AccountGoldTransferAsync(stream,s,op,body);break;
         case 549:
             await UseAttendanceStoneAsync(stream,s,body);break;
+        case 237:
+            await TravelByPotionAsync(stream,s,body);
+            break;
         case 462:
             await AuraTravelAsync(stream,s,body);
             break;
@@ -7671,6 +7682,16 @@ public sealed partial class GameServer
         case 404: case 405:
             await MoveTitleAsync(stream,s,op,body);
             break;
+        case 406: case 595:
+        case 604 when s.Phase == "Town" && body.Length >= 7 && body[0] == 0 && body.Length == 4 + 3 * body[3]:
+            await HandleMonsterCardsAsync(stream,s,op,body);
+            break;
+        case 47:
+            await SendAsync(stream, s, 1, op, DropToGroundAck(body), "drop-to-ground-denied");
+            break;
+        case 1498: case 1499: case 1774: case 1775: case 1294: case 1296: case 1297: case 1298:
+            await GuildExtrasAsync(stream, s, op, body);
+            break;
         case 590: case 591: case 592:
             await HandleExpertStallAsync(stream,s,op,body);
             break;
@@ -7717,17 +7738,6 @@ public sealed partial class GameServer
             // 本机未承接旧版派遣，不虚构任何在途队伍、剩余时间或奖励。
             await SendAsync(stream,s,1,433,expeditionQuery ? new byte[]{1,0} : Packets.Fail(20),
                 expeditionQuery ? "adventure-expeditions-empty433" : "adventure-expeditions-rejected433");
-            break;
-        }
-        case 1499:
-        {
-            // 03AA5BE2 登录时预取前三名，03AA612E 月度公会排名面板按筛选和页码获取。
-            // 02FF197F 读类型、两个 U16，第三项为记录数，每条 80 字节。
-            // 单机没有已结算的月榜。本地公会、成员和贡献不能当成已结算名次。
-            bool rankings=CurrentPlayer(s) && s.Phase=="Town" && body.Length==4 &&
-                (body is [1,0,1,0] || body[0]==0 && body[1]<=1 && BitConverter.ToUInt16(body,2)>0);
-            await SendAsync(stream,s,1,1499,rankings ? new byte[]{1,body[0],0,0,0,0} : Packets.Fail(20),
-                rankings ? "guild-monthly-empty1499" : "guild-monthly-rejected1499");
             break;
         }
 		case 1256:

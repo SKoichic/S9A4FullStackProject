@@ -35,6 +35,15 @@ public sealed partial class CharStore
     internal AvatarMove? MoveAvatar(CharRow row, byte firstList, ushort first, uint firstCode,
         byte secondList, ushort second, uint secondCode, uint count)
     {
+        var move = PlanAvatarMove(row, firstList, first, firstCode, secondList, second, secondCode, count);
+        if (move == null || CommitCharacterState(row, move.Row.StateJson) is not { } saved) return null;
+        return move with { Row = saved };
+    }
+
+    // 装扮窗口需要在正式提交前核对涉及的槽位，因此把规划与落盘分开。
+    private static AvatarMove? PlanAvatarMove(CharRow row, byte firstList, ushort first, uint firstCode,
+        byte secondList, ushort second, uint secondCode, uint count)
+    {
         if (count > 1 || first == ushort.MaxValue) return null;
         var bag = GetAvatarInventory(row);
         if (!AvatarRowsIntact(row,"avatar_inventory",bag.Count,6) ||
@@ -144,7 +153,6 @@ public sealed partial class CharStore
         if (bag.Select(i => i.Slot).Distinct().Count() != bag.Count ||
             !GetAvatarInventory(row with { StateJson = state }).OrderBy(i => i.Slot)
                 .SequenceEqual(bag.OrderBy(i => i.Slot))) return null;
-        var saved = CommitCharacterState(row, state);
-        return saved == null ? null : new(saved, moved, (ushort)destination, firstList != secondList, changed);
+        return new(row with { StateJson = state }, moved, (ushort)destination, firstList != secondList, changed);
     }
 }
