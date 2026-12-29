@@ -52,7 +52,7 @@ public sealed class GmApplication
             return _game.EditGmCharacterAsync(0,operation,payload,
                 () => Task.FromResult<object?>(GameServer.GmGlobalRates(payload,true)));
         }
-        if (operation is "fatigue" or "gold" or "cera" or "level" or "quest-dungeons" or
+        if (operation is "mail" or "fatigue" or "gold" or "cera" or "level" or "quest-dungeons" or
             "quest-complete" or "quest-uncomplete" or "quest-level" or "gm-undo" or
             "gm-count-set" or "gm-gear-set" or "gm-panel-edit")
             return _game.EditGmCharacterAsync(RequireCharacterId(payload),operation,payload,
@@ -123,13 +123,15 @@ public sealed class GmApplication
 		case "quest-uncomplete":
 			return _store.GmWrite(RequireCharacterId(payload),"取消完成任务",()=>QuestUncomplete(payload));
 		case "mail":
-			return await MailAsync(payload);
+			return await GiveItem(payload);
 		case "inbox":
 			return await InboxAsync(payload);
 #if CN100_SHORTCUTS
 		case "convenience-shortcut":
 			return await _game.HandleShortcutAsync(payload, Path.Combine(_root, "state", "shortcut-sale.json"));
 #endif
+		case "client-current":
+			return _game.ClientCurrent();
 		case "convenience-get":
 		{
 			int cid = RequireCharacterId(payload);
@@ -268,6 +270,7 @@ public sealed class GmApplication
 		return new
 		{
 			ready = true,
+			directGifts = true,
 			profile = "FreshRoot",
 			backend = _store.Backend,
 			accounts = accounts,
@@ -621,11 +624,8 @@ public sealed class GmApplication
 			deleted = deleted
 		};
 	}
-	// GM mail（2026-12-03）：走满级邮件同一条发邮件路（GameServer.GmSendMailAsync ->
-	// AppendAuctionMail 写 auction.json，角色在线时补 noti 99 提醒）。在线也能发，
-	// 进游戏开邮箱领（op95 领取走现有领取逻辑）。不要求角色离线。
-	// 普通邮件只发无打造附件。批量邮件和控制台发放另有 GmGear 实例。
-	private async Task<object> MailAsync(JsonElement payload)
+	// 延续本机管道的 mail 操作名。和其他角色写入共用命令锁，直接入包，不创建或领取邮件。
+	private async Task<object> GiveItem(JsonElement payload)
 	{
 		int charId = RequireCharacterId(payload);
 		CharRow row = RequireCharacter(charId);
@@ -650,9 +650,9 @@ public sealed class GmApplication
 		}
         CharStore.CheckGmAttachment(itemId,count);
 		long gold = 0;
-		if (payload.TryGetProperty("gold", out var goldEl) && (!goldEl.TryGetInt64(out gold) || gold < 0))
+		if (payload.TryGetProperty("gold", out var goldEl) && (!goldEl.TryGetInt64(out gold) || gold is < 0 or > int.MaxValue))
 		{
-			throw new InvalidDataException("gold 不能小于 0。");
+			throw new InvalidDataException("附带金币必须在 0 至 2147483647 之间。");
 		}
 		string mode = payload.TryGetProperty("mode", out var modeEl) && modeEl.ValueKind == JsonValueKind.String ? modeEl.GetString() ?? "None" : "None";
 		int level = 0;
@@ -676,27 +676,11 @@ public sealed class GmApplication
 		if (level != 0 || !string.Equals(mode, "None", StringComparison.OrdinalIgnoreCase) || !string.Equals(attribute, "None", StringComparison.OrdinalIgnoreCase))
 		{
 			_log.Write($"DIAG gm-mail-enhance-rejected char={charId} item={itemId} mode={mode} level={level} attribute={attribute}");
-			throw new InvalidDataException("物品邮件只发普通物品。带打造的装备请用批量邮件或 GM 控制台，收件人可以只选一人。");
+			throw new InvalidDataException("单件入包只发无打造物品。带打造的装备请用批量入包或 GM 控制台，可以只选一人。");
 		}
-		string text = payload.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String ? textEl.GetString() ?? "" : "";
-		string requestId = payload.TryGetProperty("requestId", out var reqEl) && reqEl.ValueKind == JsonValueKind.String ? reqEl.GetString() ?? "" : "";
-		string title = string.IsNullOrWhiteSpace(text) ? "GM发放" : text;
-		string body = $"GM发放：物品 {itemId}×{count}。" + (gold > 0 ? $"金币 {gold}。" : "") + (requestId.Length > 0 ? $"（requestId={requestId}）" : "") + "请在邮箱领取。";
-		ulong mailId = await _game.GmSendMailAsync(charId, row.AccountId, itemId, count, gold, title, body);
-		_log.Write($"DIAG gm-mail char={charId} mail={mailId} item={itemId}x{count} gold={gold} req={requestId}");
-		return new
-		{
-			characterId = charId,
-			accountId = row.AccountId,
-			mailId = mailId,
-			itemId = itemId,
-			count = count,
-			gold = gold,
-			sender = "GM",
-			title = title,
-			online = _game.IsOnline(charId),
-			note = "已发到邮箱，进游戏开邮箱领取。"
-		};
+		string requestId = payload.Required("requestId");
+		return await _game.EditGmCharacterAsync(charId,"mail",payload,
+			() => Task.FromResult<object?>(_game.GiveGmItems(row,[new(itemId,(int)count)],(int)gold,requestId)));
 	}
 
 	// GM inbox（2026-12-03）：读 auction.json 里该角色的全部邮件（GmListInboxAsync）。

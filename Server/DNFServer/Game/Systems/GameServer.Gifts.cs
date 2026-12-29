@@ -224,6 +224,14 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,GiftRefusal(ex.Message));
             return;
         }
+        if (CharStore.RosterWrapper(plan.Source))
+        {
+            // Only an approved, single C160 plan may redeem its account service.
+            // Never both deliver the inner ticket and apply an extra slot.
+            if (opcode==160 && !chatCommand) await UseRosterSlotAsync(stream,s,body,plan.Slot,plan);
+            else if (!chatCommand) await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(2),"roster-ticket-channel-denied");
+            return;
+        }
         var prior=s.Selected;
         CharRow updated=_store.CommitGift(prior,plan);
         if(updated==null)

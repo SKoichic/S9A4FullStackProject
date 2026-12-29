@@ -443,9 +443,9 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 
 ### 100CN 1.1–1.3 客户端与 1.3 公开版服务端（2026-12-29，阶段进展）
 
-- `develop` 基线 `010b625`；[迁移计划与分批验收](CN100MigrationPlan.md)。本次重新纳入启动器、MOD 管理、独立入口、原生组件和内置修复；先补齐启动链与资源，再合服务端增量。**C1–C3 已完成代码迁移与离线验证；S1–S4 尚未开始**，不得将客户端已迁能力视为服务端已具备。
+- `develop` 基线 `010b625`；[迁移计划与分批验收](CN100MigrationPlan.md)。本次重新纳入启动器、MOD 管理、独立入口、原生组件和内置修复；先补齐启动链与资源，再合服务端增量。**C1–C3、S1、S2 已完成代码迁移与离线验证；S3–S4 尚未开始**，不得将客户端已迁能力视为超出服务端实际范围。
 - 当前启动器顶层源码、界面和原生组件已有 1.2 基础；发布目录、入口接管事件、宽屏侧图资源及内嵌运行库仍需配套。1.3 公开包不含典藏专属职业和智能组队扩展，不以其缺少的 12 个原生文件和 31 个服务端文件为删除依据。
-- 同一脚本复核：poemtry **313 / B 406 / common 272 / 41 项守卫覆盖 / MISSING 0**；独立指定 1.2 为源 **342 / 406 / 340 / MISSING 2**（48、408）；1.3 公开版 **364 / 406 / 346 / MISSING 18**（含上述 2 项）。此前 318/318 为历史时点；三套口径分开记录。另有 7 个相对 1.2 新增、B 已有同号的入口须逐项核验语义。
+- 同一脚本复核（S1 后最新口径）：poemtry **313 / B 408 / common 272 / 41 项守卫覆盖 / MISSING 0**；独立指定 1.2 为源 **342 / 408 / 342 / MISSING 0**；1.3 公开版 **364 / 408 / 348 / MISSING 16**（`237, 271, 370, 406, 595, 1410, 1413, 1556, 1585, 1587, 1596, 1597, 1636, 1737, 1847, 1950`，均属 S3/S4）。迁移前 B 为 406，1.2 口径 MISSING 2（48、408），1.3 口径 MISSING 18；此前 318/318 为历史时点；三套口径分开记录。另有 7 个相对 1.2 新增、B 已有同号的入口须逐项核验语义。
 
 #### C1 独立运行入口和启动器发布布局（已完成代码验证）
 
@@ -466,7 +466,22 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - 保留 12 个 AI/队友原生头文件和 B 版菜单/设置/快捷键代码（1.3 公开版对这些文件的差异是移除典藏扩展或改称内辅，不是新增功能）。`client_runtime.cpp` 仍使用本项目已支持的 `convenience-shortcut current`；1.3 服务端 `client-current` 的切换归入 S2/S3。
 - 验证：`pwsh -NoProfile -File .\build.ps1 -项目 客户端组件` 与 `-项目 全部` 成功，两个 DLL 为 x64；受控样例验证 ABI 不匹配和重复 ID 被跳过，加载、三次 tick、一帧、卸载顺序正确；启动器元数据与本次内辅摘要一致。未打开真实客户端窗口。
 
+#### S1 C48 耐久报损与 C408 单件提取（已完成代码验证）
+
+- `Game/Systems/GameServer.cs`：从 C39 首杀移除 `CombatWearAsync` 调用；`case 48 → CombatWearAsync` 独立报损；`case 26/235/408 → HandleDisassembleAsync`。C48 继续要求 1 字节体、副本保护、非结算/非加速/非死亡与 `GoodsReplay` 防重放，成功仅回 `{1,wireSlot}`。
+- `Game/Systems/AuctionHouse.cs`：新增 `TryParseDisassemblyHeader` / `DisassemblyAck` 纯函数并在处理链复用。C408 为 6 字节 `[profession][toolLo][toolHi][list][slotLo][slotHi]`，只接受城镇、职业匹配、合法提取器与 `GoodsReplay` 未命中；回包不带槽位计数前缀、只回显目标槽。C26 支持 `PortableDisjoint` 便携分解机消耗与 1 秒冷却。因本仓库无 1.3 的 `NativeGearLimitsCN` 类型，未引入该依赖，保留本地 `NoDisassembly` craft mark。
+- `Persistence/CharStore.Disassembly.cs`：新增 5 档 `PortableDisjoint` 工具及 `CommitDisassemblyWithPieces` 的便携工具事务扣减。
+- 验证：`cn100-selftest` 中 C48 单点扣耐久/破损/非法线位拒绝与 C408 帧头、回包、C26 多槽回包均 PASS；1.2 口径 MISSING 从 2 降为 0，1.3 口径从 18 降为 16。
+
+#### S2 数据账号资源、规则、角色栏扩容与服务端契约（已完成代码验证）
+
+- 数据：`Server/DNFServer/Resources/` 5 张 JSON 表对账 1.3——`all-job-skills.json`、`awakening-skill-caps.json`、`initial-job-skills.json` 除本地 job `5`、`14` 外全部一致；`awakening-profiles.json` 本地 199 项覆盖 1.3 的 193 项并保留额外 6 项；`extended-quest-rooms.json` 与 1.3 完全一致（`92271`、`92291` 的 `Enemies` 已补 `406`）。`ModRules.cs` 新增可选 `GmMergedItemFields`，兼容旧规则且不参与物品/奖励判定。
+- 角色栏：新增 `Persistence/CharStore.RosterExpansion.cs`；`FileDb.ExtraRosterSlots` 与 PostgreSQL `accounts.extra_roster_slots` 支持默认 50、每账号最高 100。C64 校验 `103660 / 2660239×1 / 2900 点券` 与目录一致，C44 券和 C160 十个包装礼盒走同一服务；文件模式以 `StageRoster()` 一次提交，PostgreSQL 模式以行锁事务同时写角色状态和账号容量，失败回滚且不扣费。`GameServer.cs`（C5/C44/C64 与 N2 `Packets.Roster` 容量参数）、N66 容量通知、`RosterOrder.cs`（C295 收藏）和 `GameServer.Gifts.cs`（C160）按账号容量同步。
+- GM/角色服务：`GmWeb/GmApplication.cs` 返回 `status.directGifts=true`，新增 `client-current`（`GameServer.ClientCurrent.cs`），GM `mail` 改为直接入包；`Persistence/CharStore.GmDirect.cs` 用 `gm_bag_receipts` 做单件/批量幂等流水，不写邮箱与 `mail_receipts`；`GameServer.GmTown.cs`/`GmPanel.cs`/`GmDelivery.cs` 补直接入包刷新与批量回执；`AdventureOffers.AccountGift` 复用现有账号材料判定。
+- 条件编译修复：`GameSession.RelayVisit` 移出 `CN100_SHORTCUTS` 守卫，`-p:CN100Shortcuts=false` 与 `true` 均 0 警告 0 错误。
+- 验证：`cn100-selftest` 4 项与既有 31 项离线自检全量 PASS；默认 `audit_opcodes.py` MISSING 0，1.2 MISSING 0，1.3 MISSING 16（S3/S4 范围）。
+
 #### 本阶段未做与交接
 
-- 未修改 `dist/`、运行中启动器/服务端，也未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键和插件加载由用户在同版成套发行环境验证。
-- S1–S4 仍按计划第 3 节执行；在 S2/S3 完成前，不应使用新启动器的 GM 直接入包、活动 2646 或角色栏扩容操作搭配旧服务端，也不应据此发布。默认 opcode 对账本轮保持 `MISSING 0`，1.2/1.3 的未迁服务端缺口不变。
+- 未修改 `dist/`、运行中启动器/服务端，也未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键、插件加载、GM 直接入包和角色栏扩容由用户在同版成套发行环境验证。
+- S3–S4 仍按计划第 3 节执行，1.3 口径剩余 16 个 opcode 缺口属该范围；活动 2646 留待 S4。原生 `client_runtime.cpp` 仍使用 `convenience-shortcut current`，服务端已提供 `client-current`，切换留待 S3 与客户端成套处理。默认与 1.2 opcode 对账本轮均为 `MISSING 0`，不靠空 handler 或放宽统计达标。

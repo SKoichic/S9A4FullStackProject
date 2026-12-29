@@ -64,6 +64,44 @@ public sealed partial class GameServer
         return token;
     }
 
+    // 必须从 EditGmCharacterAsync 进入，批量也逐人核对在线状态及本次选角。
+    internal CharStore.GmGrantResult GiveGmItems(CharRow row,IReadOnlyList<CharStore.PanelGift> items,
+        int gold,string requestId,bool batch=false)
+    {
+        if(!_testCommandContext.Value)throw new InvalidOperationException("未锁定角色操作。");
+        RequireGmEdit(row.Id);
+        if(items.Any(i=>AdventureRules.AccountGift(i.Id)) &&
+            _online.Values.Any(s=>s.Account==row.AccountId && (s.Selected==null || !GmTownReady(s.Selected.Id))))
+            throw new InvalidDataException("同账号角色仍在副本或切换场景，请回城后再发账号材料。");
+        return _store.GrantGm(row,items,gold,requestId,batch);
+    }
+
+    private async Task SyncGmGrantAsync(GameSession s,CharRow before)
+    {
+        if (s.Stream is not { } stream || s.Selected is not { } row) return;
+        if(!GmTownReady(row.Id)||s.Selected?.Id!=row.Id||s.Account!=row.AccountId||
+           _store.FindCharacter(row.Id) is not {} saved||saved.AccountId!=row.AccountId)
+            throw new InvalidOperationException("入包后角色状态已变化。");
+        ApplyTicketRow(s,saved);
+        if(CharStore.GetGold(saved)!=CharStore.GetGold(before))
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)Math.Max(0,CharStore.GetGold(saved))),"gm-gold14");
+        await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(saved)),
+            CharStore.GetInventory(saved),(ushort)CharStore.GetExpansionExtraSlots(saved),
+            CharStore.GetUnsealed(saved),CharStore.GetDurability(saved)),"gm-direct-bag13");
+        await SendGmItemChangesAsync(stream,s,before,saved);
+        await SendAsync(stream,s,0,13,TalismanInventory(saved),"gm-direct-stones46");
+        if(!CharStore.GetMedals(before).SequenceEqual(CharStore.GetMedals(saved)))
+            await SendAsync(stream,s,0,13,MedalInventory(saved),"gm-direct-medals13");
+        if(!CharStore.GetWornAvatars(before).SequenceEqual(CharStore.GetWornAvatars(saved)) ||
+           !CharStore.GetAvatarInventory(before).SequenceEqual(CharStore.GetAvatarInventory(saved)))
+            await SendAvatarInventoryAsync(stream,s);
+        if(!PetInventory.Read(before).SequenceEqual(PetInventory.Read(saved)))
+            await SendPetsAsync(stream,s);
+        await SendJadesAsync(stream,s);
+        await SendCompassesAsync(stream,s);
+        await SyncSwitchChangesAsync(stream,s,before);
+    }
+
     // 与角色请求、选角、结算定时器使用同一把锁。界面的状态仅作提示。
     // 不要求玩家連線是 loopback：雲端玩家遠端連入，GM 通道本身已是
     // loopback+token 鑑權（gm-http）或本機命名管道，編輯權限由通道把關。
@@ -110,7 +148,8 @@ public sealed partial class GameServer
                 if (row == null || row.AccountId != session.Account)
                     throw new InvalidOperationException("角色已切换。");
                 ApplyTicketRow(session,row);
-                bool direct=(panel is "closet" or "jade")&&payload.GetProperty("edit").GetProperty("direct").GetBoolean();
+                bool direct=op=="mail" || panel=="send" ||
+                    (panel is "closet" or "jade")&&payload.GetProperty("edit").GetProperty("direct").GetBoolean();
                 await SyncGmEditAsync(session,before,op,panel,direct);
             }
             catch (Exception error)
@@ -206,6 +245,11 @@ public sealed partial class GameServer
     {
         if (s.Stream is not { } stream || s.Selected == null)
             throw new InvalidOperationException("客户端连接已结束。");
+        if (direct && (op == "mail" || panel is "send" or "closet" or "jade"))
+        {
+            await SyncGmGrantAsync(s,before);
+            return;
+        }
         if (panel == "perks")
         {
             s.Perks = SoloPerks.Read(_store.StateDir);

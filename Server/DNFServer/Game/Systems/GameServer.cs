@@ -600,7 +600,7 @@ public sealed partial class GameServer
 		BladeSongConvertRoster(s);
         bool primed = await PrimeRosterAdventureAsync(stream, s);
 		var rosterOptions = _store.PostgresUp ? null : _store.ReadNativeOptions(s.Account);
-		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _cfg.RosterSlots,
+		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _store.RosterSlotsFor(s.Account),
 			rosterOptions == null ? null : row => rosterOptions.AppearanceFor(row), _store.FavoriteSlots(s.Account)), "roster");
 		// Returning to roster: replay account settings (173) again; the
 		// client rebuilds its option object on character switch.
@@ -1809,6 +1809,11 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-mismatch44");
 			return;
 		}
+        if (item.ItemId==CharStore.RosterTicket)
+        {
+            await UseRosterSlotAsync(stream,s,body,slot);
+            return;
+        }
         // 20738 奖励心意通。六封离场信属于 npcfavorsystem.etc 的特殊赠礼。
         // 普通 C44 不会写入心意点，也没有原 NPC 的好感折算，保留所选物品。
         if (item.ItemId is 2683401 or 10002606 or 10002609 or 10002905 or >=10002611 and <=10002615 or >=10002765 and <=10002768
@@ -3510,7 +3515,7 @@ public sealed partial class GameServer
 			int job = body[0];
             if(job > 15) { await SendAsync(stream,s,1,5,Packets.Fail(20),"fail-create-job"); break; }
             var occupied = _store.ListCharacters(s.Account).Select(c=>c.Slot).ToHashSet();
-            int slot511 = Enumerable.Range(0, _cfg.RosterSlots).FirstOrDefault(i=>!occupied.Contains(i), -1);
+            int slot511 = Enumerable.Range(0, _store.RosterSlotsFor(s.Account)).FirstOrDefault(i=>!occupied.Contains(i), -1);
             if(slot511 < 0) { await SendAsync(stream,s,1,5,Packets.Fail(20),"fail-create-full"); break; }
 			int off10 = 1;
 			int num43 = (int)Wire.ReadU32(body, ref off10);
@@ -3971,7 +3976,12 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(lvl475), "buy-cerashop64-noti53");
 				break;
 			}
-			if (!isAvatar64 && num45==105773)
+            if (!isAvatar64 && num45==CharStore.RosterSale)
+            {
+                await BuyRosterSlotAsync(stream,s,body,offer64);
+                break;
+            }
+            if (!isAvatar64 && num45==105773)
             {
                 await BuyKingBoxAsync(stream,s,num44);
                 break;
@@ -5869,6 +5879,9 @@ public sealed partial class GameServer
             }
 			break;
 		}
+        case 48:
+            await CombatWearAsync(stream,s,body);
+            break;
 		case 40:
             // 038D4E12: TAG 队员走单独的 C1461，C40 没有队员序号。
             if (s.EmpireFight!=null) break;
@@ -6302,8 +6315,7 @@ public sealed partial class GameServer
             if (companionAdded && s.CompanionVisit!=null && AwakeningTrial.DeathFrame(body) && CombatDeathFrame.ActorFlag(body) && monCode!=75100 && !StoryBoss.NoReward(s,(ushort)sid))
                 RecordCompanionKill(s,remote);
 #endif
-			if(companionAdded && killedInRoom.Count==1 && !sceneRemoval)
-                await CombatWearAsync(stream,s,body);
+            // C48 是独立的耐久报损帧；不再从 C39 首杀触发，避免非报损击杀扣耐久。
             if(!sceneRemoval) s.Expedition?.Defeated(s);
             s.Abaddon?.NoteKill(s,sid);
             if (!sceneRemoval) s.Neo?.Defeat(s,sid);
@@ -7519,6 +7531,7 @@ public sealed partial class GameServer
 			break;
 		case 26:
 		case 235:
+		case 408:
 			await HandleDisassembleAsync(stream, s, body, op);
 			break;
         case 9:

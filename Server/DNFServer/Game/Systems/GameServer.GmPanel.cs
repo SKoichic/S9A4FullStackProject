@@ -42,8 +42,22 @@ public sealed partial class GameServer
         }
         if(panel=="rates")return GmGlobalRates(request,write);
         if(write)CheckRole();
-        if(panel is "post" or "send" or "closet" or "jade")
-            return await PanelDelivery(row,panel,write,edit,token,CheckRole);
+        if(panel=="post")return await PanelDelivery(row,panel,write,edit,token,CheckRole);
+        if(panel is "send" or "closet" or "jade")
+        {
+            string revision=CharStore.GmToken(new{panel,row,direct=true});
+            if(!write)
+            {
+                object data=panel switch{
+                    "jade"=>CharStore.PanelJades(row),
+                    "closet"=>CharStore.PanelOutfits(row),
+                    _=>new {max=9}};
+                return new{panel,data,token=revision};
+            }
+            if(token!=revision)throw new InvalidDataException("角色状态已变化，请刷新清单后核对。");
+            if(edit.ActionName()!="deliver")throw new InvalidDataException("发放操作无效。");
+            return GiveGmItems(row,CharStore.PanelGifts(row,panel,edit),0,request.Required("requestId"));
+        }
         if(panel=="perks")
         {
             if(write)return GmPanelRates.WritePerks(_store,row,PanelRuleArgs(edit),token);

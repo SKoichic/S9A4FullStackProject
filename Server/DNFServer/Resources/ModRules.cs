@@ -9,6 +9,9 @@ internal sealed class ModRules
 {
     public int Version {get;init;} = 1;
     public string Pvf {get;set;} = "";
+    // 仅供 GM 查找。与 Pvf 一同提交，旧组合可以没有此项，不参与服务端物品或奖励判定。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string,string>? GmMergedItemFields {get;set;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Sanctuary224 {get;set;}
     // 本版灵魂仓库有固定槽位，只有提供对应物品售价的作品才允许售出。

@@ -7421,18 +7421,65 @@ public sealed partial class GameServer
 
     // C26  [list][tool][npc][count][slots...]
     // C235 [shop owner][list][count][slots...] for the native player machine.
+    // C408 [profession][tool][list][slot] for a single extraction.
+    // 协议头解析独立成纯函数，与 C408 离线自检共用同一份口径。
+    internal static bool TryParseDisassemblyHeader(ushort op, byte[] body,
+        out byte list, out int count, out ushort reference, out int extractor)
+    {
+        list = 0;
+        count = 0;
+        reference = 0;
+        extractor = -1;
+        bool self = op == 235;
+        bool single = op == 408;
+        int start = self || single ? 4 : 8;
+        if (op is not (26 or 235 or 408) || body.Length < start || single && body.Length != 6) return false;
+        list = body[single ? 3 : self ? 2 : 0];
+        count = single ? 1 : body[start - 1];
+        reference = BitConverter.ToUInt16(body, self ? 0 : 1);
+        if (!self && reference != ushort.MaxValue) extractor = reference;
+        return true;
+    }
+
+    // 0300EBBB resolves the target list. 0300EE53 reads that slot
+    // and 0300EE99 removes the target, so never echo the tool here.
+    // C408 has no slot-count prefix and echoes only the extracted slot.
+    internal static byte[] DisassemblyAck(bool single, IReadOnlyList<ushort> slots, byte list,
+        ushort target, IReadOnlyList<(ushort Slot, uint ItemId, uint Granted)> rewards)
+    {
+        var w = new List<byte> { 1 };
+        if (!single)
+        {
+            w.Add((byte)slots.Count);
+            foreach (ushort slot in slots) Wire.PutU16(w, slot);
+        }
+        w.Add(list);
+        Wire.PutU16(w, single ? slots[0] : target);
+        w.Add((byte)rewards.Count);
+        foreach (var (slot, itemId, granted) in rewards)
+        {
+            Wire.PutU16(w, slot);
+            Wire.PutU32(w, itemId);
+            Wire.PutU32(w, granted);
+        }
+        return w.ToArray();
+    }
+
     private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body, ushort op = 26)
     {
         bool self = op == 235;
-        int start = self ? 4 : 8;
-        if (!CurrentPlayer(s) || body.Length < start)
+        bool single = op == 408;
+        int start = self || single ? 4 : 8;
+        if (!CurrentPlayer(s) || !TryParseDisassemblyHeader(op, body,
+            out byte list, out int count, out ushort reference, out int extractor))
         { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-invalid"); return; }
-        byte list = body[self ? 2 : 0];
-        if (!self && list == 47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
-        int count = body[start-1];
-        ushort reference = BitConverter.ToUInt16(body, self ? 0 : 1);
-        int extractor = !self && reference != ushort.MaxValue ? reference : -1;
+        if (op==26 && list==47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
         var row = s.Selected!;
+        if (op is 26 or 235 && GoodsReplay(s,row.Id,op,body))
+        { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-repeated-frame"); return; }
+        if (single && (s.Phase!="Town" || body.Length!=6 || body[0] is not (1 or 2 or 4) ||
+            body[0]!=ExpertJobs.Current(row) || extractor<0 || GoodsReplay(s,row.Id,op,body)))
+        { await RejectDisassemblyAsync(stream,s,op,"请在城镇选择自己副职业的提取器。","extractor-invalid"); return; }
         if (list != 0 || count is < 1 or > 56 || body.Length != start + 2 * count)
         { await RejectDisassemblyAsync(stream,s,op,"请重新选择装备栏中要分解的物品。","disjoint-invalid-selection"); return; }
         if (self && (s.Phase != "Town" || reference != (ushort)row.Id))
@@ -7442,13 +7489,29 @@ public sealed partial class GameServer
 
         var inv = CharStore.GetInventory(row);
         long tool = 0;
+        int portableSlot=-1;
+        long portableItem=0;
+        if (op==26 && extractor>=0)
+        {
+            var entry=inv.FirstOrDefault(i=>i.Slot==extractor);
+            if (CharStore.PortableDisjoint(entry.ItemId).Ceiling>0)
+            {
+                if (!(s.Phase=="Town" || s.Phase=="Dungeon" && !s.SettlementStarted && !s.PlayerDead) ||
+                    s.PotionReadyAt.TryGetValue(checked((int)entry.ItemId),out long ready) && ready>Environment.TickCount64)
+                { await SendAsync(stream,s,1,op,Packets.Fail(20),"portable-disjoint-not-ready"); return; }
+                portableSlot=extractor;
+                portableItem=entry.ItemId;
+                extractor=-1; // 普通分解，另带本次扣除的便携工具。C408 的提取器仍走原分支。
+            }
+        }
         if (extractor >= 0)
         {
             tool = inv.FirstOrDefault(i => i.Slot == extractor && i.Count == 1).ItemId;
-            if (!ExpertJobs.CanExtract(row,tool))
+            if (!ExpertJobs.CanExtract(row,tool) || (single && !CharStore.AllowedBagPosition(row,tool,extractor)))
             { await RejectDisassemblyAsync(stream,s,op,"提取器不存在或与当前副职业不符。","disjoint-tool"); return; }
         }
         int machine = self ? ExpertJobs.State(row)?["machine_level"]?.GetValue<int>() ?? 0 : 0;
+        var disjointMarks = CharStore.GetCraftState(row);
         var slots = new List<ushort>();
         var planned = new List<(uint ItemId, uint Qty)>();
         int gain = 0;
@@ -7460,6 +7523,8 @@ public sealed partial class GameServer
             { await RejectDisassemblyAsync(stream,s,op,"同一件装备不能重复选择。","disjoint-repeated"); return; }
             if (slot is < 9 or > 64 || item.ItemId is <= 0 or > uint.MaxValue || item.Count != 1)
             { await RejectDisassemblyAsync(stream,s,op,"该位置没有可用装备，请刷新背包后重选。","disjoint-badslot"); return; }
+            if (disjointMarks.TryGetValue(slot,out var mark) && mark.Item==item.ItemId && mark.NoDisassembly)
+            { await RejectDisassemblyAsync(stream,s,op,"所选装备中含有禁止分解的物品。","disjoint-prohibited"); return; }
             slots.Add(slot);
             if (self || extractor >= 0)
             {
@@ -7477,29 +7542,21 @@ public sealed partial class GameServer
             { await RejectDisassemblyAsync(stream,s,op,"这件装备没有可用的分解规则。","disjoint-unknown"); return; }
             planned.AddRange(ordinary);
         }
-        var committed = _store.CommitDisassemblyWithPieces(row,slots,planned,out var epicPieces,out var reason,self,extractor,gain);
+        var committed = _store.CommitDisassemblyWithPieces(row,slots,planned,out var epicPieces,out var reason,self,extractor,gain,portableSlot,portableItem);
         if (committed.Row == null)
         { await RejectDisassemblyAsync(stream,s,op,reason,"disjoint-transaction-rejected"); return; }
+        GoodsReplay(s,row.Id,op,body,true);
+        if (portableSlot>=0) s.PotionReadyAt[checked((int)portableItem)]=Environment.TickCount64+1000;
         ApplyTicketRow(s, committed.Row);
         // The local equipment transaction already owns both accepted counts.
         if(_store.PostgresUp && extractor<0)await BattlePassFactAsync(stream,s,17,slots.Count);
-        var w = new List<byte> { 1, (byte)slots.Count };
-        foreach (ushort slot in slots) Wire.PutU16(w, slot);
-        w.Add(list);
-        Wire.PutU16(w, reference);
-        w.Add((byte)committed.Rewards.Count);
-        foreach (var (slot,itemId,granted) in committed.Rewards)
-        {
-            Wire.PutU16(w, slot);
-            Wire.PutU32(w, itemId);
-            Wire.PutU32(w, granted);
-        }
+        var ack = new List<byte>(DisassemblyAck(single, slots, list, reference, committed.Rewards));
         if (self)
         {
-            Wire.PutU32(w, (uint)CharStore.GetGold(committed.Row));
-            Wire.PutU32(w, (uint)ExpertJobs.State(committed.Row)!["durability"]!.GetValue<int>());
+            Wire.PutU32(ack, (uint)CharStore.GetGold(committed.Row));
+            Wire.PutU32(ack, (uint)ExpertJobs.State(committed.Row)!["durability"]!.GetValue<int>());
         }
-        await SendAsync(stream, s, 1, op, w.ToArray(), "disjoint-done");
+        await SendAsync(stream, s, 1, op, ack.ToArray(), "disjoint-done");
         await SendItemMain13Async(stream, s);
         if(epicPieces.Count>0)await SendEpicPieceListAsync(stream,s);
         if (self || extractor >= 0) await SendExpertProgressAsync(stream,s,row);

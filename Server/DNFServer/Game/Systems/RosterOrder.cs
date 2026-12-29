@@ -31,7 +31,8 @@ public sealed partial class CharStore
         lock (_gate)
         {
             if (PostgresUp || _file.RosterOrders?.GetValueOrDefault(account) is not {} layout) return null;
-            return layout.Favorites.Where(p=>p.Key>0 && p.Key<=_cfg.RosterSlots)
+            int slots=RosterSlotsFor(account);
+            return layout.Favorites.Where(p=>p.Key>0 && p.Key<=slots)
                 .ToDictionary(p=>p.Value,p=>(byte)p.Key);
         }
     }
@@ -56,8 +57,9 @@ public sealed partial class CharStore
         bool fromFav=ends[0]!=0, toFav=ends[5]!=0;
         int src=BinaryPrimitives.ReadInt32LittleEndian(ends[1..]);
         int dst=BinaryPrimitives.ReadInt32LittleEndian(ends[6..]);
-        if (fromFav && (src<1 || src>_cfg.RosterSlots) ||
-            toFav && (dst<1 || dst>_cfg.RosterSlots)) return false;
+        int slots=RosterSlotsFor(account);
+        if (fromFav && (src<1 || src>slots) ||
+            toFav && (dst<1 || dst>slots)) return false;
         lock (_gate)
         {
             var live=DisplayRoster(account);

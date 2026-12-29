@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -11,15 +12,40 @@ public sealed partial class GameServer
     private sealed record GmRecipient(int Id,string Account,string Name,long Created);
     private sealed record GmDelivery(string Batch,int Owner,long At,long Item,int Count,int Gold,string Title,
         int Level,int Attribute,GmRecipient[] Recipients,Dictionary<int,ulong> Sent);
-    // 个人回执、整批回执和实际发放共用身份条件。已送达的邮件保留原回执。
-    private bool CanReceivePendingGift(GmDelivery d,GmRecipient target)=>
-        _store.FindCharacter(target.Id) is {} row && row.AccountId==target.Account &&
-        row.Name==target.Name && CharStore.GetCreated(row)==target.Created &&
-        CharStore.CanReceiveGmAvatar(row,d.Item);
-    private object DeliveryView(GmDelivery d,int? filter=null,int unavailable=0)=>new{
-        batch=d.Batch,at=d.At,itemId=d.Item,count=d.Count,gold=d.Gold,text=d.Title,level=d.Level,attribute=d.Attribute,remodel=RemodelCN.CanRemodel(d.Item),
-        total=d.Recipients.Length,delivered=d.Sent.Count,unavailable,targets=d.Recipients.Where(x=>filter==null||x.Id==filter)
-            .Select(x=>new{characterId=x.Id,name=x.Name,created=x.Created,suitable=d.Sent.ContainsKey(x.Id)||CanReceivePendingGift(d,x),mailId=d.Sent.GetValueOrDefault(x.Id).ToString()}).ToArray()};
+    private sealed record GmReceipt(int CharacterId,string Name,long Created,bool Suitable,
+        string MailId,bool Direct,string Reason,bool RefreshInterrupted)
+    {
+        public bool Delivered=>Direct||MailId!="0";
+    }
+
+    // Sent 只保留旧邮件编号。直发是否成功取角色内的批次回执，物品用掉也不能补发。
+    private GmReceipt ReadGmReceipt(GmDelivery d,GmRecipient target)
+    {
+        string mail=d.Sent.GetValueOrDefault(target.Id).ToString();
+        var row=_store.FindCharacter(target.Id);
+        bool same=row!=null && row.AccountId==target.Account && CharStore.GetCreated(row)==target.Created;
+        bool direct=mail=="0" && same && CharStore.HasGmGrant(row!,"batch/"+d.Batch.ToLowerInvariant());
+        string reason=mail!="0"||direct ? "" :
+            !same || row!.Name!=target.Name ? "角色身份已变化" :
+            !CharStore.CanReceiveGmAvatar(row,d.Item) ? "装扮职业不符" :
+            IsOnline(target.Id)&&!GmTownReady(target.Id) ? "请回城后刷新" : "";
+        return new(target.Id,target.Name,target.Created,reason=="",mail,direct,reason,false);
+    }
+
+    private object DeliveryView(GmDelivery d,int? filter=null,Dictionary<int,string>? refused=null,HashSet<int>? interrupted=null)
+    {
+        var rows=d.Recipients.Select(target=>{
+            var view=ReadGmReceipt(d,target);
+            if(!view.Delivered && refused!=null && refused.TryGetValue(target.Id,out var reason))
+                view=view with{Reason=reason};
+            return view with{RefreshInterrupted=interrupted?.Contains(target.Id)==true};
+        }).ToArray();
+        return new{
+            batch=d.Batch,at=d.At,itemId=d.Item,count=d.Count,gold=d.Gold,text=d.Title,level=d.Level,
+            attribute=d.Attribute,remodel=RemodelCN.CanRemodel(d.Item),
+            total=rows.Length,delivered=rows.Count(x=>x.Delivered),unavailable=rows.Count(x=>!x.Delivered && x.Reason!=""),
+            targets=rows.Where(x=>filter==null || x.CharacterId==filter).ToArray()};
+    }
 
     private static void CheckGmBatchItem(long item,int count,int level,int attribute)
     {
@@ -30,11 +56,12 @@ public sealed partial class GameServer
             throw new InvalidDataException("装备属性无效。改造装备不能增幅，普通物品不能附加打造属性。");
     }
 
-    // 批次、每个收件人和实际邮件在同一份邮箱文件中提交。删除、提取邮件后仍能补查。
+    // 保留原清单和历史回执。准备时只保存清单，执行时先释放拍卖锁，再逐人进角色命令锁。
     internal async Task<object> DeliveryAsync(string op,CharRow owner,JsonElement args)
     {
+        long started=Environment.TickCount64;
         var st=await EnsureAuctionStateAsync();
-        var alarms=new List<int>();
+        GmDelivery? plan;
         await _auctionLock.WaitAsync();
         try
         {
@@ -45,8 +72,8 @@ public sealed partial class GameServer
                 return new{batches=st.GmDeliveries.Values.Where(d=>d.Owner==owner.Id&&d.Recipients.All(x=>x.Account==owner.AccountId))
                     .OrderByDescending(d=>d.At).ThenByDescending(d=>d.Batch).Select(d=>DeliveryView(d)).ToArray()};
             string batch=args.GetProperty("batch").GetString()??"";
-            if(!Guid.TryParseExact(batch,"N",out _))throw new InvalidDataException("批次编号无效。");
-            st.GmDeliveries.TryGetValue(batch,out var plan);
+            if(!Guid.TryParseExact(batch,"N",out var batchId)||batchId==Guid.Empty)throw new InvalidDataException("批次编号无效。");
+            st.GmDeliveries.TryGetValue(batch,out plan);
             if(op=="full-prepare")
             {
                 int item=args.GetProperty("itemId").GetInt32(),count=args.GetProperty("count").GetInt32(),
@@ -56,24 +83,24 @@ public sealed partial class GameServer
                 string title=(args.GetProperty("text").GetString()??"").Trim();
                 if(title=="")title="GM发放";
                 if(ids.Length is 0 or >128||title.Length>40||title.Any(char.IsControl)||gold<0)
-                    throw new InvalidDataException("请检查收件人、标题和金币数量。");
+                    throw new InvalidDataException("请检查目标角色、备注和金币数量。");
                 CheckGmBatchItem(item,count,level,attr);
                 bool bound=args.TryGetProperty("expectedTargets",out var expected);
                 var recipients=ids.Select(id=>{
                     if(_store.FindCharacter(id) is not {} c||c.AccountId!=owner.AccountId)
-                        throw new InvalidDataException("收件人已变动或不属于当前账号。");
+                        throw new InvalidDataException("目标角色已变动或不属于当前账号。");
                     if(bound && (!expected.TryGetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture),out var stamp) ||
                                  stamp.GetString()!=GmRoleToken(c)))
-                        throw new InvalidDataException("收件人身份已变化，请刷新后重新确认清单。");
+                        throw new InvalidDataException("目标角色身份已变化，请刷新后重新确认清单。");
                     if(!CharStore.CanReceiveGmAvatar(c,item))
-                        throw new InvalidDataException($"角色 {c.Name} 无法领取此职业的装扮，请调整清单。");
+                        throw new InvalidDataException($"角色 {c.Name} 无法穿戴此职业的装扮，请调整清单。");
                     return new GmRecipient(id,c.AccountId,c.Name,CharStore.GetCreated(c));
                 }).ToArray();
                 var draft=new GmDelivery(batch,owner.Id,AuctionNow(),item,count,gold,title,level,attr,recipients,new());
                 if(plan!=null)
                 {
                     if(CharStore.GmToken(plan with{At=draft.At,Sent=new()})!=CharStore.GmToken(draft))
-                        throw new InvalidDataException("批次内容不符，不会重复发送。");
+                        throw new InvalidDataException("批次内容不符，不会重复入包。");
                     return DeliveryView(plan);
                 }
                 st.GmDeliveries.Add(batch,draft);
@@ -85,54 +112,61 @@ public sealed partial class GameServer
             if(op=="receipt")
             {
                 int recipient=args.GetProperty("target").GetInt32();
-                if(!plan.Recipients.Any(r=>r.Id==recipient))throw new InvalidDataException("该收件人不在批次中。");
+                if(!plan.Recipients.Any(r=>r.Id==recipient))throw new InvalidDataException("该目标角色不在批次中。");
                 return DeliveryView(plan,recipient);
             }
             if(op=="full-receipt")return DeliveryView(plan);
             if(op!="full-mail")throw new InvalidDataException("未知发放操作。");
-            int? only=args.TryGetProperty("target",out var target)?target.GetInt32():null;
-            if(only!=null&&!plan.Recipients.Any(r=>r.Id==only))throw new InvalidDataException("没有该收件人。");
-            // 历史批次可继续查回执。只在确有未发送目标时重核附件，防止旧清单绕过领取上限。
-            if(plan.Recipients.Any(r=>!plan.Sent.ContainsKey(r.Id)&&(only==null||r.Id==only)))
-                CheckGmBatchItem(plan.Item,plan.Count,plan.Level,plan.Attribute);
-            int unavailable=0;
-            foreach(var recipient in plan.Recipients)
-            {
-                if(plan.Sent.ContainsKey(recipient.Id)||(only!=null&&recipient.Id!=only))continue;
-                if(!CanReceivePendingGift(plan,recipient))
-                {
-                    unavailable++;
-                    continue;
-                }
-                ulong next=st.NextId;
-                int previous=st.Mails.Count;
-                try
-                {
-                    var mail=QueueAuctionMail(st,recipient.Id,recipient.Account,"GM",plan.Title,$"GM 发放 #{plan.Item} × {plan.Count}。",plan.Gold,0,[(plan.Item,plan.Count)]);
-                    if(plan.Attribute!=0||plan.Level!=0)mail.Items[0].GmGear=new(plan.Item,plan.Attribute,Upgrade:plan.Level);
-                    plan.Sent.Add(recipient.Id,mail.Id);
-                    if(!SaveAuctionState(st))
-                        throw new IOException("本次写入失败，刷新回执后可补发未送达项。");
-                }
-                catch
-                {
-                    st.Mails.RemoveRange(previous,st.Mails.Count-previous);
-                    st.NextId=next;
-                    plan.Sent.Remove(recipient.Id);
-                    throw;
-                }
-                alarms.Add(recipient.Id);
-            }
-            return DeliveryView(plan,unavailable:unavailable);
         }
-        finally
+        finally { _auctionLock.Release(); }
+
+        int? only=args.TryGetProperty("target",out var target)?target.GetInt32():null;
+        if(only!=null&&!plan.Recipients.Any(r=>r.Id==only))throw new InvalidDataException("没有该目标角色。");
+        var pending=plan.Recipients.Where(r=>(only==null||r.Id==only)&&!ReadGmReceipt(plan,r).Delivered).ToArray();
+        if(pending.Length==0)return DeliveryView(plan);
+        CheckGmBatchItem(plan.Item,plan.Count,plan.Level,plan.Attribute);
+        CharStore.CraftState? gear=plan.Attribute!=0||plan.Level!=0
+            ? new(plan.Item,plan.Attribute,Upgrade:plan.Level) : null;
+        var rejected=new Dictionary<int,string>();
+        var interrupted=new HashSet<int>();
+        var targets=args.GetProperty("expectedTargets");
+        foreach(var recipient in pending)
         {
-            _auctionLock.Release();
-            foreach(var id in alarms)
+            int id=recipient.Id;
+            var preview=ReadGmReceipt(plan,recipient);
+            if(preview.Delivered)continue;
+            // 管道共 18 秒，连接最多 3.5 秒，角色锁最多 3 秒，预留回执时间。
+            if(Environment.TickCount64-started>=10000)
             {
-                try { await AlarmMailboxAsync(id); }
-                catch(Exception ex) { _log.Write($"GM batch saved, alarm failed char={id} error={ex.GetType().Name}"); }
+                rejected[id]="本批处理耗时较长，尚未发放";
+                continue;
+            }
+            if(!preview.Suitable){rejected[id]=preview.Reason;continue;}
+            if(!targets.TryGetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture),out var stamp) ||
+               !stamp.TryGetProperty("expectedRole",out _) || !stamp.TryGetProperty("expectedVisit",out _))
+            {
+                rejected[id]="不在本次确认的可发名单中，请刷新";
+                continue;
+            }
+            try
+            {
+                var result=await EditGmCharacterAsync(id,"full-mail",stamp,()=>
+                {
+                    CheckGmTarget(_store.FindCharacter(owner.Id)??throw new InvalidDataException("清单所属角色已不存在。"),args);
+                    var row=_store.FindCharacter(id);
+                    if(row==null || row.AccountId!=recipient.Account || row.Name!=recipient.Name ||
+                       CharStore.GetCreated(row)!=recipient.Created)
+                        throw new InvalidDataException("目标角色身份已变化。");
+                    return Task.FromResult<object?>(GiveGmItems(row,[new(plan.Item,plan.Count,gear)],plan.Gold,plan.Batch,true));
+                });
+                if(result is CharStore.GmGrantResult {RefreshInterrupted:true})interrupted.Add(id);
+            }
+            catch(InvalidDataException ex)
+            {
+                // 各角色独立提交，拒绝者可在原批次重试。已提交的回执始终优先。
+                rejected[id]=ex.Message;
             }
         }
+        return DeliveryView(plan,refused:rejected,interrupted:interrupted);
     }
 }

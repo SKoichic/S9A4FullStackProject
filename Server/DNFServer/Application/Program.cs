@@ -198,6 +198,18 @@ public static class Program
 				Console.WriteLine(basketTest);
 				return basketTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "cn100-selftest":
+			{
+				string[] cn100Tests =
+				{
+					CharStore.CN100RosterSelfTest(),
+					CharStore.GmDirectSelfTest(),
+					CharStore.CombatWearSelfTest(),
+					GameServer.CN100DisassemblySelfTest()
+				};
+				foreach (string cn100Test in cn100Tests) Console.WriteLine(cn100Test);
+				return cn100Tests.All(t => t.Contains(" PASS ")) ? 0 : 1;
+			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":

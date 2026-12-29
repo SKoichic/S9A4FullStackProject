@@ -7,6 +7,18 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
+    // 原职业表 disjointer.exj 的 [portable disjoint info]。这里只把持有工具
+    // 当作普通分解的消耗物，不给角色分解师经验、机器耐久或个人分解机专属收益。
+    internal static (int Minimum,int Ceiling) PortableDisjoint(long item) => item switch
+    {
+        2600468 => (1,30),
+        2600469 => (25,50),
+        2600470 => (45,70),
+        2600548 => (65,85),
+        10308018 => (85,95),
+        _ => default
+    };
+
     private static readonly string[] BagLockKeys = { "equipment_lock", "inventory_locks", "sort_lock" };
 
     private static bool LockedForCraft(JsonObject root, int slot)
@@ -33,7 +45,7 @@ public sealed partial class CharStore
     internal (CharRow Row, List<(ushort Slot,uint ItemId,uint Granted)> Rewards) CommitDisassemblyWithPieces(
         CharRow expected, IReadOnlyList<ushort> slots, IReadOnlyList<(uint ItemId,uint Qty)> rewards,
         out List<(long Equipment,int Added,long Total)> pieces, out string reason,
-        bool self, int extractor, int experience)
+        bool self, int extractor, int experience, int portableSlot=-1, long portableItem=0)
     {
         pieces = new();
         reason = "分解清单无效，请重新选择装备。";
@@ -91,7 +103,22 @@ public sealed partial class CharStore
             FindUniqueBagSlot(inv, extractor) < 0 ||
             !inv.Any(i => i.Slot == extractor && i.Count == 1 && ExpertJobs.CanExtract(expected,i.ItemId))))
         { reason="提取器已变化或与所选装备冲突，请重新选择。"; return (null,null); }
-
+        if (portableSlot>=0 || portableItem!=0)
+        {
+            var limit=PortableDisjoint(portableItem);
+            int at=FindUniqueBagSlot(inv,portableSlot);
+            if (self || extractor>=0 || limit.Ceiling<=0 || expected.Level<limit.Minimum ||
+                slots.Count>24 || selected.ContainsKey(portableSlot) || at<0 || inv[at].ItemId!=portableItem ||
+                inv[at].Count<slots.Count || !AllowedBagPosition(expected,portableItem,portableSlot) ||
+                LockedForCraft(root,portableSlot))
+            { reason="便携式分解机数量、使用等级或锁定状态不符。"; return (null,null); }
+            foreach (var slot in slots)
+                if (EquipmentMetadata.Level(inv[selected[slot]].ItemId)>limit.Ceiling)
+                { reason=$"所选便携式分解机只能处理 Lv{limit.Ceiling} 及以下的装备。"; return (null,null); }
+            bool last=inv[at].Count==slots.Count;
+            if (!ConsumeCraft(inv,portableSlot,portableItem,slots.Count) ||
+                last && !ClearBagPosition(root,expected,portableSlot,false)) return (null,null);
+        }
 
         // Keep the original instance until all normal costs and rewards are validated.
         var inputs = extractor < 0 && !PostgresUp

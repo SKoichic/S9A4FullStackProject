@@ -89,8 +89,9 @@ public sealed partial class GameSession
     internal CompanionDeployment? CompanionVisit;
     internal CompanionFormation? CompanionGroup;
     internal ushort CompanionRosterNumber;
-    internal int RelayVisit;
 #endif
+    // GameServer.Relay 的无条件会话代次计数，不依赖内辅开关。
+    internal int RelayVisit;
     internal bool ChallengeAwardPending;
     internal int ChallengeMasteryLevel;
     internal ulong LastMasteryExperience;

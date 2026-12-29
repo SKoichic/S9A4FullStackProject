@@ -11,6 +11,9 @@ internal enum TeamCurrency { None, Valor, Glory, Coins, Summon, CompassFragment,
 
 internal static partial class AdventureRules
 {
+    // GM 直发与邮件领取共用同一套账号材料判定，避免新增平行账本。
+    internal static bool AccountGift(long item) => Currency(item)!=TeamCurrency.None;
+
     // Account-only materials and the point items that credit on acquisition.
     // 10303894 says "guardian" in its explanation, so do not merge it into Glory.
     internal static TeamCurrency Currency(long item) => item switch
