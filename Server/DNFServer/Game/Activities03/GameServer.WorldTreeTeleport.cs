@@ -7,9 +7,9 @@ namespace FreshRoot;
 public sealed partial class GameServer
 {
     // 活动 10003 的任务 NPC 在世界树城镇（town 156），普通城镇没有到那里的
-    // 寻路路线：已接任务后点任务路径提示，客户端本地算路会闪退（日誌證據：
-    // 接 9758 後無任何請求包直接斷線）。接取/進城時由服務端直接傳送到
-    // 任務 NPC 旁邊，路徑提示只剩同城鎮短距離，不再觸發跨城鎮算路。
+    // 寻路路线：已接任务后点任务路径提示，客户端本地算路会闪退（日志证据：
+    // 接 9758 后无任何请求包直接断线）。接取/进城时由服务端直接传送到
+    // 任务 NPC 旁边，路径提示只剩同城镇短距离，不再触发跨城镇算路。
     private async Task<bool> TryWorldTreeQuestTeleportAsync(Stream stream, GameSession s, uint quest)
     {
         if (!WorldTreeStory.Handles(quest) || s.Phase != "Town" || !CurrentPlayer(s) ||
@@ -20,7 +20,7 @@ public sealed partial class GameServer
         s.WorldTreeQuestTeleported = true;
         s.Town = WorldTreeStory.Town;
         s.Area = WorldTreeStory.Area;
-        // 9758 找傳送門妖精（697,378），9759 找長老（594,237）；落在 NPC 旁邊。
+        // 9758 找传送门妖精（697,378），9759 找长老（594,237）；落在 NPC 旁边。
         (s.X, s.Y) = quest == 9758 ? (650, 378) : (550, 237);
         s.Dir = 5;
         _log.Write($"DIAG world-tree-quest-teleport char={s.Selected.Id} quest={quest} target=156/0 xy={s.X},{s.Y}");
@@ -30,7 +30,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 已接任務但人在活動城鎮外（例如修復前已接取）：進城同步完成後傳送一次。
+    // 已接任务但人在活动城镇外（例如修复前已接取）：进城同步完成后传送一次。
     private async Task MaybeWorldTreeQuestTeleportAsync(Stream stream, GameSession s)
     {
         if (s.WorldTreeQuestTeleported) return;

@@ -36,22 +36,22 @@ public sealed partial class CharStore
             if (goal>0) return (uint)(goal-SeriesWins(row,id));
             if (id is 4742 or 4744)
             {
-                // 4742 要決鬥9級、4744 要8級。段位枚舉 0=10級、1=9級、
-                // 2=8級，數值越大段位越高。真實 duel_grade（新角色至尊1、
-                // GM 調整、真人決鬥）與單人對練旗標任一達標即完成；
-                // 只認單人旗標會讓已是至尊1的角色永遠卡在未完成。
+                // 4742 要决斗9级、4744 要8级。段位枚举 0=10级、1=9级、
+                // 2=8级，数值越大段位越高。真实 duel_grade（新角色至尊1、
+                // GM 调整、真人决斗）与单人对练旗标任一达标即完成；
+                // 只认单人旗标会让已是至尊1的角色永远卡在未完成。
                 int need=id==4742 ? 1 : 2;
                 int solo=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
                 return solo >= need || GetDuel(row).Grade >= need ? 0u : 1u;
             }
-            // 4745 原文「将30点决斗胜点交给鹰吉」: 收集物道具2的客戶端
-            // 計數就是 NOTI37 的決鬥勝點(面板顯示 5000/30)。真實勝點、
-            // 背包道具2、單人對練保留獎章三者合計達30即可交付; 只認
-            // 後兩者會讓勝點5000的角色永遠卡在未完成。
+            // 4745 原文「将30点决斗胜点交给鹰吉」: 收集物道具2的客户端
+            // 计数就是 NOTI37 的决斗胜点(面板显示 5000/30)。真实胜点、
+            // 背包道具2、单人对练保留奖章三者合计达30即可交付; 只认
+            // 后两者会让胜点5000的角色永远卡在未完成。
             if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)
                 +GetDuel(row).WinPoint>=30 ? 0u : 1u;
-            // 風雲兒三段條件是 9-bit 打包計數：自動加點 | 連續技<<9 | 壓制<<18。
-            // 單人對練全勝同時達成連續技與壓制兩段，自動加點單獨登記。
+            // 风云儿三段条件是 9-bit 打包计数：自动加点 | 连续技<<9 | 压制<<18。
+            // 单人对练全胜同时达成连续技与压制两段，自动加点单独登记。
             if (SoulTournament.Chain(id)>0)
                 return (AutoAllocated(row,id) ? 0u : 1u) |
                     (DrillWon(row,id) || TrainingStageDone(row,id,1) ? 0u : 1u<<9) |
@@ -187,8 +187,8 @@ public sealed partial class CharStore
         if (id==4745)
         {
             if (costs is not [2,30]) return null;
-            // 扣除順序: 單人保留獎章先抵, 其次背包道具2, 不足部分
-            // 扣真實決鬥勝點(原版交付30勝點)。合計不足整筆拒絕。
+            // 扣除顺序: 单人保留奖章先抵, 其次背包道具2, 不足部分
+            // 扣真实决斗胜点(原版交付30胜点)。合计不足整笔拒绝。
             int owed=30-ReservedMedals(row);
             int bag=(int)Math.Min(QuestCollectionDrops.Held(row,2),owed);
             winPointCost=owed-bag;

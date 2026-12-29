@@ -46,29 +46,29 @@ public sealed partial class GameServer
             text is not ("参加成长加速" or "转换成长加速" or "前往指引")) return false;
         if (text == "前往指引")
         {
-            // 95 級指引指向天界戰記（新皇都根特等待室 6/5），但飛空艇控制屏
-            // 目的地表 96 級登船後才開放，95 級點目的地全鎖、公告空白，客戶端
-            // 本地拒絕、服務端收不到請求。加速角色 95-99 級用指令直達指引門，
-            // 96 級風暴航路（78/0）、97-99 級切斯特等待室（80/1）同樣兜底。
+            // 95 级指引指向天界战记（新皇都根特等待室 6/5），但飞空艇控制屏
+            // 目的地表 96 级登船后才开放，95 级点目的地全锁、公告空白，客户端
+            // 本地拒绝、服务端收不到请求。加速角色 95-99 级用指令直达指引门，
+            // 96 级风暴航路（78/0）、97-99 级切斯特等待室（80/1）同样兜底。
             var member = AccelerationParticipant(s);
             (uint Town, byte Area, short X, short Y, string Place)? target = s.Selected.Level switch
             {
-                95 => (6u, (byte)5, (short)709, (short)181, "新皇都根特等待室（天界戰記入口）"),
-                96 => (78u, (byte)0, (short)500, (short)300, "風暴航路入口"),
-                >= 97 and <= 99 => (80u, (byte)1, (short)272, (short)128, "切斯特等待室（德洛斯礦山入口）"),
+                95 => (6u, (byte)5, (short)709, (short)181, "新皇都根特等待室（天界战记入口）"),
+                96 => (78u, (byte)0, (short)500, (short)300, "风暴航路入口"),
+                >= 97 and <= 99 => (80u, (byte)1, (short)272, (short)128, "切斯特等待室（德洛斯矿山入口）"),
                 _ => null
             };
             if (member == null || !member.HasAcceleration(s.Selected.Id) || target == null ||
                 s.PartyId != 0 || s.SpecialRunKind != 0)
             {
-                await ActivityFeedbackAsync(stream,s,"成長加速 · 「前往指引」只供已轉換的 95-99 級加速角色單人在城鎮使用。");
+                await ActivityFeedbackAsync(stream,s,"成长加速 · 「前往指引」只供已转换的 95-99 级加速角色单人在城镇使用。");
                 return true;
             }
             var dest = target.Value;
             s.Town = dest.Town; s.Area = dest.Area; s.X = dest.X; s.Y = dest.Y; s.Dir = 5;
             _log.Write($"DIAG level-acc guide-teleport char={s.Selected.Id} level={s.Selected.Level} target={dest.Town}/{dest.Area}");
             await SendTownAreaAsync(stream,s);
-            await ActivityFeedbackAsync(stream,s,$"成長加速 · 已傳送到{dest.Place}，打開地下城選圖即可繼續指引。");
+            await ActivityFeedbackAsync(stream,s,$"成长加速 · 已传送到{dest.Place}，打开地下城选图即可继续指引。");
             return true;
         }
         int id = s.Selected.Id;
@@ -267,10 +267,10 @@ public sealed partial class GameServer
                 await DeliverGrowthJobMailAsync(stream,s,state);
             bool changed = RefreshBladeSongProgress(state, s.Selected, enteredTown: true);
             changed |= await RecoverGrowthReceiptsAsync(s, state);
-            // 368 在 PVF 裡是選角彈窗（[once character popup]）且
-            // [connect event index]=851，城鎮右下角沒有獨立圖標，
-            // 客戶端不會發出領取請求。進城自動把已達檔位寄到郵箱，
-            // 回執與已領標記防重複（同 110CN 的自動發放做法）。
+            // 368 在 PVF 里是选角弹窗（[once character popup]）且
+            // [connect event index]=851，城镇右下角没有独立图标，
+            // 客户端不会发出领取请求。进城自动把已达档位寄到邮箱，
+            // 回执与已领标记防重复（同 110CN 的自动发放做法）。
             changed |= await DeliverPendingGrowthLevelRewardsAsync(stream, s, state);
             if (state.InfoFirstPending)
             {
@@ -287,8 +287,8 @@ public sealed partial class GameServer
         await SendBladeSongInfoAsync(stream, s, state);
     }
 
-    // 進城自動發放 368 已達等級檔位（見 PublishBladeSongAsync 說明）。
-    // 逐檔走與手動領取相同的郵件回執，失敗即停、保留資格下次進城重試。
+    // 进城自动发放 368 已达等级档位（见 PublishBladeSongAsync 说明）。
+    // 逐档走与手动领取相同的邮件回执，失败即停、保留资格下次进城重试。
     private async Task<bool> DeliverPendingGrowthLevelRewardsAsync(Stream stream, GameSession s, CharStore.BladeSongState state)
     {
         if (state.CharId <= 0 || s.Selected?.Id != state.CharId || state.AccountId != s.Account || !BladeSongOpen())
@@ -529,10 +529,10 @@ public sealed partial class GameServer
             WisdomStoryRetroFloor("20261224", false) != 0 ||
             WisdomStoryRetroFloor("20261225", true) != 0)
             throw new InvalidOperationException("growth-selftest FAIL wisdom-retro-floor");
-        // 模擬結算計數：智慧四圖（普通/劇情/裂縫/終末）各通關一次，
-        // 每日任務 2、週常 4/5、累計 21 須同步 +4，每日任務 3 不計；
-        // 成長資源圖只計每日任務 3 與其累計 26，不串智慧每日。
-        // （面板顯示靠回城 RefreshGrowthWindowAsync 重發 2085，見 op42。）
+        // 模拟结算计数：智慧四图（普通/剧情/裂缝/终末）各通关一次，
+        // 每日任务 2、周常 4/5、累计 21 须同步 +4，每日任务 3 不计；
+        // 成长资源图只计每日任务 3 与其累计 26，不串智慧每日。
+        // （面板显示靠回城 RefreshGrowthWindowAsync 重发 2085，见 op42。）
         var now = DateTimeOffset.UtcNow;
         var state = new CharStore.BladeSongState { AccountId = "selftest", CharId = 1,
             MissionDay = CharStore.DungeonCountsDay(now), MissionWeek = CharStore.DungeonCountsWeek(now) };

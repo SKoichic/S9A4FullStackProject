@@ -57,12 +57,12 @@ internal static partial class LevelStory
         return result;
     }
 
-    // 已接劇情代幣任務的補齊量:代幣只由前置任務獎勵發放、無怪物
-    // 掉落來源(3473毀滅紀碎片10164800需3,來源3449/3456/3460/3472
-    // 共5)。前置被GM一鍵完成、跳過或碎片遺失時持有量不足便永久
-    // 卡關。依已完成任務的淨應得(Transfers正負合計)補到本步需求,
-    // 上限=應得-持有,不超發;任務完成後不再補,後續步驟(3509需10)
-    // 各自再依當時應得補差額。正常持有足夠時回空清單。
+    // 已接剧情代币任务的补齐量:代币只由前置任务奖励发放、无怪物
+    // 掉落来源(3473毁灭纪碎片10164800需3,来源3449/3456/3460/3472
+    // 共5)。前置被GM一键完成、跳过或碎片遗失时持有量不足便永久
+    // 卡关。依已完成任务的净应得(Transfers正负合计)补到本步需求,
+    // 上限=应得-持有,不超发;任务完成后不再补,后续步骤(3509需10)
+    // 各自再依当时应得补差额。正常持有足够时回空清单。
     internal static List<(long Item, long Count)> TopUpGrants(CharRow row)
     {
         var grants = new Dictionary<long,long>();
@@ -92,8 +92,8 @@ internal static partial class LevelStory
 
 public sealed partial class CharStore
 {
-    // 補齊已接劇情代幣任務應得未得的代幣。無欠額回原row;背包放不下
-    // 或落盤失敗也回原row,下次進城/接取/交付時再試,不擋主流程。
+    // 补齐已接剧情代币任务应得未得的代币。无欠额回原row;背包放不下
+    // 或落盘失败也回原row,下次进城/接取/交付时再试,不挡主流程。
     public CharRow TopUpStoryTokens(CharRow row)
     {
         if (row == null) return row;
@@ -107,8 +107,8 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    // 進城/接取/會面/交付前補齊劇情代幣(見LevelStory.TopUpGrants),
-    // 讓已卡住的角色不用GM介入即可繼續;有補發才下發背包變化。
+    // 进城/接取/会面/交付前补齐剧情代币(见LevelStory.TopUpGrants),
+    // 让已卡住的角色不用GM介入即可继续;有补发才下发背包变化。
     private async Task TopUpStoryTokensAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null || !CurrentPlayer(s)) return;

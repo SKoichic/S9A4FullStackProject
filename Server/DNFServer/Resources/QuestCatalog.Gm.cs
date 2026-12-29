@@ -8,8 +8,8 @@ namespace FreshRoot;
 public static partial class QuestCatalog
 {
     internal sealed record GmQuest(uint Id,string Grade,int Min,int Max,ushort Event,string Reason,bool Daily);
-    // GM 工作台已接任務清單:名稱取自啟動器任務名稱表(2941 筆,目錄全覆蓋),
-    // 類型/等級取自 quest-catalog。名稱缺失回空字串,UI 顯示 ID。
+    // GM 工作台已接任务清单:名称取自启动器任务名称表(2941 笔,目录全覆盖),
+    // 类型/等级取自 quest-catalog。名称缺失回空字符串,UI 显示 ID。
     private static readonly Lazy<Dictionary<string,string>> Names=new(()=>{
         var asm=typeof(QuestCatalog).Assembly;
         using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-names.json")))!;
@@ -17,12 +17,12 @@ public static partial class QuestCatalog
     });
     internal static string QuestName(uint id)=>Names.Value.GetValueOrDefault(id.ToString(),"");
     internal static string GradeLabel(string grade)=>grade switch{
-        "`[epic]`"=>"主線","`[sub]`"=>"支線","`[side]`"=>"支線","`[episode]`"=>"外傳",
+        "`[epic]`"=>"主线","`[sub]`"=>"支线","`[side]`"=>"支线","`[episode]`"=>"外传",
         "`[daily]`"=>"日常","`[daily mission]`"=>"日常","`[auto daily mission]`"=>"日常",
-        "`[normaly repeat]`"=>"重複","`[achievement]`"=>"成就","`[title]`"=>"稱號",
-        "`[automission]`"=>"自動","`[mission]`"=>"任務","`[common unique]`"=>"特殊",
-        "`[special]`"=>"特殊","`[realization]`"=>"覺醒","`[op hope mission]`"=>"希望",
-        "`[urgent]`"=>"緊急","`[invisible]`"=>"系統","`[system]`"=>"系統","`[wedding]`"=>"結婚",
+        "`[normaly repeat]`"=>"重复","`[achievement]`"=>"成就","`[title]`"=>"称号",
+        "`[automission]`"=>"自动","`[mission]`"=>"任务","`[common unique]`"=>"特殊",
+        "`[special]`"=>"特殊","`[realization]`"=>"觉醒","`[op hope mission]`"=>"希望",
+        "`[urgent]`"=>"紧急","`[invisible]`"=>"系统","`[system]`"=>"系统","`[wedding]`"=>"结婚",
         _=>grade.Replace("`","").Replace("[","").Replace("]","")};
     internal static (string Name,string Grade,int Min,int Max) GmInfo(uint id)=>
         ById.Value.TryGetValue(id,out var q)
@@ -158,9 +158,9 @@ public sealed partial class CharStore
         }
         if(plan.Ids.Length==0)throw new InvalidDataException("当前没有可标记的任务。");
         root=LevelQuestState(row,plan.Ids);
-        // GM一鍵完成只標記不發獎勵,但劇情代幣(毀滅紀碎片等)是後續
-        // 步驟的交付材料且無掉落來源;與過去任務跳過同一套CarryForward
-        // 補發仍欠的代幣,否則接3473時碎片不足永久卡關。
+        // GM一键完成只标记不发奖励,但剧情代币(毁灭纪碎片等)是后续
+        // 步骤的交付材料且无掉落来源;与过去任务跳过同一套CarryForward
+        // 补发仍欠的代币,否则接3473时碎片不足永久卡关。
         var carryDone=GetCompletedQuests(row with{StateJson=root.ToJsonString()}).ToHashSet();
         var carry=LevelStory.CarryForward(row,carryDone,plan.Ids.ToHashSet());
         if(carry.Count>0)

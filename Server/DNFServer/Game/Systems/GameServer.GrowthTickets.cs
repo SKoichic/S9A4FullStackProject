@@ -50,8 +50,8 @@ public sealed partial class GameServer
         }
         if (command == 507) await SendTicket507FailAsync(stream, s, slot, 130);
         else await SendAsync(stream, s, 1, 44, Packets.Fail(20), "growth-ticket-rejected44");
-        // Lv50/60/65/75/90 券是覺醒/裝備欄完成券、Lv100 券需滿級；
-        // 已完成或等級不足時明說原因，不扣券，避免玩家以為物品壞了。
+        // Lv50/60/65/75/90 券是觉醒/装备栏完成券、Lv100 券需满级；
+        // 已完成或等级不足时明说原因，不扣券，避免玩家以为物品坏了。
         if (CurrentPlayer(s) && s.Selected?.Id == row.Id)
             await ActivityFeedbackAsync(stream,s,row.Level < minLevel
                 ? $"Lv{minLevel}券 · 需要 {minLevel} 级，当前 {row.Level} 级，券已保留。"

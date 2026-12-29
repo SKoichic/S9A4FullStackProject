@@ -125,8 +125,8 @@ internal sealed partial record TownResume
             reason=$"目的地需要 {rule.Level} 级。";
             return null;
         }
-        // 成長加速角色的區域通行標記只疊加在下發位圖、不寫存檔，
-        // 落點判定必須承認同一份標記，否則客戶端能選、服務端全拒。
+        // 成长加速角色的区域通行标记只叠加在下发位图、不写存档，
+        // 落点判定必须承认同一份标记，否则客户端能选、服务端全拒。
         if(rule.Quest!=0 && !QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest) &&
            areaUnlocks?.Contains(rule.Quest)!=true)
         {
@@ -159,8 +159,8 @@ public sealed partial class CharStore
         return new(row,row with { StateJson=root.ToJsonString() });
     }
 
-    // 光環個人傳送（無優享合約時）與優享共用落點/冷卻存檔，
-    // 只是不走活動合約事務。
+    // 光环个人传送（无优享合约时）与优享共用落点/冷却存档，
+    // 只是不走活动合约事务。
     internal CharRow? CommitAuraTravel(CharRow row,TownResume target,DateTimeOffset now,
         IReadOnlyCollection<uint>? areaUnlocks=null)
     {

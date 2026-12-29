@@ -24,7 +24,7 @@ internal sealed partial class BloodAltar
     internal bool Ultimate => Dungeon==11007;
     internal int CoinLimit => Ultimate ? 7 : 5;
     internal int CoinsUsed;
-    // 通關獎勵：擊殺權重（種類 0 記 1、種類 1 記 2），結算時按 etc/bloodclearreward.etc 規則抽一次。
+    // 通关奖励：击杀权重（种类 0 记 1、种类 1 记 2），结算时按 etc/bloodclearreward.etc 规则抽一次。
     internal uint KillWeight;
     internal uint PrizeGold;
     internal (uint Item,uint Count)[] Prizes=[];
@@ -38,8 +38,8 @@ internal sealed partial class BloodAltar
     internal bool RoomDone { get; private set; }
     internal bool Won => Round==MaxRounds;
     internal bool NeedChoice => Ultimate && Round is >=1 and <=5;
-    // 0/210 末尾 u16 是開門開關：客戶端清空怪物後，只有最近一次收到 0 才開門。
-    // 每個房間只有最後一波發 0（無盡每房 5 輪、極限 7 輪），其餘波次必須非 0。
+    // 0/210 末尾 u16 是开门开关：客户端清空怪物后，只有最近一次收到 0 才开门。
+    // 每个房间只有最后一波发 0（无尽每房 5 轮、极限 7 轮），其余波次必须非 0。
     internal static bool LastWaveOfRoom(uint dungeon,int round) =>
         round==(dungeon==11007 ? 7 : 15)-1 || dungeon!=11007 && round%5==4;
     internal bool LastWave => LastWaveOfRoom(Dungeon,Round);
@@ -47,7 +47,7 @@ internal sealed partial class BloodAltar
     internal bool Prepared;
     internal bool Spawned;
     internal int WaveGen;
-    // 結算階段：0=已送208排名等209，1=209獎勵已送。C72回城可提前推進。
+    // 结算阶段：0=已送208排名等209，1=209奖励已送。C72回城可提前推进。
     internal int ResultStage;
 
     internal BloodAltar(int character,uint dungeon)
@@ -71,8 +71,8 @@ internal sealed partial class BloodAltar
         s.Phase=="Dungeon" && Loaded;
     internal bool Current(GameSession s) => InRoom(s) && !s.SettlementStarted && !s.PlayerDead;
 
-    // 入場改正常StartMap(N29)序列：原N211自製頭在100客戶端進圖即閃退
-    // （無盡/極限祭壇皆然，C37都沒發出）。波次仍走215/214/210。
+    // 入场改正常StartMap(N29)序列：原N211自制头在100客户端进图即闪退
+    // （无尽/极限祭坛皆然，C37都没发出）。波次仍走215/214/210。
     internal byte[] StartMap()
     {
         byte[] packet=Packets.StartMap(Map,(uint)Random.Shared.Next(),null,0,[]);
@@ -167,11 +167,11 @@ internal sealed partial class BloodAltar
         return true;
     }
 
-    // 祭壇原生結算不是普通翻牌（34/35 客戶端不開）：208 排名六個 u32
-    // [本次耗時,完成回合,最佳耗時,最佳回合,最大回合,經驗]，209 獎勵
-    // [完成回合 u8,最大回合 u8,自己那組條數 u8,(物品/數量 u32 對)*條數,其餘三個隊員條數 u8=0]。
-    // dof 亡者峽谷修復：排名頁播完客戶端自己打開獎勵窗口；自己那組一件獎勵都沒有時，
-    // 窗口停在黑幕和藍色魔法陣上不會關閉，所以 209 必須帶 1–10 件。物品號 0 表示金幣。
+    // 祭坛原生结算不是普通翻牌（34/35 客户端不开）：208 排名六个 u32
+    // [本次耗时,完成回合,最佳耗时,最佳回合,最大回合,经验]，209 奖励
+    // [完成回合 u8,最大回合 u8,自己那组条数 u8,(物品/数量 u32 对)*条数,其余三个队员条数 u8=0]。
+    // dof 亡者峡谷修复：排名页播完客户端自己打开奖励窗口；自己那组一件奖励都没有时，
+    // 窗口停在黑幕和蓝色魔法阵上不会关闭，所以 209 必须带 1–10 件。物品号 0 表示金币。
     internal static byte[] Ranking208(uint elapsedMs,int rounds,int maxRounds)
     {
         var packet=new List<byte>();
@@ -182,7 +182,7 @@ internal sealed partial class BloodAltar
 
     internal static byte[] Reward209(int rounds,int maxRounds,(uint Item,uint Count)[] own)
     {
-        // 保底一件金幣，避免空列表讓客戶端卡在黑幕。
+        // 保底一件金币，避免空列表让客户端卡在黑幕。
         if (own.Length==0) own=[(0u,1u)];
         if (own.Length>10) own=own[..10];
         var packet=new List<byte>{(byte)rounds,(byte)maxRounds,(byte)own.Length};
@@ -197,10 +197,10 @@ internal sealed partial class BloodAltar
 
     internal sealed record PrizePlan(uint Gold,(uint Item,uint Count)[] Cards);
 
-    // etc/bloodclearreward.etc（dof 亡者峽谷修復的讀法）：打滿抽 10 張，每完成一輪中獎率提高一檔、
-    // 十輪封頂；無盡每張 50% 金幣、47% 物品、3% 空，極限只有 7 輪所以按七成算。
-    // 空牌不下發，全空時補一份金幣。金幣是同級普通翻牌的 7 倍。
-    // 本服普通翻牌金幣為 等級*170..等級*230；物品沿用普通翻牌的同級裝備池。
+    // etc/bloodclearreward.etc（dof 亡者峡谷修复的读法）：打满抽 10 张，每完成一轮中奖率提高一档、
+    // 十轮封顶；无尽每张 50% 金币、47% 物品、3% 空，极限只有 7 轮所以按七成算。
+    // 空牌不下发，全空时补一份金币。金币是同级普通翻牌的 7 倍。
+    // 本服普通翻牌金币为 等级*170..等级*230；物品沿用普通翻牌的同级装备池。
     internal static PrizePlan DrawPrizes(int level,int round,int rounds,uint weightedKills,Random rng)
     {
         int count=Math.Clamp(round*10/Math.Max(1,rounds),1,10),progress=Math.Clamp(round,0,10);
@@ -257,8 +257,8 @@ public sealed partial class GameServer
         }
     }
 
-    // 死亡確認 N38 必送（無掉落也送）：不送客戶端不移除屍體（白影）
-    // 且會每秒重送 C39。重複/未知 actor 只回空 N38，不重複結算。
+    // 死亡确认 N38 必送（无掉落也送）：不送客户端不移除尸体（白影）
+    // 且会每秒重送 C39。重复/未知 actor 只回空 N38，不重复结算。
     private async Task<bool> SlayAltarEnemyAsync(Stream stream,GameSession s,BloodAltar run,ushort actor)
     {
         if (!run.Active.TryGetValue(actor,out var enemy))
@@ -285,15 +285,15 @@ public sealed partial class GameServer
         run.Advance();
         if (run.Won)
         {
-            // 只開結算許可等客戶端 C46：此前立刻 Finish+261，C46 到時
-            // 已 Published 被擋，208/209 從未送出，刷完不進結算畫面。
+            // 只开结算许可等客户端 C46：此前立刻 Finish+261，C46 到时
+            // 已 Published 被挡，208/209 从未送出，刷完不进结算画面。
             s.SettlementStarted=true;
             s.Op31Sent=true;
             await SendAsync(stream,s,0,31,new byte[1],"altar-boss31");
         }
         else if (run.RoomDone)
         {
-            // 原版沒有「本房间五轮试炼已完成」彈窗（dof 亡者峽谷修復），門由 210 末尾的開門開關打開。
+            // 原版没有「本房间五轮试炼已完成」弹窗（dof 亡者峡谷修复），门由 210 末尾的开门开关打开。
         }
         else
         {
@@ -302,9 +302,9 @@ public sealed partial class GameServer
         }
     }
 
-    // 客戶端 C258 只在首波發（實測 Round2 起不再發），後續波次靠
-    // 伺服器計時刷（95JP 同模型）：215 間隔到期直接 214+210，
-    // C258/C317 提前觸發與計時共用 Spawned 守衛不重刷。
+    // 客户端 C258 只在首波发（实测 Round2 起不再发），后续波次靠
+    // 服务器计时刷（95JP 同模型）：215 间隔到期直接 214+210，
+    // C258/C317 提前触发与计时共用 Spawned 守卫不重刷。
     private void ScheduleAltarWave(Stream stream,GameSession s,BloodAltar run)
     {
         int gen=run.WaveGen, round=run.Round;
@@ -338,7 +338,7 @@ public sealed partial class GameServer
     private async Task HandleAltarAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
         if (!CurrentPlayer(s) || s.Altar is not {} run) return;
-        // C39 死亡報告：即使已通關/玩家死亡也要回 N38，否則白影+重送洪水。
+        // C39 死亡报告：即使已通关/玩家死亡也要回 N38，否则白影+重送洪水。
         if (op==39)
         {
             if (body.Length<4) return;
@@ -444,7 +444,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,208,BloodAltar.Ranking208(elapsed,run.Round,run.MaxRounds),"altar-ranking208");
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
             QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"altar-clear561");
-        // 209 獎勵頁在排名頁後約 8 秒（原生節奏）；C72 回城可提前推進。
+        // 209 奖励页在排名页后约 8 秒（原生节奏）；C72 回城可提前推进。
         _ = Task.Run(async () =>
         {
             try
@@ -462,9 +462,9 @@ public sealed partial class GameServer
         if (s.Altar!=run || !run.Won || run.ResultStage!=0 || !s.SettlementPublished) return;
         run.ResultStage=1;
         await SendAsync(stream,s,0,209,BloodAltar.Reward209(run.Round,run.MaxRounds,run.Prizes),"altar-reward209");
-        // 不送261：261緊跟209把客戶端切進EPLP暗屏，獎勵頁不跑、不出
-        // 回城選單（11:30日誌實證，208/209/261全送仍無C72）。
-        // 同95JP三段：209後約8秒送經驗刷新收尾，客戶端原生出選單送C72。
+        // 不送261：261紧跟209把客户端切进EPLP暗屏，奖励页不跑、不出
+        // 回城菜单（11:30日志实证，208/209/261全送仍无C72）。
+        // 同95JP三段：209后约8秒送经验刷新收尾，客户端原生出菜单送C72。
         _ = Task.Run(async () =>
         {
             try
@@ -475,8 +475,8 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,37,Packets.ExpBody((byte)s.Selected.Level,
                     CharStore.GetExp(s.Selected),(ushort)AvailableSp(s,s.Selected.Level),
                     DuelWinPointGain(s,s.Selected)),"altar-exp37");
-                // 100客戶端專用頁後不出回城選單（11:41實證無C72）：
-                // 經驗收尾後6秒伺服器主動回城，不再等玩家ESC。
+                // 100客户端专用页后不出回城菜单（11:41实证无C72）：
+                // 经验收尾后6秒服务器主动回城，不再等玩家ESC。
                 s.SettlementAutoReturnRun=run;
                 s.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(6);
             }
@@ -510,7 +510,7 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    // 獎勵先入帳再顯示。背包放不下時物品整份寄到本角色郵箱，金幣照常入帳。
+    // 奖励先入帐再显示。背包放不下时物品整份寄到本角色邮箱，金币照常入帐。
     private async Task PayAltarPrizesAsync(Stream stream,GameSession s,BloodAltar run)
     {
         if (run.PrizePaid || s.Selected is not {} row) return;

@@ -32,20 +32,20 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"duel-wallet53");
   await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,(uint)s.Selected.Id,s.X,s.Y,s.Dir),"duel-areausers24");
   await SendAsync(stream,s,0,41,DuelRoomListPacketFor(s),"duel-rooms41");
-  // 任務投影(110cn DuelLoading 後同樣補 561/21): 不發則愛莎等 NPC
-  // 無任務標記、點了無反應。只發任務三包, 城鎮活動/探險記仍擋。
-  // 注意: 這次下發在場景/C120 全量 Mode1 重建之前, 客戶端建決鬥場景時
-  // 會清掉任務冊(2026-12-24 實測 32 已接下發後手冊仍 0/30), 必須在
-  // C63 就緒與 C120 DuelReady 後各補發一次, 見 CompleteEntryQuestSyncAsync
-  // 與 case 120。普通城鎮同理靠 EntryQuestSyncPending 在就緒後重發。
+  // 任务投影(110cn DuelLoading 后同样补 561/21): 不发则爱莎等 NPC
+  // 无任务标记、点了无反应。只发任务三包, 城镇活动/探险记仍挡。
+  // 注意: 这次下发在场景/C120 全量 Mode1 重建之前, 客户端建决斗场景时
+  // 会清掉任务册(2026-12-24 实测 32 已接下发后手册仍 0/30), 必须在
+  // C63 就绪与 C120 DuelReady 后各补发一次, 见 CompleteEntryQuestSyncAsync
+  // 与 case 120。普通城镇同理靠 EntryQuestSyncPending 在就绪后重发。
   await SendDuelQuestProjectionAsync(stream,s,"duel");
   await RestoreNativeOptionsAsync(stream,s,"duel-restore");
   // 标记已初始化: C36 区域切换只回 23/24，不重放 TownBurst；也不触发背包懒初始化。
   s.BackpackInitSent=true;s.DuelReadySent=false;s.EntryQuestSyncPending=true;
   _log.Write($"DIAG duel-entry char={s.Selected.Id} port={s.GamePort} type={LoginChannelType(s)} town={s.Town}/{s.Area} xy={s.X},{s.Y}");
  }
- // 決鬥場任務投影三包: 已接561+已完成342+可接21, 與普通城鎮同格式。
- // 只發任務包, 不帶城鎮活動/探險記等會讓決鬥場景崩潰的下發。
+ // 决斗场任务投影三包: 已接561+已完成342+可接21, 与普通城镇同格式。
+ // 只发任务包, 不带城镇活动/探险记等会让决斗场景崩溃的下发。
  private async Task SendDuelQuestProjectionAsync(Stream stream,GameSession s,string tag)
  {
   var active=QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests);

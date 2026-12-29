@@ -55,7 +55,7 @@ public sealed partial class GameServer
         if (plan is {NativeElite:true}) return packet;
         if (plan!=null)
         {
-            // 同一房尚未确认载入时重发相同 N29，沿用原实例号。正常回访仍走模式 0。
+            // 同一房尚未确认加载时重发相同 N29，沿用原实例号。正常回访仍走模式 0。
             if (!plan.Invalid && !plan.Settled && plan.Map==0 && plan.Placement is {} pending &&
                 pending.Key.Map==s.MapId && pending.Room==s.Room && plan.UnconfirmedRoom is {} notice &&
                 plan.SameRun(s) && CompanionField(s) && packet.AsSpan().SequenceEqual(notice.Original))

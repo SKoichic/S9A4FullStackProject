@@ -11,7 +11,7 @@ using Npgsql;
 
 namespace FreshRoot;
 
-// poemtry 冒险团图鉴（C1468/1469/1470/1395/1331 大块档案）尚未并入 S9A4 旧 GameServer.Adventure.cs，
+// poemtry 冒险团图鉴（C1468/1469/1470/1395/1331 大块文件）尚未并入 S9A4 旧 GameServer.Adventure.cs，
 // 迁移后的 AdventureEconomy.cs 仍需 SendAdventureAsync/PublishGabrielAsync。这里按 poemtry
 // 原逻辑补入兼容分片；旧的 PublishAdventureAsync / Packets.AdventureInfo 路径保持不变。
 public sealed partial class CharStore
@@ -164,7 +164,7 @@ public sealed partial class GameServer
         string legacy=Path.Combine(_store.StateDir,"adventure",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
         lock(_adventureLock)
         {
-            // 账号级图鉴进度存 settings(kind=-18831)，旧档案文件仅作为一次性迁移来源。
+            // 账号级图鉴进度存 settings(kind=-18831)，旧文件文件仅作为一次性迁移来源。
             string? stored=_store.PostgresUp?_store.AdventureGalleryRead(account):null;
             if(stored==null && File.Exists(legacy))stored=File.ReadAllText(legacy);
             var record=stored!=null?JsonSerializer.Deserialize<AdventureGalleryRecord>(stored):new AdventureGalleryRecord();

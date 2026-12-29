@@ -42,9 +42,9 @@ public sealed partial class CharStore
     private CharRow? AddDaybreakEntry(CharRow row, ushort slot, DateTimeOffset now)
         => AddHarlemEntry(row,slot,now,DaybreakExtra,"daybreak");
 
-    // 哈林強襲：7 張強襲圖共用每日 3 次（10306647 加 1 次），與黎明裂縫
-    // 每日 2 次（10306646 加 1 次）同模型。客戶端靠 N537 顯示/解鎖，
-    // 此前從未下發，強襲鎖「今日無法入場」、黎明顯示 0/0。
+    // 哈林强袭：7 张强袭图共用每日 3 次（10306647 加 1 次），与黎明裂缝
+    // 每日 2 次（10306646 加 1 次）同模型。客户端靠 N537 显示/解锁，
+    // 此前从未下发，强袭锁「今日无法入场」、黎明显示 0/0。
     internal static readonly uint[] AssaultDungeons = [7320,7321,7323,7324,7325,7326,7327];
     private const int AssaultBase = 3;
     internal const long AssaultExtra = 10306647;
@@ -68,7 +68,7 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(state)!.AsObject();
         var (spent,extra) = HarlemUsage(root,"assault",now);
         int hiddenSpent = HarlemHiddenSpent(root,now);
-        // 隱藏關每日1次獨立計數（普通3次打滿後開放），不佔普通次數。
+        // 隐藏关每日1次独立计数（普通3次打满后开放），不占普通次数。
         if (hidden ? hiddenSpent >= 1 : spent >= AssaultBase + (long)extra) return null;
         root["assault_day"] = DungeonCountsDay(now);
         root["assault_spent"] = spent + (hidden ? 0 : 1);
@@ -81,7 +81,7 @@ public sealed partial class CharStore
         root["assault_day"]?.GetValue<string>() == DungeonCountsDay(now)
             ? ReadCount(root,"assault_hidden_spent") : 0;
 
-    // N1524 強襲每日信息計數與 N1533 黎明總額/已用投影用。
+    // N1524 强袭每日信息计数与 N1533 黎明总额/已用投影用。
     internal static (int AssaultSpent,int AssaultExtra,int HiddenSpent,int DaybreakSpent,int DaybreakExtra)
         HarlemUsageAll(CharRow row,DateTimeOffset now)
     {
@@ -91,8 +91,8 @@ public sealed partial class CharStore
         return (a.Spent,a.Extra,HarlemHiddenSpent(root,now),d.Spent,d.Extra);
     }
 
-    // 強襲任務圖（100 PVF 入場表 7320-7326，7327 為隱藏槽位）與
-    // 每日隱藏輪換（95JP assaultmodedungeoninfo，週日=0）。
+    // 强袭任务图（100 PVF 入场表 7320-7326，7327 为隐藏槽位）与
+    // 每日隐藏轮换（95JP assaultmodedungeoninfo，周日=0）。
     internal static readonly uint[] AssaultMissions = [7320,7321,7323,7324,7325,7326];
     internal static readonly uint[] AssaultHiddenByDay = [7326,7320,7321,7323,7324,7325,7326];
     internal static int AssaultDayIndex(DateTimeOffset now) =>
@@ -137,12 +137,12 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    // 強襲/黎明解鎖靠專用包，不只 N537（95JP #233 實證，100 包號以
-    // EMOTICON/皮膚錨點偏移 -12 定：強襲每日 N1524、黎明信息 N1533；
-    // 選強襲 CMD 以皮膚/表情 CMD 偏移 -8 定為 C1539）。
-    // N1524: [普通已用,隱藏已用,今日索引,0,0]，缺包客戶端以 0xFF
-    // 判定「今天無法入場」整排鎖死。N1533: 總額度 u32 + 0x104 +
-    // 保留 u32 + (副本,已用) 映射，黎明顯示/解鎖讀它。
+    // 强袭/黎明解锁靠专用包，不只 N537（95JP #233 实证，100 包号以
+    // EMOTICON/皮肤锚点偏移 -12 定：强袭每日 N1524、黎明信息 N1533；
+    // 选强袭 CMD 以皮肤/表情 CMD 偏移 -8 定为 C1539）。
+    // N1524: [普通已用,隐藏已用,今日索引,0,0]，缺包客户端以 0xFF
+    // 判定「今天无法入场」整排锁死。N1533: 总额度 u32 + 0x104 +
+    // 保留 u32 + (副本,已用) 映射，黎明显示/解锁读它。
     private async Task PublishHarlemEntriesAsync(Stream stream,GameSession s)
     {
         if(!CurrentPlayer(s) || s.Selected is not { Level:>=95 } row ||
@@ -170,8 +170,8 @@ public sealed partial class GameServer
     }
 
     // C1539 SELECT_ASSAULT_MODE_DUNGEON: body=u32 主副本（7300 普通/
-    // 7327 隱藏），ACK=[1,任務圖 u32,0 u32]，客戶端隨後自行 C15/C16
-    // 進任務圖；材料/次數在 C16 入場時扣（PrepareQuestDungeon）。
+    // 7327 隐藏），ACK=[1,任务图 u32,0 u32]，客户端随后自行 C15/C16
+    // 进任务图；材料/次数在 C16 入场时扣（PrepareQuestDungeon）。
     private async Task SelectAssaultAsync(Stream stream,GameSession s,byte[] body)
     {
         async Task Reject(string why)

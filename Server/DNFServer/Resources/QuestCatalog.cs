@@ -37,7 +37,7 @@ public static partial class QuestCatalog
     internal static uint StoryQuest(long item, int level) =>
         Books.Value.TryGetValue(item, out var q) && level >= q.Min && level <= q.Max ? q.Id : 0;
     internal static bool IsStoryItem(long item) => Books.Value.ContainsKey(item);
-    // 故事簿物品對應任務與最低等級（不分等級，供拒絕提示用）。
+    // 故事簿物品对应任务与最低等级（不分等级，供拒绝提示用）。
     internal static (uint Id, int Min) StoryBookQuest(long item) =>
         Books.Value.TryGetValue(item, out var q) ? (q.Id, q.Min) : (0u, 0);
     internal static bool IsStoryQuest(uint id) => ById.Value.TryGetValue(id, out var q) && q.BookItem != 0;
@@ -90,10 +90,10 @@ public static partial class QuestCatalog
     }
 
     // Effective accepted quest ids for SENDING to the client.
-    // 接取資格只管新接取（CanAccept/Available 的 offer 側）：已接任務
-    // 不因覺醒階段、寵物卸下、活動角色轉換、事件活動關閉等資格變化
-    // 從投影消失，否則重登後手冊顯示未接、玩家以為進度丟了。
-    // retainUnequippedPet 保留簽名相容舊呼叫，現在所有已接一律保留。
+    // 接取资格只管新接取（CanAccept/Available 的 offer 侧）：已接任务
+    // 不因觉醒阶段、宠物卸下、活动角色转换、事件活动关闭等资格变化
+    // 从投影消失，否则重登后手册显示未接、玩家以为进度丢了。
+    // retainUnequippedPet 保留签名兼容旧呼叫，现在所有已接一律保留。
     public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted,
         bool retainUnequippedPet = false)
     {
@@ -181,8 +181,8 @@ public static partial class QuestCatalog
         ThirdAwakeningEntry(row, id)
         || !ById.Value.TryGetValue(id, out var q) || RequirementsMet(q, EffectiveCompleted(row).ToHashSet());
 
-    // 同 RequirementsMet(row,id)，但完成集合由呼叫端算好傳入。
-    // Available 全表掃描時逐任務重建集合曾耗時約60ms（2639候選×1500完成）。
+    // 同 RequirementsMet(row,id)，但完成集合由呼叫端算好传入。
+    // Available 全表扫描时逐任务重建集合曾耗时约60ms（2639候选×1500完成）。
     private static bool RequirementsMet(CharRow row, Quest q, HashSet<uint> completed) =>
         (q.Id == 12313 && row.Level >= 100 && (CharStore.GetGrowType(row) >> 4) == 2
             && !completed.Contains(12313u) && !completed.Contains(6413u))
@@ -259,8 +259,8 @@ public static partial class QuestCatalog
             && (active.Contains(id)
             || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(row, q, completed)));
     }
-    // 任務鏈後繼表（Previous/OtherPrevious 反向），供完成位圖判斷
-    // 加速通行標記是否落在正在進行的任務鏈後面。
+    // 任务链后继表（Previous/OtherPrevious 反向），供完成位图判断
+    // 加速通行标记是否落在正在进行的任务链后面。
     private static readonly Lazy<Dictionary<uint, List<uint>>> Successors = new(() =>
     {
         var map = new Dictionary<uint, List<uint>>();
@@ -283,20 +283,20 @@ public static partial class QuestCatalog
     public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null, int roadStage = 0)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
-        // 已接未完成的任務不能同時在完成位圖亮起：加速通行疊加與合成
-        // 完成標記若蓋到正在做的任務，客戶端手冊/引導會把它當已完成
-        // 或未接。真完成（存檔 completed_quests）優先，不受影響。
+        // 已接未完成的任务不能同时在完成位图亮起：加速通行叠加与合成
+        // 完成标记若盖到正在做的任务，客户端手册/引导会把它当已完成
+        // 或未接。真完成（存档 completed_quests）优先，不受影响。
         var real=row==null?new HashSet<uint>():CharStore.GetCompletedQuests(row).ToHashSet();
         var active=row==null?new HashSet<uint>()
             :CharStore.GetAcceptedQuests(row).Where(id=>!real.Contains(id)).ToHashSet();
         if(row!=null)foreach(uint id in EffectiveCompleted(row))
             if(id>0&&id<30000&&!active.Contains(id))bytes[4+id]=1;
-        // 加速通行標記也不能蓋到已接任務的後續步：12171[風暴航路]/
-        // 12176[智慧的引導]已接時若位圖仍標 12172/12177 完成，客戶端
-        // 在同一入口只給普通本（需先交付 12172/12177）不給劇情本，
-        // 進圖被服務端擋下、出圖同步後任務看起來變未接。鏈進行中
-        // 只抑制該鏈後續步的疊加，其他區域通行標記照舊；真完成後
-        // 由存檔完成位圖接手。
+        // 加速通行标记也不能盖到已接任务的后续步：12171[风暴航路]/
+        // 12176[智慧的引导]已接时若位图仍标 12172/12177 完成，客户端
+        // 在同一入口只给普通本（需先交付 12172/12177）不给剧情本，
+        // 进图被服务端挡下、出图同步后任务看起来变未接。链进行中
+        // 只抑制该链后续步的叠加，其他区域通行标记照旧；真完成后
+        // 由存档完成位图接手。
         var blocked = new HashSet<uint>(active);
         if (extraUnlocks != null && active.Count != 0)
         {
@@ -332,9 +332,9 @@ public static partial class QuestCatalog
         int sanctuaryWeek=events.Contains(Sanctuary.Event) ? activities.MayWeek(Sanctuary.Event,DateTimeOffset.UtcNow) : -1;
         var books = CharStore.UnlockedStoryBooks(row);
         var blade = BladeSongRestrictions.Parse(row);
-        // 20698-20701 決鬥稱號任務在客戶端 PVF 無名稱, 投影到可接列表會顯示
-        // 空名「角色」任務; 只保留愛莎旁聊天接取路徑, 不進可接投影。
-        // 便宜的職業/資格判定先行，短路掉大半候選再做前置鏈檢查。
+        // 20698-20701 决斗称号任务在客户端 PVF 无名称, 投影到可接列表会显示
+        // 空名「角色」任务; 只保留爱莎旁聊天接取路径, 不进可接投影。
+        // 便宜的职业/资格判定先行，短路掉大半候选再做前置链检查。
         var offered = Quests.Value.Where(q => q.Id is not (>=20698 and <=20701)
             && !complete.Contains(q.Id)
             && CharacterEligible(row, q, grow) && FactionQuests.Visible(row, q.Id)
@@ -348,9 +348,9 @@ public static partial class QuestCatalog
                 && !(NorthmyreChoice(q.Id) && accepted.Any(NorthmyreChoice))
                 && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(row, q, complete))))
             .Select(q=>q.Id).ToList();
-        // 手冊候選（N21）必須包含全部已接任務，客戶端才會把 N561 的
-        // 已接狀態顯示出來。事件活動關閉、聖域週次未開、資格變化只
-        // 擋新接取，不能讓已接的事件/活動任務重登後變回未接。
+        // 手册候选（N21）必须包含全部已接任务，客户端才会把 N561 的
+        // 已接状态显示出来。事件活动关闭、圣域周次未开、资格变化只
+        // 挡新接取，不能让已接的事件/活动任务重登后变回未接。
         foreach (uint id in accepted)
         {
             if (id is >=20698 and <=20701 || complete.Contains(id)
@@ -363,15 +363,15 @@ public static partial class QuestCatalog
         return offered.Distinct().Order().ToArray();
     }
 
-    // 接取持久化投影自測：事件任務、聖域任務、資格已變的任務在
-    // 活動全關時仍須同時出現在 N561 已接與 N21 手冊候選，且完成
-    // 位圖不能把已接任務標成完成（加速通行疊加亦然）。
+    // 接取持久化投影自测：事件任务、圣域任务、资格已变的任务在
+    // 活动全关时仍须同时出现在 N561 已接与 N21 手册候选，且完成
+    // 位图不能把已接任务标成完成（加速通行叠加亦然）。
     internal static string SelfTest()
     {
         var row = new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"grow_type\":49,\"accepted_quests\":[8886,17004,12450,8665],"
             +"\"completed_quests\":[8884,8885,17000]}");
-        // GM 已接清單名稱/類型:8886 須有名稱,目錄任務名稱全覆蓋。
+        // GM 已接清单名称/类型:8886 须有名称,目录任务名称全覆盖。
         if (QuestName(8886).Length == 0 || GmInfo(8886).Grade.Length == 0
             || Quests.Value.Any(q => QuestName(q.Id).Length == 0))
             throw new InvalidOperationException("quest-selftest FAIL gm-name");
@@ -389,10 +389,10 @@ public static partial class QuestCatalog
             foreach (uint id in new uint[]{8886,17004,12450,8665})
                 if (!manual.Contains(id))
                     throw new InvalidOperationException("quest-selftest FAIL manual "+id);
-            // 巴恩是 PVF 城鎮常駐錨點, 活動 2646 關閉藏不了人; 服務端須
-            // 保證入口全關: 未接的聖域任務不下發、17000..17004 全不可接
-            // (含已接 17004 的重接同步)、Closed 判定與關閉提示就緒供
-            // C33/C34/商店拒絕回覆。重新開啟後判定須翻回開放。
+            // 巴恩是 PVF 城镇常驻锚点, 活动 2646 关闭藏不了人; 服务端须
+            // 保证入口全关: 未接的圣域任务不下发、17000..17004 全不可接
+            // (含已接 17004 的重接同步)、Closed 判定与关闭提示就绪供
+            // C33/C34/商店拒绝回复。重新开启后判定须翻回开放。
             if (!Sanctuary.Closed(activities)
                 || manual.Any(id => id is >=17000 and <=17003)
                 || Sanctuary.Quests.Any(id => CanAccept(row,id,activities)
@@ -408,9 +408,9 @@ public static partial class QuestCatalog
         var bitmap = Wire.ZlibDecompress(Completed(row, new uint[]{8665,12168}));
         if (bitmap[4+8665] != 0 || bitmap[4+12168] != 1 || bitmap[4+8884] != 1)
             throw new InvalidOperationException("quest-selftest FAIL bitmap");
-        // 已接劇情步的後續步不能被加速通行標記蓋成完成，否則同一入口
-        // 客戶端只給普通本不給劇情本（12171->12172 風暴航路、
-        // 12176->12177 智慧的引導）；無關分支通行標記（12124）照舊。
+        // 已接剧情步的后续步不能被加速通行标记盖成完成，否则同一入口
+        // 客户端只给普通本不给剧情本（12171->12172 风暴航路、
+        // 12176->12177 智慧的引导）；无关分支通行标记（12124）照旧。
         var chainRow = new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"accepted_quests\":[12171,12176],\"completed_quests\":[12170,12175]}");
         var chainBitmap = Wire.ZlibDecompress(Completed(chainRow,
@@ -419,7 +419,7 @@ public static partial class QuestCatalog
             || chainBitmap[4+12176] != 0 || chainBitmap[4+12177] != 0
             || chainBitmap[4+12124] != 1 || chainBitmap[4+12170] != 1)
             throw new InvalidOperationException("quest-selftest FAIL bitmap-successor");
-        // 已 ready 重複 C33 只 ACK 無 561 (12383 閃退); 未 ready 首次仍走正常下發。
+        // 已 ready 重复 C33 只 ACK 无 561 (12383 闪退); 未 ready 首次仍走正常下发。
         var readyRow = new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"accepted_quests\":[12383],\"wisdom_map_ready\":{\"12383\":true}}");
         if (!CharStore.WisdomReady(readyRow,12383)
@@ -428,26 +428,26 @@ public static partial class QuestCatalog
             || GameServer.SirocoRangeDupAckOnly(false,true,true)
             || GameServer.SirocoRangeDupAckOnly(true,false,true))
             throw new InvalidOperationException("quest-selftest FAIL siroco-dup-ack-only");
-        // 聖域巴恩在賽麗亞旅館 (38/1): 實測點擊點 (426,281) 須通過會面
-        // 判定 (舊座標錚點曾拒絕致 17000 點了不完成), 房外仍拒絕。
+        // 圣域巴恩在赛丽亚旅馆 (38/1): 实测点击点 (426,281) 须通过会面
+        // 判定 (旧座标铮点曾拒绝致 17000 点了不完成), 房外仍拒绝。
         var inn = new GameSession { Phase="Town", Town=38, Area=1, X=426, Y=281 };
         if (!Sanctuary.AtBhan(inn)
             || Sanctuary.AtBhan(new GameSession { Phase="Town", Town=38, Area=0, X=426, Y=281 })
             || Sanctuary.AtBhan(new GameSession { Phase="Town", Town=39, Area=1, X=426, Y=281 })
             || Sanctuary.AtBhan(new GameSession { Phase="Dungeon", Town=38, Area=1, X=426, Y=281 }))
             throw new InvalidOperationException("quest-selftest FAIL sanctuary-bhan-inn");
-        // 聖域劇情出本落點教團前哨 155/0: 會面仍須回旅館, 交付在城鎮
-        // 任意處可按完成 (17001 1/1 在 155 按完成曾被位置門檻拒絕);
-        // 地下城內交付仍拒絕。
+        // 圣域剧情出本落点教团前哨 155/0: 会面仍须回旅馆, 交付在城镇
+        // 任意处可按完成 (17001 1/1 在 155 按完成曾被位置门槛拒绝);
+        // 地下城内交付仍拒绝。
         var outpost = new GameSession { Phase="Town", Town=155, Area=0, X=340, Y=344 };
         if (Sanctuary.ConversationPlace(outpost,handIn:false)
             || !Sanctuary.ConversationPlace(outpost,handIn:true)
             || !Sanctuary.ConversationPlace(inn,handIn:true)
             || Sanctuary.ConversationPlace(new GameSession { Phase="Dungeon", Town=155, Area=0 },handIn:true))
             throw new InvalidOperationException("quest-selftest FAIL sanctuary-handin-town");
-        // 獵殺 remaining 逐目標 9-bit 打包: 17004 全未殺須 1|1<<9|1<<18
-        // (舊總和 3 顯示第一目標 -2/1), 部分達成與全達成欄位正確;
-        // 一般三目標 3203 (4/6/7) 同理。
+        // 猎杀 remaining 逐目标 9-bit 打包: 17004 全未杀须 1|1<<9|1<<18
+        // (旧总和 3 显示第一目标 -2/1), 部分达成与全达成栏位正确;
+        // 一般三目标 3203 (4/6/7) 同理。
         CharRow HuntRow(string counts) => new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"accepted_quests\":[17004,3203],\"completed_quests\":[17000]"
             +(counts=="" ? "" : ",\"epic_hunt_counts\":{"+counts+"}")+"}");
@@ -457,10 +457,10 @@ public static partial class QuestCatalog
             || EpicQuests.HuntRemaining(HuntRow(""),3203) != (4u|6u<<9|7u<<18)
             || EpicQuests.HuntRemaining(HuntRow("\"3203\":[4,3,7]"),3203) != 3u<<9)
             throw new InvalidOperationException("quest-selftest FAIL hunt-remaining-packed");
-        // 17004 三目標只在普通本 115/116/117 的命名 BOSS (普通級以上)
-        // 計數: 劇情本 112/113/114 的 BOSS 是不同怪物不計 (實測打完劇情
-        // 113/114 仍 0/1), 錯本目標與非 BOSS 不計; 隱藏迷宮 BOSS
-        // 109013890 取代目標時計入該本目標, 不再打完普通本也不計數。
+        // 17004 三目标只在普通本 115/116/117 的命名 BOSS (普通级以上)
+        // 计数: 剧情本 112/113/114 的 BOSS 是不同怪物不计 (实测打完剧情
+        // 113/114 仍 0/1), 错本目标与非 BOSS 不计; 隐藏迷宫 BOSS
+        // 109013890 取代目标时计入该本目标, 不再打完普通本也不计数。
         var hunt17004 = EpicQuests.GetHunt(17004);
         if (hunt17004 == null || hunt17004.Targets.Length != 3
             || Sanctuary.HuntIndex(400002115,109013881,true) != 0
@@ -485,10 +485,10 @@ public static partial class QuestCatalog
                         (uint)hunt17004.Targets[i].Dungeon,difficulty,
                         (uint)hunt17004.Targets[i].Monster,1,true))
                     throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
-        // 疑惑之村任務3352電梯房76384:布景哥布林423不阻塞清房,
-        // 獨眼巨人424/56716(Lv49,special1/index0,team100)為唯一敵人,
-        // 其死亡清房後送N254停穩電梯(普通入口16408同款)。StartMap
-        // 每隻22byte,表頭18byte+count1byte。
+        // 疑惑之村任务3352电梯房76384:布景哥布林423不阻塞清房,
+        // 独眼巨人424/56716(Lv49,special1/index0,team100)为唯一敌人,
+        // 其死亡清房后送N254停稳电梯(普通入口16408同款)。StartMap
+        // 每只22byte,表头18byte+count1byte。
         var lift = Packets.StartMap(76384, 1);
         ushort LiftActor(int i) => BitConverter.ToUInt16(lift, 19 + i * 22 + 6);
         uint LiftCode(int i) => BitConverter.ToUInt32(lift, 19 + i * 22 + 8);
@@ -502,17 +502,17 @@ public static partial class QuestCatalog
             || !Packets.IsExtendedFriend(76384, 423) || Packets.IsExtendedFriend(76384, 424)
             || Packets.NativeMonsterTeam(76384, 424) != 100)
             throw new InvalidOperationException("quest-selftest FAIL village-elevator-76384");
-        // 米內特雙錨點:3266/3268/3276在阿法利亞(41,1)與暗黑城廣場
-        // (42,0)任一處會面都放行,其他地點與其他任務不放行。
+        // 米内特双锚点:3266/3268/3276在阿法利亚(41,1)与暗黑城广场
+        // (42,0)任一处会面都放行,其他地点与其他任务不放行。
         if (!GameServer.MinetteMeetPlace(3268, 41, 1) || !GameServer.MinetteMeetPlace(3268, 42, 0)
             || !GameServer.MinetteMeetPlace(3276, 42, 0) || !GameServer.MinetteMeetPlace(3276, 41, 1)
             || !GameServer.MinetteMeetPlace(3266, 41, 1) || !GameServer.MinetteMeetPlace(3266, 42, 0)
             || GameServer.MinetteMeetPlace(3268, 42, 2) || GameServer.MinetteMeetPlace(3268, 40, 1)
             || GameServer.MinetteMeetPlace(3250, 42, 0))
             throw new InvalidOperationException("quest-selftest FAIL minette-dual-anchor");
-        // 毀滅紀碎片補齊:3473需10164800x3,前置應得5。持有0補3、
-        // 持有2補1、持有5不補、前置未完成不補、3473已完成不補;
-        // 後段3509需10,應得10持有8補2。
+        // 毁灭纪碎片补齐:3473需10164800x3,前置应得5。持有0补3、
+        // 持有2补1、持有5不补、前置未完成不补、3473已完成不补;
+        // 后段3509需10,应得10持有8补2。
         CharRow FragRow(string active, string done, long held) => new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"accepted_quests\":["+active+"],\"completed_quests\":["+done+"]"
             +(held>0 ? ",\"inventory\":[[177,10164800,"+held+"]]" : "")+"}");
@@ -526,9 +526,9 @@ public static partial class QuestCatalog
             || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",8)) != 2
             || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",10)) != 0)
             throw new InvalidOperationException("quest-selftest FAIL fragment-topup");
-        // 故事簿:53 本全有任務映射且不重複,蒼穹上的旋渦(1/3)
-        // 10160467->2905 Lv90;C507 action139 body 解析實測形狀,
-        // action130/非零保留欄不誤認。
+        // 故事簿:53 本全有任务映射且不重复,苍穹上的旋涡(1/3)
+        // 10160467->2905 Lv90;C507 action139 body 解析实测形状,
+        // action130/非零保留栏不误认。
         var bookItems = Enumerable.Range(10149044,45).Select(i=>(long)i)
             .Concat(new long[]{10160467,10160468,10160469,10162995,10162996,10162997,10162998,10317368})
             .ToArray();
@@ -552,8 +552,8 @@ public static partial class QuestCatalog
         bookBody[2] = 1;
         if (badAction || GameServer.TryParseStoryBookAction(bookBody,out _,out _))
             throw new InvalidOperationException("quest-selftest FAIL story-book507-reject");
-        // N703 故事簿完成資訊：空清單 4B 清視圖；每筆 48B、首字節
-        // 完成態 1、+4 任務號；重複/越界去重過濾。
+        // N703 故事簿完成信息：空清单 4B 清视图；每笔 48B、首字节
+        // 完成态 1、+4 任务号；重复/越界去重过滤。
         var info703 = GameServer.StoryBookInfo703(new uint[]{2905,2905,0,30000});
         if (!GameServer.StoryBookInfo703(Array.Empty<uint>()).SequenceEqual(new byte[4])
             || info703.Length != 52 || BitConverter.ToUInt32(info703,0) != 1
@@ -562,8 +562,8 @@ public static partial class QuestCatalog
         return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507 story-book703";
     }
 
-    // 接任/完成投影耗時量測（合成滿級角色：已完成約1500、已接20）。
-    // 只印耗時不判 PASS/FAIL，供優化前後對比；不碰真存檔。
+    // 接任/完成投影耗时量测（合成满级角色：已完成约1500、已接20）。
+    // 只印耗时不判 PASS/FAIL，供优化前后对比；不碰真存档。
     internal static string PerfSelfTest()
     {
         string dir = Path.Combine(Path.GetTempPath(),

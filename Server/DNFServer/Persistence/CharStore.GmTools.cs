@@ -183,57 +183,57 @@ public sealed partial class CharStore
             return new {message};
         }
     }
-    // 入場次數統整清單（與 GMWorkbench/Ops.cs CountsGm 同步，改一處必改另一處）。
-    // 次數均為已用次數，上限取自各副本入場結算的 cap。Stamp 非空時該計數
-    // 自帶日期戳（"day:<鍵>"=每日06:00、"week:<鍵>"=週四06:00），戳不符
-    // 視為 0、寫入時補當前戳；Stamp 空的走 NormalizeDungeonCountsState。
-    // 虛擬鍵（grief_tower_tries/lost_land_used/revelation_daily）不是
-    // StateJson 頂層整數，由 Read/WriteGmCount 映射到各自的狀態物件。
-    // 帳號共享次數（啟示之夜每週、聖域、成長副本、悲嘆之塔帳號名額）
-    // 不在此列，避免工作台離線版與熱通道語意不一致。
+    // 入场次数统整清单（与 GMWorkbench/Ops.cs CountsGm 同步，改一处必改另一处）。
+    // 次数均为已用次数，上限取自各副本入场结算的 cap。Stamp 非空时该计数
+    // 自带日期戳（"day:<键>"=每日06:00、"week:<键>"=周四06:00），戳不符
+    // 视为 0、写入时补当前戳；Stamp 空的走 NormalizeDungeonCountsState。
+    // 虚拟键（grief_tower_tries/lost_land_used/revelation_daily）不是
+    // StateJson 顶层整数，由 Read/WriteGmCount 映射到各自的状态物件。
+    // 账号共享次数（启示之夜每周、圣域、成长副本、悲叹之塔账号名额）
+    // 不在此列，避免工作台离线版与热通道语意不一致。
     internal static readonly (string Group,string Title,string Key,int Limit,string Stamp)[] CountsGm=[
-        ("亡者峽谷","無盡的祭壇 · 每日入場","infinite_altar_entries",3,"day:altar_entry_day"),
-        ("亡者峽谷","極限的祭壇 · 每日入場","ultimate_altar_entries",3,"day:altar_entry_day"),
-        ("亡者峽谷","悲嘆之塔 · 每日挑戰","grief_tower_tries",2,""),
-        ("亡者峽谷","艾肯神殿 · 每日入場","ekern_entries",3,"day:ekern_day"),
-        ("亡者峽谷","艾肯神殿 · 每日通關","ekern_clears",3,"day:ekern_day"),
-        ("亡者峽谷","艾肯試煉 · 每日入場","ekern_trials",1,"day:ekern_day"),
-        ("哈林","強襲模式 · 每日入場","assault_spent",3,"day:assault_day"),
-        ("哈林","強襲隱藏關 · 每日入場","assault_hidden_spent",1,"day:assault_day"),
-        ("哈林","黎明裂縫 · 每日入場","daybreak_spent",2,"day:daybreak_day"),
-        ("洞察之眼","洞察之眼 · 每日入場","oculus_daily",1,""),
-        ("洞察之眼","洞察之眼 · 每周入場","oculus_weekly",3,""),
+        ("亡者峡谷","无尽的祭坛 · 每日入场","infinite_altar_entries",3,"day:altar_entry_day"),
+        ("亡者峡谷","极限的祭坛 · 每日入场","ultimate_altar_entries",3,"day:altar_entry_day"),
+        ("亡者峡谷","悲叹之塔 · 每日挑战","grief_tower_tries",2,""),
+        ("亡者峡谷","艾肯神殿 · 每日入场","ekern_entries",3,"day:ekern_day"),
+        ("亡者峡谷","艾肯神殿 · 每日通关","ekern_clears",3,"day:ekern_day"),
+        ("亡者峡谷","艾肯试炼 · 每日入场","ekern_trials",1,"day:ekern_day"),
+        ("哈林","强袭模式 · 每日入场","assault_spent",3,"day:assault_day"),
+        ("哈林","强袭隐藏关 · 每日入场","assault_hidden_spent",1,"day:assault_day"),
+        ("哈林","黎明裂缝 · 每日入场","daybreak_spent",2,"day:daybreak_day"),
+        ("洞察之眼","洞察之眼 · 每日入场","oculus_daily",1,""),
+        ("洞察之眼","洞察之眼 · 每周入场","oculus_weekly",3,""),
         ("洞察之眼","洞察之眼 · 每周翻牌","oculus_reward_weekly",2,""),
-        ("洞察之眼","洞察之眼 · 深淵每日獎勵","oculus_abyss_reward_daily",1,""),
-        ("魔界大戰","魔界大戰 · 每日入場","fiend_daily",1,""),
-        ("魔界大戰","魔界大戰 · 每周入場","fiend_weekly",1,""),
-        ("流放者山脈","流放者山脈 · 每日入場","exile_daily",1,""),
-        ("流放者山脈","流放者山脈 · 每周入場","exile_weekly",2,""),
-        ("流放者山脈","流放者山脈 · 首領獎勵","exile_boss_reward_weekly",1,""),
-        ("流放者山脈","流放者山脈 · 翻牌獎勵","exile_card_weekly",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日入場","blackcrow_daily",1,""),
-        ("黑鴉之境","黑鴉之境 · 每周入場","blackcrow_weekly",2,""),
-        ("黑鴉之境","黑鴉之境 · 每周翻牌","blackcrow_reward_weekly",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日最終獎勵","blackcrow_final_daily",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日 522","blackcrow_daily_522",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日 523","blackcrow_daily_523",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日 524","blackcrow_daily_524",1,""),
-        ("黑鴉之境","黑鴉之境 · 每日 525","blackcrow_daily_525",1,""),
-        ("攻堅戰","普雷 · 每日入場","prey_daily",1,""),
-        ("攻堅戰","普雷 · 每周入場","prey_weekly",2,""),
-        ("攻堅戰","超時空漩渦 · 每日入場","cosmofiend_daily",1,""),
-        ("攻堅戰","超時空漩渦 · 每周通關","cosmofiend_weekly",2,""),
-        ("攻堅戰","希洛克攻堅 · 每日入場","sirocco_raid_daily",1,""),
-        ("攻堅戰","希洛克攻堅 · 每周通關","sirocco_raid_weekly",2,""),
-        ("攻堅戰","奧茲瑪 · 每日入場","ozma_daily",1,""),
-        ("攻堅戰","奧茲瑪 · 每周通關","ozma_weekly",2,""),
-        ("攻堅戰","安徒恩 · 每周通關","anton_week_clears",2,"week:anton_week"),
-        ("其他有限次","希洛克挑戰 · 每日入場","sirocochallenge_daily",1,"day:sirocochallenge_day"),
-        ("其他有限次","希洛克挑戰 · 每周入場","sirocochallenge_weekly",2,"week:sirocochallenge_week"),
-        ("其他有限次","作戰的希望 · 每日入場","hope_daily",6,"day:hope_day"),
-        ("其他有限次","作戰的希望 · 每周入場","hope_weekly",30,"week:hope_week"),
-        ("其他有限次","遺忘之地 · 每日入場","lost_land_used",1,""),
-        ("其他有限次","啟示之夜 · 每日入場","revelation_daily",2,"")];
+        ("洞察之眼","洞察之眼 · 深渊每日奖励","oculus_abyss_reward_daily",1,""),
+        ("魔界大战","魔界大战 · 每日入场","fiend_daily",1,""),
+        ("魔界大战","魔界大战 · 每周入场","fiend_weekly",1,""),
+        ("流放者山脉","流放者山脉 · 每日入场","exile_daily",1,""),
+        ("流放者山脉","流放者山脉 · 每周入场","exile_weekly",2,""),
+        ("流放者山脉","流放者山脉 · 首领奖励","exile_boss_reward_weekly",1,""),
+        ("流放者山脉","流放者山脉 · 翻牌奖励","exile_card_weekly",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日入场","blackcrow_daily",1,""),
+        ("黑鸦之境","黑鸦之境 · 每周入场","blackcrow_weekly",2,""),
+        ("黑鸦之境","黑鸦之境 · 每周翻牌","blackcrow_reward_weekly",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日最终奖励","blackcrow_final_daily",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日 522","blackcrow_daily_522",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日 523","blackcrow_daily_523",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日 524","blackcrow_daily_524",1,""),
+        ("黑鸦之境","黑鸦之境 · 每日 525","blackcrow_daily_525",1,""),
+        ("攻坚战","普雷 · 每日入场","prey_daily",1,""),
+        ("攻坚战","普雷 · 每周入场","prey_weekly",2,""),
+        ("攻坚战","超时空漩涡 · 每日入场","cosmofiend_daily",1,""),
+        ("攻坚战","超时空漩涡 · 每周通关","cosmofiend_weekly",2,""),
+        ("攻坚战","希洛克攻坚 · 每日入场","sirocco_raid_daily",1,""),
+        ("攻坚战","希洛克攻坚 · 每周通关","sirocco_raid_weekly",2,""),
+        ("攻坚战","奥兹玛 · 每日入场","ozma_daily",1,""),
+        ("攻坚战","奥兹玛 · 每周通关","ozma_weekly",2,""),
+        ("攻坚战","安徒恩 · 每周通关","anton_week_clears",2,"week:anton_week"),
+        ("其他有限次","希洛克挑战 · 每日入场","sirocochallenge_daily",1,"day:sirocochallenge_day"),
+        ("其他有限次","希洛克挑战 · 每周入场","sirocochallenge_weekly",2,"week:sirocochallenge_week"),
+        ("其他有限次","作战的希望 · 每日入场","hope_daily",6,"day:hope_day"),
+        ("其他有限次","作战的希望 · 每周入场","hope_weekly",30,"week:hope_week"),
+        ("其他有限次","遗忘之地 · 每日入场","lost_land_used",1,""),
+        ("其他有限次","启示之夜 · 每日入场","revelation_daily",2,"")];
     internal static int ReadGmCount(JsonObject root,(string Group,string Title,string Key,int Limit,string Stamp) e,DateTimeOffset now)
     {
         switch(e.Key)
@@ -273,7 +273,7 @@ public sealed partial class CharStore
                 var st=root["grief_tower_cn"] as JsonObject??new JsonObject();
                 int passed=ReadCount(st,"Passed");
                 bool cleared=st["Day"]?.GetValue<string>()==FatigueDay(now)&&st["Cleared"]?.GetValue<bool>()==true;
-                // 今日已通關後歸零=重打今天那層，Passed 退一層；其餘保留進度。
+                // 今日已通关后归零=重打今天那层，Passed 退一层；其余保留进度。
                 if(cleared&&value<2)passed=Math.Max(0,passed-1);
                 root["grief_tower_cn"]=new JsonObject{["Day"]=FatigueDay(now),["Passed"]=passed,
                     ["Tries"]=value,["Cleared"]=value>=2&&cleared,["Entry"]="00000000-0000-0000-0000-000000000000"};
@@ -298,7 +298,7 @@ public sealed partial class CharStore
                 return;
             }
             case "sirocochallenge_daily" when value==0:
-                // 歸零同時清掉進行中的挑戰進度，否則重進會接舊 cleared 列表。
+                // 归零同时清掉进行中的挑战进度，否则重进会接旧 cleared 列表。
                 root.Remove("sirocochallenge_cleared");root.Remove("sirocochallenge_open");
                 break;
         }
@@ -319,8 +319,8 @@ public sealed partial class CharStore
         var entry=CountsGm.SingleOrDefault(x=>x.Key==args.GetProperty("key").GetString());
         int value=args.GetProperty("value").GetInt32();
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
-        // day/before 是啟動器面板的防 stale 護欄；工作台不帶時不強制
-        // （帶了仍校驗），value 本身仍受上限約束。
+        // day/before 是启动器面板的防 stale 护栏；工作台不带时不强制
+        // （带了仍校验），value 本身仍受上限约束。
         bool staleDay=args.TryGetProperty("day",out var dayEl)&&dayEl.GetString()!=FatigueDay(now);
         bool staleBefore=args.TryGetProperty("before",out var beforeEl)&&(entry.Key==null||ReadGmCount(root,entry,now)!=beforeEl.GetInt32());
         if(entry.Key==null||value<0||value>entry.Limit||staleDay||staleBefore)
@@ -328,18 +328,18 @@ public sealed partial class CharStore
         WriteGmCount(root,entry,value,now);
         return SaveGm(row,root,$"{entry.Title} 已用 {value} 次。");
     }
-    // 全部重置（group 空）或分組重置：一次寫入歸零所選全部入場次數。
+    // 全部重置（group 空）或分组重置：一次写入归零所选全部入场次数。
     internal object ResetCounts(CharRow row,JsonElement args)
     {
         var now=DateTimeOffset.UtcNow;
         string group=args.TryGetProperty("group",out var g)&&g.ValueKind==JsonValueKind.String?g.GetString()??"":"";
         var targets=CountsGm.Where(x=>group.Length==0||x.Group==group).ToArray();
-        if(targets.Length==0)throw new InvalidDataException("未知次數分組："+group+"。");
+        if(targets.Length==0)throw new InvalidDataException("未知次数分组："+group+"。");
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
         foreach(var e in targets)WriteGmCount(root,e,0,now);
         return SaveGm(row,root,group.Length==0
-            ?$"已重置全部 {targets.Length} 項入場次數。"
-            :$"已重置「{group}」{targets.Length} 項入場次數。");
+            ?$"已重置全部 {targets.Length} 项入场次数。"
+            :$"已重置「{group}」{targets.Length} 项入场次数。");
     }
 
     // 与 BagReceipts 的实际入栏顺序保持一致。部分武器装扮的号段也会命中普通武器兜底。
@@ -412,8 +412,8 @@ public sealed partial class CharStore
 
     }
 
-    // 裝備品級編碼與品級調整箱一致（CharStore.Adjustments）：100% =
-    // 999999998，p<100% = 999999893+p；0 = 未調整（客戶端預設），顯示為 null。
+    // 装备品级编码与品级调整箱一致（CharStore.Adjustments）：100% =
+    // 999999998，p<100% = 999999893+p；0 = 未调整（客户端预设），显示为 null。
     internal const uint Quality100 = 999999998u;
     internal static uint EncodeQuality(int percent) =>
         percent >= 100 ? Quality100 : 999999893u + (uint)Math.Max(0, percent);
@@ -424,9 +424,9 @@ public sealed partial class CharStore
         _ => null,
     };
 
-    // 全部裝備批次操作的目標：穿戴+背包全部可穿戴裝備（含鎖定件，
-    // 鎖定只擋手動操作不擋 GM），租借/成長中/記錄與物品不符者除外。
-    // 100% 品級與一鍵 +15 共用同一範圍。
+    // 全部装备批次操作的目标：穿戴+背包全部可穿戴装备（含锁定件，
+    // 锁定只挡手动操作不挡 GM），租借/成长中/记录与物品不符者除外。
+    // 100% 品级与一键 +15 共用同一范围。
     internal static (int Slot, long Item)[] GearAllTargets(CharRow row)
     {
         var records = GetCraftState(row);
@@ -450,12 +450,12 @@ public sealed partial class CharStore
         return (eligible.Length, changed);
     }
 
-    // 一鍵 +15：mode "reinforce" 全部轉強化，mode "amplify" 全部轉
-    // 指定異次元屬性（1力量/2智力/3體力/4精神，與 CraftState.Type 一致；
-    // 強化與增幅互斥，共用 Upgrade 等級）。已是目標類型且 >=+15 者不
-    // 降級（already）；改造裝備不可增幅、EQU 禁止增幅、未淨化異次元
-    // （Type>=128）者跳過（skipped）；強化模式下改造裝備只提升改造
-    // 等級至 15（不降級）。其餘一律設為目標類型 +15（含類型轉換）。
+    // 一键 +15：mode "reinforce" 全部转强化，mode "amplify" 全部转
+    // 指定异次元属性（1力量/2智力/3体力/4精神，与 CraftState.Type 一致；
+    // 强化与增幅互斥，共用 Upgrade 等级）。已是目标类型且 >=+15 者不
+    // 降级（already）；改造装备不可增幅、EQU 禁止增幅、未净化异次元
+    // （Type>=128）者跳过（skipped）；强化模式下改造装备只提升改造
+    // 等级至 15（不降级）。其余一律设为目标类型 +15（含类型转换）。
     internal static (int Total, (int Slot, long Item)[] Changed, int Already, int Skipped)
         PlanGearPlus15(CharRow row, string mode, int attribute)
     {
@@ -482,14 +482,14 @@ public sealed partial class CharStore
             ? m.GetString() ?? "" : "";
         int attribute = args.TryGetProperty("attribute", out var a) && a.TryGetInt32(out int av) ? av : 0;
         if (mode is not ("reinforce" or "amplify") || mode == "amplify" && attribute is < 1 or > 4)
-            throw new InvalidDataException("一鍵 +15 模式或增幅屬性無效，請刷新後重選。");
+            throw new InvalidDataException("一键 +15 模式或增幅属性无效，请刷新后重选。");
         var (total, changed, already, skipped) = PlanGearPlus15(row, mode, attribute);
-        if (total == 0) throw new InvalidDataException("此角色目前無可調整的裝備。");
+        if (total == 0) throw new InvalidDataException("此角色目前无可调整的装备。");
         string label = mode == "amplify"
-            ? "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[attribute] + " +15"
-            : "強化 +15";
+            ? "增幅" + new[] { "", "力量", "智力", "体力", "精神" }[attribute] + " +15"
+            : "强化 +15";
         if (changed.Length == 0)
-            return new { message = $"全部裝備已是{label}或不可調整（共 {total} 件，已達 {already} 件，跳過 {skipped} 件），無需調整。",
+            return new { message = $"全部装备已是{label}或不可调整（共 {total} 件，已达 {already} 件，跳过 {skipped} 件），无需调整。",
                 total, changed = 0, already, skipped };
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         var records = (root["equipment_craft"] ??= new JsonObject()).AsObject();
@@ -506,20 +506,20 @@ public sealed partial class CharStore
                 record["Upgrade"] = 15;
             }
             else if (records.ContainsKey(key))
-                throw new InvalidDataException("裝備記錄格式異常，請刷新後重試。");
+                throw new InvalidDataException("装备记录格式异常，请刷新后重试。");
             else records[key] = JsonSerializer.SerializeToNode(
                 new CraftState(item, Type: targetType, Upgrade: 15));
         }
         return SaveGm(row, root,
-            $"一鍵{label}完成（共 {total} 件，調整 {changed.Length} 件" +
-            (already > 0 ? $"，已達 +15 不降級 {already} 件" : "") +
-            (skipped > 0 ? $"，不可增幅跳過 {skipped} 件" : "") + "）。");
+            $"一键{label}完成（共 {total} 件，调整 {changed.Length} 件" +
+            (already > 0 ? $"，已达 +15 不降级 {already} 件" : "") +
+            (skipped > 0 ? $"，不可增幅跳过 {skipped} 件" : "") + "）。");
     }
 
     internal static string GearPlus15SelfTest()
     {
-        // 穿戴增幅智力+10、背包強化+20、背包無記錄各一；另加未淨化
-        // 異次元（Type=129）一件，兩種模式都必須跳過。
+        // 穿戴增幅智力+10、背包强化+20、背包无记录各一；另加未净化
+        // 异次元（Type=129）一件，两种模式都必须跳过。
         var row = new CharRow(1, "selftest", 0, "selftest", 100, 0,
             "{\"equipment\":[[11,101011020]],\"inventory\":[[9,100060745,1],[10,100160672,1],[12,100060745,1]]," +
             "\"equipment_craft\":{\"65547\":{\"Item\":101011020,\"Type\":2,\"Upgrade\":10}," +
@@ -542,9 +542,9 @@ public sealed partial class CharStore
     internal object GearQualityAll(CharRow row)
     {
         var (total, changed) = PlanGearQualityAll(row);
-        if (total == 0) throw new InvalidDataException("此角色目前無可調整品級的裝備。");
+        if (total == 0) throw new InvalidDataException("此角色目前无可调整品级的装备。");
         if (changed.Length == 0)
-            return new { message = $"全部 {total} 件裝備品級已是 100%，無需調整。", total, changed = 0 };
+            return new { message = $"全部 {total} 件装备品级已是 100%，无需调整。", total, changed = 0 };
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         var records = (root["equipment_craft"] ??= new JsonObject()).AsObject();
         foreach (var (slot, item) in changed)
@@ -552,11 +552,11 @@ public sealed partial class CharStore
             string key = slot.ToString();
             if (records[key] is JsonObject record) record[nameof(CraftState.Quality)] = Quality100;
             else if (records.ContainsKey(key))
-                throw new InvalidDataException("裝備記錄格式異常，請刷新後重試。");
+                throw new InvalidDataException("装备记录格式异常，请刷新后重试。");
             else records[key] = JsonSerializer.SerializeToNode(new CraftState(item, Quality: Quality100));
         }
         return SaveGm(row, root,
-            $"全部裝備品級已設為 100%（共 {total} 件，本次調整 {changed.Length} 件）。");
+            $"全部装备品级已设为 100%（共 {total} 件，本次调整 {changed.Length} 件）。");
     }
 
     internal static string GearQualitySelfTest()
@@ -576,7 +576,7 @@ public sealed partial class CharStore
     internal object ChangeGear(CharRow row,JsonElement args)
     {
         int slot=args.GetProperty("slot").GetInt32(),level=args.GetProperty("level").GetInt32();
-        // attribute：啟動器送整數類型；工作台送 "None" 字串或不送，視為不改類型。
+        // attribute：启动器送整数类型；工作台送 "None" 字符串或不送，视为不改类型。
         int type=args.TryGetProperty("attribute",out var attrEl)&&attrEl.ValueKind==JsonValueKind.Number
             ?attrEl.GetInt32():-1;
         int forge=args.TryGetProperty("forge",out var forgeEl)&&forgeEl.TryGetInt32(out int fv)?fv:-1;
@@ -590,15 +590,15 @@ public sealed partial class CharStore
             throw new InvalidDataException("装备属性没有变化。");
 
         var item=target.GetProperty("item").GetInt64();
-        // 強化/增幅互斥共用 Upgrade：type 0=強化，1力量/2智力/3體力/
-        // 4精神=增幅。改造裝備只有改造等級（上限49）不可增幅；EQU
-        // 禁止增幅的裝備直接拒絕並說明，不靜默寫入無效屬性。
+        // 强化/增幅互斥共用 Upgrade：type 0=强化，1力量/2智力/3体力/
+        // 4精神=增幅。改造装备只有改造等级（上限49）不可增幅；EQU
+        // 禁止增幅的装备直接拒绝并说明，不静默写入无效属性。
         bool remodel=RemodelCN.CanRemodel(item);
         if(level>(remodel?RemodelCN.Limit:31))
-            throw new InvalidDataException(remodel?"改造等級上限為 49。":"強化/增幅等級上限為 31。");
-        if(type>0&&remodel)throw new InvalidDataException("改造裝備不可增幅，只能調整改造等級。");
+            throw new InvalidDataException(remodel?"改造等级上限为 49。":"强化/增幅等级上限为 31。");
+        if(type>0&&remodel)throw new InvalidDataException("改造装备不可增幅，只能调整改造等级。");
         if(type>0&&!WeaponCraftCN.CanAmplifyItem(item))
-            throw new InvalidDataException("此裝備不可增幅（遊戲規則禁止），未做修改。");
+            throw new InvalidDataException("此装备不可增幅（游戏规则禁止），未做修改。");
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var records=(root["equipment_craft"]??=new JsonObject()).AsObject();
         var gear=(records[slot.ToString()]??=JsonSerializer.SerializeToNode(new CraftState(item))!).AsObject();
@@ -607,8 +607,8 @@ public sealed partial class CharStore
             if(target.GetProperty("attribute").GetInt32()!=type)gear["Value"]=0;}
         if(forge>=0)gear["Forge"]=forge;
         int shownType=type>=0?type:target.GetProperty("attribute").GetInt32();
-        string label=remodel?$"改造 {level} 階":shownType==0?$"強化 +{level}"
-            :$"增幅{new[]{"","力量","智力","體力","精神"}[shownType]} +{level}";
-        return SaveGm(row,root,$"裝備 #{item} 已調整為{label}。");
+        string label=remodel?$"改造 {level} 阶":shownType==0?$"强化 +{level}"
+            :$"增幅{new[]{"","力量","智力","体力","精神"}[shownType]} +{level}";
+        return SaveGm(row,root,$"装备 #{item} 已调整为{label}。");
     }
 }

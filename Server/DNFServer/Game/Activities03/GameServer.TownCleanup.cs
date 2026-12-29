@@ -9,21 +9,21 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // 回城自動處理裝備：登入進城（op4 選角進城）與地下城返回城鎮
-    // （op42 / 結算 op72->42 / 森林撤退等 Dungeon->Town 邊）後各執行一次。
-    // 背包白裝（rarity 0 普通）自動賣店，藍裝（rarity 1 高級）自動分解，
-    // 紫裝（rarity 2 稀有）保留不碰；此前誤把 rarity 2 當藍裝，真正的藍裝
-    // （rarity 1）從未被選中而在背包累積，每趟只處理偶然掉的白裝一件。
-    // 分解優先用角色自己的副職業分解機（分解師，ExpertJobs.Current==3，
-    // 含耐久消耗與經驗），耐久不足或非分解師才用系統分解機。
-    // 城鎮間移動、地下城內都不觸發；同一角色短時間內不重複觸發
-    // （巢狀 dispatch 的內外層都會看到同一條 Dungeon->Town 邊）。
-    // 只處理裝備欄（9..擴展上限）未穿戴、未鎖定、無打造/封裝/異界氣息
-    // 記錄的單件裝備；穿戴（不在背包欄）、鎖定、任務物品、郵件一律不動。
-    // 賣店與分解都走手動操作的同一原子提交（TryPrepareSale/CommitSale、
-    // CommitDisassemblyWithPieces）：金幣入帳、分解產物入包在同一存檔內
-    // 完成；產物放不下時該批提交被拒，逐件重試後仍放不下的留在背包，
-    // 與手動分解一致（不走郵件、不丟棄）。
+    // 回城自动处理装备：登录进城（op4 选角进城）与地下城返回城镇
+    // （op42 / 结算 op72->42 / 森林撤退等 Dungeon->Town 边）后各执行一次。
+    // 背包白装（rarity 0 普通）自动卖店，蓝装（rarity 1 高级）自动分解，
+    // 紫装（rarity 2 稀有）保留不碰；此前误把 rarity 2 当蓝装，真正的蓝装
+    // （rarity 1）从未被选中而在背包累积，每趟只处理偶然掉的白装一件。
+    // 分解优先用角色自己的副职业分解机（分解师，ExpertJobs.Current==3，
+    // 含耐久消耗与经验），耐久不足或非分解师才用系统分解机。
+    // 城镇间移动、地下城内都不触发；同一角色短时间内不重复触发
+    // （巢状 dispatch 的内外层都会看到同一条 Dungeon->Town 边）。
+    // 只处理装备栏（9..扩展上限）未穿戴、未锁定、无打造/封装/异界气息
+    // 记录的单件装备；穿戴（不在背包栏）、锁定、任务物品、邮件一律不动。
+    // 卖店与分解都走手动操作的同一原子提交（TryPrepareSale/CommitSale、
+    // CommitDisassemblyWithPieces）：金币入帐、分解产物入包在同一存档内
+    // 完成；产物放不下时该批提交被拒，逐件重试后仍放不下的留在背包，
+    // 与手动分解一致（不走邮件、不丢弃）。
     private async Task AutoCleanupOnTownEntryAsync(Stream stream, GameSession s, string source)
     {
         if (!CurrentPlayer(s) || s.Selected == null || s.Phase != "Town" || s.Stream != stream)
@@ -68,7 +68,7 @@ public sealed partial class GameServer
         var disjoint = AutoDisassembleBlueGear(s);
         row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
         ApplyTicketRow(s, row);
-        // 賣/分解之後再修：留下的穿戴+背包全部裝備免費修滿耐久。
+        // 卖/分解之后再修：留下的穿戴+背包全部装备免费修满耐久。
         var repaired = AutoRepairAllGear(s);
         if (sold <= 0 && disjoint.Count <= 0 && repaired.Count <= 0) return;
 
@@ -95,21 +95,21 @@ public sealed partial class GameServer
             await PublishJourneyAsync(stream, s, rollover: true);
         }
         var parts = new List<string>();
-        if (sold > 0) parts.Add($"白裝賣店 {sold} 件，金幣 +{goldGain}");
+        if (sold > 0) parts.Add($"白装卖店 {sold} 件，金币 +{goldGain}");
         if (disjoint.Count > 0)
-            parts.Add($"藍裝分解 {disjoint.Count} 件" +
-                (disjoint.OwnMachine && disjoint.SystemMachine ? "（副職業分解機優先，餘用系統分解機）"
-                 : disjoint.OwnMachine ? "（副職業分解機）" : "（系統分解機）"));
+            parts.Add($"蓝装分解 {disjoint.Count} 件" +
+                (disjoint.OwnMachine && disjoint.SystemMachine ? "（副职业分解机优先，余用系统分解机）"
+                 : disjoint.OwnMachine ? "（副职业分解机）" : "（系统分解机）"));
         if (repaired.Count > 0)
-            parts.Add($"裝備免費修滿 {repaired.Count} 件（穿戴 {repaired.Worn.Length}、背包 {repaired.Count - repaired.Worn.Length}）");
-        await ActivityFeedbackAsync(stream, s, "回城自動處理 · " + string.Join("；", parts));
+            parts.Add($"装备免费修满 {repaired.Count} 件（穿戴 {repaired.Worn.Length}、背包 {repaired.Count - repaired.Worn.Length}）");
+        await ActivityFeedbackAsync(stream, s, "回城自动处理 · " + string.Join("；", parts));
         _log.Write($"DIAG town-cleanup source={source} char={s.Selected.Id} sold={sold} gold+{goldGain} disjoint={disjoint.Count} own={disjoint.OwnMachine} system={disjoint.SystemMachine} repaired={repaired.Count}");
     }
 
-    // 回城自動修裝備：穿戴與背包（快捷欄+裝備欄等全部格位）中所有可修理、
-    // 耐久未滿的單件裝備一次免費修滿，不扣金幣、不耗修理券、不計戰令修理
-    // 次數。走手動修理同一 CommitRepair 原子提交（cost=0）；無耐久記錄
-    // 視作滿耐久不動，不可修理（稱號/首飾等無修理表）自動跳過。
+    // 回城自动修装备：穿戴与背包（快捷栏+装备栏等全部格位）中所有可修理、
+    // 耐久未满的单件装备一次免费修满，不扣金币、不耗修理券、不计战令修理
+    // 次数。走手动修理同一 CommitRepair 原子提交（cost=0）；无耐久记录
+    // 视作满耐久不动，不可修理（称号/首饰等无修理表）自动跳过。
     private (int Count, (int EquipSlot, long Item)[] Worn) AutoRepairAllGear(GameSession s)
     {
         var row = s.Selected;
@@ -166,7 +166,7 @@ public sealed partial class GameServer
             return 0;
         var items = targets.Select(i => (List: (byte)0, Slot: (ushort)i.Slot, Count: 1u)).ToArray();
         if (TryCommitWhiteSale(stream, s, items)) return items.Length;
-        // 整批被一件異常裝備擋下時逐件重試，能賣的先賣，賣不掉的留背包。
+        // 整批被一件异常装备挡下时逐件重试，能卖的先卖，卖不掉的留背包。
         int sold = 0;
         foreach (var item in items)
             if (TryCommitWhiteSale(stream, s, [item])) sold++;
@@ -192,8 +192,8 @@ public sealed partial class GameServer
     private (int Count, bool OwnMachine, bool SystemMachine, bool EpicPieces) AutoDisassembleBlueGear(GameSession s)
     {
         var row = s.Selected;
-        // 1.1 equipment-meta 稀有度：0普通(白) 1高級(藍) 2稀有(紫) 3神器 4史詩 5傳說。
-        // 分解整批只選藍裝（rarity 1），紫裝保留，一次回城處理整個裝備欄。
+        // 1.1 equipment-meta 稀有度：0普通(白) 1高级(蓝) 2稀有(紫) 3神器 4史诗 5传说。
+        // 分解整批只选蓝装（rarity 1），紫装保留，一次回城处理整个装备栏。
         if (row == null || !TryCollectCleanupTargets(row, rarity: 2, disjoint: true, out var targets) || targets.Length == 0)
             return (0, false, false, false);
 
@@ -201,7 +201,7 @@ public sealed partial class GameServer
         bool own = false, system = false, pieces = false;
         var remaining = targets.ToList();
 
-        // 優先副職業分解機，直到耐久耗盡；剩餘的才落到系統分解機。
+        // 优先副职业分解机，直到耐久耗尽；剩余的才落到系统分解机。
         while (remaining.Count > 0 && CanUseOwnDisassembler(s.Selected, out int machine, out int durability))
         {
             int take = Math.Min(Math.Min(remaining.Count, durability), 56);
@@ -209,7 +209,7 @@ public sealed partial class GameServer
             var committed = TryCommitBlueDisassembly(s.Selected, batch, ownMachine: true, machine, out bool epic);
             if (committed.Row == null)
             {
-                // 產物放不下或單件受保護會拒整批；逐件重試，留不下的給系統機再試。
+                // 产物放不下或单件受保护会拒整批；逐件重试，留不下的给系统机再试。
                 bool progressed = false;
                 foreach (var item in batch)
                 {
@@ -291,7 +291,7 @@ public sealed partial class GameServer
         {
             if (ownMachine)
             {
-                // 與手動 op235 自己的分解機完全相同的產物/經驗計算。
+                // 与手动 op235 自己的分解机完全相同的产物/经验计算。
                 var result = ExpertJobs.Recover(item.ItemId, 0, machine);
                 if (result.Count == 0) return (null, null);
                 planned.Add((result.Product, result.Count));
@@ -300,7 +300,7 @@ public sealed partial class GameServer
                     EquipmentMetadata.Rarity(item.ItemId), true, Random.Shared);
                 continue;
             }
-            // 與手動 op26 城鎮系統分解機完全相同的產物計算。
+            // 与手动 op26 城镇系统分解机完全相同的产物计算。
             var ordinary = DisassemblyRewards((uint)item.ItemId, Random.Shared, out bool known);
             if (!known || ordinary.Count == 0) return (null, null);
             planned.AddRange(ordinary);
@@ -318,14 +318,14 @@ public sealed partial class GameServer
         var inventory = CharStore.GetInventory(row);
         using var doc = JsonDocument.Parse(row.StateJson);
         var state = doc.RootElement;
-        // 現行存檔 inventory 恰為 [slot,item,count]；不熟悉的逐件格式不做批量處理。
+        // 现行存档 inventory 恰为 [slot,item,count]；不熟悉的逐件格式不做批量处理。
         if (!state.TryGetProperty("inventory", out var raw) || raw.ValueKind != JsonValueKind.Array ||
             raw.GetArrayLength() != inventory.Count ||
             raw.EnumerateArray().Any(i => i.ValueKind != JsonValueKind.Array || i.GetArrayLength() != 3) ||
             inventory.Select(i => i.Slot).Distinct().Count() != inventory.Count)
             return false;
 
-        // 打造/強化/附魔、異界氣息、未封裝與各類鎖定記錄所在的格子一律保留。
+        // 打造/强化/附魔、异界气息、未封装与各类锁定记录所在的格子一律保留。
         var keep = new HashSet<int>();
         foreach (string key in new[] { "equipment_craft", "change_ability", "unsealed",
             "equipment_lock", "inventory_locks", "sort_lock" })
@@ -349,8 +349,8 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 只認可穿戴裝備（武器/防具/首飾/特殊裝備位），稱號、寵物、時裝、
-    // 任務物品、租借裝備都不處理；白裝還必須有商店賣價。
+    // 只认可穿戴装备（武器/防具/首饰/特殊装备位），称号、宠物、时装、
+    // 任务物品、租借装备都不处理；白装还必须有商店卖价。
     private static bool CleanupGear(long id, int rarity, bool disjoint)
     {
         int itemRarity = EquipmentMetadata.Rarity(id);

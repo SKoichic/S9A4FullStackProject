@@ -70,7 +70,7 @@ public sealed partial class GameServer
         PassItems.CargoStage(id)>0 || FatiguePotions.Handles(id) || CharStore.RestGuardMinutes(id)>0;
 
     // C422：客户端右键使用扩展券走的专用请求（2 字节），此前无处理、
-    // unknown opcode 无回覆，活动给的物品栏扩展券因此不能用；商城购买
+    // unknown opcode 无回复，活动给的物品栏扩展券因此不能用；商城购买
     // 是 op64 直接扩容，不经此路，所以商城的能用。body 优先按背包格
     // U16 解；解不到券时再按小值 itemspace type（noti66 的 11=物品栏、
     // 1=金库）到背包里找对应券。所有兜底都要求目标格确实放着扩展券。

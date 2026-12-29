@@ -131,7 +131,7 @@ public sealed partial class GameServer
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&body.Length==2&&body[0]<=1&&body[1]<=1;
         var updated=valid?_store.ResetLearnedSkills(s.Selected,DuelChannel(s)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
-        // 自動加點: C483 action=1 重置後客戶端緊跟 C29 批量加點, 先登記待提交任務。
+        // 自动加点: C483 action=1 重置后客户端紧跟 C29 批量加点, 先登记待提交任务。
         s.PendingAutoAddQuest=0;
         if(updated!=null&&body[1]==1)
         {
@@ -234,8 +234,8 @@ public sealed partial class GameServer
             accepted?"skill-window-confirmed778":"skill-window-rejected778");
     }
 
-    // C778 快捷欄排序/自動加點後同步回調(110cn LocalSkillQuickSlotSortPackets):
-    // 28 字節結構, 成功回 [1,0,0,0,0], 此前無 handler 落 unknown。
+    // C778 快捷栏排序/自动加点后同步回调(110cn LocalSkillQuickSlotSortPackets):
+    // 28 字节结构, 成功回 [1,0,0,0,0], 此前无 handler 落 unknown。
     private async Task HandleQuickSlotSortAsync(Stream stream,GameSession s,byte[] body) {
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&body.Length==28&&body[21]<=1&&body[27]==0;
         if(valid)await SendAsync(stream,s,0,19,SkillPacketFor(s),"quickslot778-sync19");

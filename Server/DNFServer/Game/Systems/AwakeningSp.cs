@@ -16,12 +16,12 @@ internal static partial class AwakeningSp
         return enabled && !def.UsesTp ? Math.Max(0,price - Reduction(job,id,rank)) : price;
     }
 
-    // 二覺主動的 [sp discount quest] 全額抵銷每一級 SP 後，客戶端把技能
-    // 鎖成「该技能无法变更」，不再接受手動加點；原版由服務端直接供給
-    // 當前等級上限的免費等級（110cn LocalAutomaticAwakening 同規則）。
-    // 只認原本要花 SP 且折扣後每級皆為 0 的技能：一覺固定等級（原價 0）
-    // 與部分折扣的被動不在此列。分支上限由 SkillBranches.Get 的覺醒
-    // 上限表把關，外分支上限為 0。每個真分支恰有一個此類技能。
+    // 二觉主动的 [sp discount quest] 全额抵销每一级 SP 后，客户端把技能
+    // 锁成「该技能无法变更」，不再接受手动加点；原版由服务端直接供给
+    // 当前等级上限的免费等级（110cn LocalAutomaticAwakening 同规则）。
+    // 只认原本要花 SP 且折扣后每级皆为 0 的技能：一觉固定等级（原价 0）
+    // 与部分折扣的被动不在此列。分支上限由 SkillBranches.Get 的觉醒
+    // 上限表把关，外分支上限为 0。每个真分支恰有一个此类技能。
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int,byte,int,bool),Dictionary<int,int>> AutoCache=new();
     internal static Dictionary<int,int> AutoRanks(int job, byte grow, int level, bool contract=false) =>
         AutoCache.GetOrAdd((job,grow,level,contract),key =>
@@ -103,8 +103,8 @@ internal static partial class AwakeningSp
         return full == spent ? reduced : spent;
     }
 
-    // 全職業審計斷言：63 個真分支各恰有一個全額折扣二覺主動，
-    // Lv100 自動 Lv4、契約顯示 Lv5；一覺階段與 Lv85 前不自動給。
+    // 全职业审计断言：63 个真分支各恰有一个全额折扣二觉主动，
+    // Lv100 自动 Lv4、契约显示 Lv5；一觉阶段与 Lv85 前不自动给。
     internal static string SelfTest()
     {
         void Check(bool ok,string name)

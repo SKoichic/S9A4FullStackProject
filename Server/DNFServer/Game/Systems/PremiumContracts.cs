@@ -11,9 +11,9 @@ public sealed partial class CharStore {
   if(!PostgresUp){lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
  }
- // 背包裡的契約物品（霸王/達人/成長等）右鍵使用：扣 1 件並延長
- // 對應契約到期時間。此前 C44 通用路徑把契約物品列為保護、無專用
- // 入口，禮盒/郵件發到背包的契約全都不能用。
+ // 背包里的契约物品（霸王/达人/成长等）右键使用：扣 1 件并延长
+ // 对应契约到期时间。此前 C44 通用路径把契约物品列为保护、无专用
+ // 入口，礼盒/邮件发到背包的契约全都不能用。
  internal (CharRow Row,long Remaining) UsePremiumContract(CharRow row,ushort slot,long item){
   if(row==null || !PremiumContracts.Rules.ContainsKey(item) ||
      !AllowedBagPosition(row,item,slot)) return (null,0);

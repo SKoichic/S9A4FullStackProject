@@ -9,10 +9,10 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // N1361 (15D0450) 的技能字段是 toggle 而非絕對賦值：客戶端已選同一技能時
-    // 再發一次會取消選擇。恢復登記必須先發技能 0 清除選擇（冪等），再發保存的
-    // 技能。部位表與 N1360 (15D0180) 同格式，發全部 38 個部位的絕對狀態，
-    // 未登記部位 flag=0/list=49/slot=FFFF，避免稀疏增量與客戶端殘留不一致。
+    // N1361 (15D0450) 的技能字段是 toggle 而非绝对赋值：客户端已选同一技能时
+    // 再发一次会取消选择。恢复登记必须先发技能 0 清除选择（幂等），再发保存的
+    // 技能。部位表与 N1360 (15D0180) 同格式，发全部 38 个部位的绝对状态，
+    // 未登记部位 flag=0/list=49/slot=FFFF，避免稀疏增量与客户端残留不一致。
     private static byte[] SwitchEquipmentPacket(SkillSwitchCN.Loadout current)
     {
         var packet=new List<byte>{38};
@@ -35,8 +35,8 @@ public sealed partial class GameServer
         return packet.ToArray();
     }
 
-    // 完整恢復客戶端登記。進城/進副本下發、1421 保存回執、角色重建後都走這裡；
-    // 清除待恢復標記，之後若再有 N2 mode1 重建會重新置位並在請求尾部再恢復。
+    // 完整恢复客户端登记。进城/进副本下发、1421 保存回执、角色重建后都走这里；
+    // 清除待恢复标记，之后若再有 N2 mode1 重建会重新置位并在请求尾部再恢复。
     private async Task SendSwitchInventoryAsync(Stream stream,GameSession s,string tag)
     {
         s.SwitchRestorePending=false;
@@ -78,7 +78,7 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,updated);
         await SendAsync(stream,s,1,1421,Packets.Ack(),"skill-switch-saved");
-        // 客戶端本地切換只是預覽；回發權威登記，確保窗口與存檔一致且不被 toggle 反轉。
+        // 客户端本地切换只是预览；回发权威登记，确保窗口与存档一致且不被 toggle 反转。
         await SendSwitchInventoryAsync(stream,s,"skill-switch-applied");
         var current=_store.ActiveSwitch(updated);
         bool skillOnly=body[2]==38;

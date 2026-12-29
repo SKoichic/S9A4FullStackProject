@@ -160,8 +160,8 @@ public sealed partial class GameServer {
   foreach(var next in itemNotices)
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,
     CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"ground-item14");
-  // 拾取播報：本次新拾取（入帳前未 Picked）才播，重複 C43 不重播；
-  // 金幣/低品級/總開關在 MaybePickupBroadcastAsync 內判定。
+  // 拾取播报：本次新拾取（入帐前未 Picked）才播，重复 C43 不重播；
+  // 金币/低品级/总开关在 MaybePickupBroadcastAsync 内判定。
   if(!wasPicked && drop.Picked) await MaybePickupBroadcastAsync(s,drop);
   return true;
  }

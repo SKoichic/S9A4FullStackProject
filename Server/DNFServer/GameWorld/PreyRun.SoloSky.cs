@@ -86,7 +86,7 @@ public sealed partial class PreyRun
             // 01410DC5 按万分比上报，0 也不是击杀凭据。虚弱时间不能消耗在加载和登场。
             case 212 when value<=10000:
                 _inRoomHp=value;
-                // 带血重进时，载入回报上轮已存体力也不是新伤害。
+                // 带血重进时，加载回报上轮已存体力也不是新伤害。
                 if (!_skyFighting && value>0 && value<_isysHp) {
                     _skyFighting=true;
                     if (_towerReady) {

@@ -6,23 +6,23 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 進城公告: 服務端 N488 系統提示逐行下發, 不改 PVF。
-// 小醬油/幸運勇士是客戶端 PVF 常駐按鈕, 點擊在本地開官網,
-// 服務端收不到請求、攔截不了; 改以城鎮聊天「公告」隨時重看。
-// 公告內容存 state/announcement.txt, 一行一條, 改完下次進城生效,
-// 不用改代碼不用重啟; 檔案清空即停用公告。
+// 进城公告: 服务端 N488 系统提示逐行下发, 不改 PVF。
+// 小酱油/幸运勇士是客户端 PVF 常驻按钮, 点击在本地开官网,
+// 服务端收不到请求、拦截不了; 改以城镇聊天「公告」随时重看。
+// 公告内容存 state/announcement.txt, 一行一条, 改完下次进城生效,
+// 不用改代码不用重启; 文件清空即停用公告。
 public sealed partial class GameServer
 {
     internal static readonly string[] DefaultAnnouncementLines =
     {
-        "【伺服器公告】城鎮聊天輸入「公告」可隨時重看本公告。",
-        "成長加速：先輸入「参加成长加速」報名，再輸入兩次「转换成长加速」確認轉換（60 秒內第二次生效，滿級前無法轉回劇情）。",
-        "成長加速：等級禮包到級自動寄郵箱；95-99 級指引門點不動時，城鎮聊天輸入「前往指引」直達入口。",
-        "決鬥任務：鷹吉/風鈴在本版不會顯示不用找人。廣場或決鬥大廳普通聊天輸入「鷹吉請教」或「決鬥請教」完成會面（繁簡都認）。",
-        "決鬥任務：愛莎旁輸入「決鬥接取/決鬥挑戰/決鬥交付」，修煉、進階、勇士、單挑、擂台、配合、個人同理（名稱加接取/挑戰/交付）。",
-        "決鬥任務：愛莎旁輸入「爱莎指引」看全部決鬥任務說明；勝點/段位達標的任務也可直接在任務面板交付。",
-        "公會：城鎮聊天輸入「公会帮助」看公會指令；新角色創建即自動加入滿級公會。",
-        "冒險團成長膠囊：1-99 級角色城鎮聊天輸入「領取成長膠囊」領取（原生按鈕灰掉/名望不足時用此指令，充能不丟）。",
+        "【服务器公告】城镇聊天输入「公告」可随时重看本公告。",
+        "成长加速：先输入「参加成长加速」报名，再输入两次「转换成长加速」确认转换（60 秒内第二次生效，满级前无法转回剧情）。",
+        "成长加速：等级礼包到级自动寄邮箱；95-99 级指引门点不动时，城镇聊天输入「前往指引」直达入口。",
+        "决斗任务：鹰吉/风铃在本版不会显示不用找人。广场或决斗大厅普通聊天输入「鹰吉请教」或「决斗请教」完成会面（繁简都认）。",
+        "决斗任务：爱莎旁输入「决斗接取/决斗挑战/决斗交付」，修炼、进阶、勇士、单挑、擂台、配合、个人同理（名称加接取/挑战/交付）。",
+        "决斗任务：爱莎旁输入「爱莎指引」看全部决斗任务说明；胜点/段位达标的任务也可直接在任务面板交付。",
+        "公会：城镇聊天输入「公会帮助」看公会指令；新角色创建即自动加入满级公会。",
+        "冒险团成长胶囊：1-99 级角色城镇聊天输入「领取成长胶囊」领取（原生按钮灰掉/名望不足时用此指令，充能不丢）。",
     };
 
     internal static string[] NormalizeAnnouncementLines(string[]? lines) =>
@@ -62,7 +62,7 @@ public sealed partial class GameServer
         s.AnnouncementShownCharacter = s.Selected.Id;
         foreach (string line in lines)
             await ActivityTextAsync(stream, s, line);
-        await ActivityTextAsync(stream, s, "公告 · 以上指令在城鎮普通聊天輸入即可，輸入「公告」隨時重看。", shortNotice: true);
+        await ActivityTextAsync(stream, s, "公告 · 以上指令在城镇普通聊天输入即可，输入「公告」随时重看。", shortNotice: true);
         _log.Write($"DIAG announcement char={s.Selected.Id} lines={lines.Length} force={force}");
     }
 
@@ -72,7 +72,7 @@ public sealed partial class GameServer
             !CurrentPlayer(s) || DuelChannel(s)) return false;
         int at = 7;
         if (!NativeSocialText.Read(body, ref at, 8, out string text) || at != body.Length ||
-            text is not ("公告" or "公告框" or "查看公告" or "服务器公告" or "伺服器公告" or "指令" or "指令帮助" or "指令說明"))
+            text is not ("公告" or "公告框" or "查看公告" or "服务器公告" or "指令" or "指令帮助" or "指令说明"))
             return false;
         await PublishAnnouncementAsync(stream, s, force: true);
         return true;
@@ -85,8 +85,8 @@ public sealed partial class GameServer
             if (!ok) throw new InvalidDataException("announcement-selftest " + name);
         }
         Assert(DefaultAnnouncementLines.Any(l => l.Contains("转换成长加速")), "growth-command");
-        Assert(DefaultAnnouncementLines.Any(l => l.Contains("鷹吉請教")), "duel-meet");
-        Assert(DefaultAnnouncementLines.Any(l => l.Contains("決鬥交付")), "duel-deliver");
+        Assert(DefaultAnnouncementLines.Any(l => l.Contains("鹰吉请教")), "duel-meet");
+        Assert(DefaultAnnouncementLines.Any(l => l.Contains("决斗交付")), "duel-deliver");
         Assert(!DefaultAnnouncementLines.Any(l => l.Contains("105武器盒")), "no-sanctuary-weapon-box");
         Assert(NormalizeAnnouncementLines(new[] { "  一  ", "", "二" }).SequenceEqual(new[] { "一", "二" }), "normalize");
         Assert(NormalizeAnnouncementLines(Enumerable.Range(0, 20).Select(i => "行" + i).ToArray()).Length == 12, "cap-lines");

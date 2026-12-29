@@ -18,12 +18,12 @@ public sealed partial class GameServer {
  // Task A moved 400001083 to (360,330) to fix overlap with 400001082 at (115,341), so gate on the room like AtBhan/AtInn.
  private static bool AtDanaMissionSpeaker(GameSession s) =>
     s.Phase=="Town" && WeekDungeonInnLocation(s.Town,s.Area);
- // 米內特在暗黑城主線中途換位置:任務3268在阿法利亞(41,1)見NPC556,
- // 3266/3276在暗黑城廣場(42,0)見NPC560,PVF visibility依任務狀態
- // 隱藏舊錨點顯示新錨點。客戶端引導與顯示若與服務端單一門檻錯位,
- // 玩家點得到人卻被靜默拒絕,表現為「NPC移到別處無法完成」。兩個
- // 錨點都是她本人,已接任務在任一處點擊都放行(同3159/3427雙錨點
- // 先例),劇情順序仍由接取/前置把關。
+ // 米内特在暗黑城主线中途换位置:任务3268在阿法利亚(41,1)见NPC556,
+ // 3266/3276在暗黑城广场(42,0)见NPC560,PVF visibility依任务状态
+ // 隐藏旧锚点显示新锚点。客户端引导与显示若与服务端单一门槛错位,
+ // 玩家点得到人却被静默拒绝,表现为「NPC移到别处无法完成」。两个
+ // 锚点都是她本人,已接任务在任一处点击都放行(同3159/3427双锚点
+ // 先例),剧情顺序仍由接取/前置把关。
  internal static bool MinetteMeetPlace(uint quest,uint town,uint area)=>
   quest is 3266 or 3268 or 3276 && (town,area) is (41,1) or (42,0);
  private async Task<bool> TryDanaMissionAsync(Stream stream,GameSession s,string remote,byte[] body){
@@ -61,7 +61,7 @@ public sealed partial class GameServer {
   return true;
  }
 
- // 異次元遺跡（107）的出口若沿用來源城鎮，按 [exit town] 送回賽麗亞旅館。只補出口，不改進入條件。
+ // 异次元遗迹（107）的出口若沿用来源城镇，按 [exit town] 送回赛丽亚旅馆。只补出口，不改进入条件。
  private async Task<bool> LeaveWeekDungeonAsync(Stream stream,GameSession s,byte[] body){
   if(s.Town!=107 || s.Phase!="Town" || !CurrentPlayer(s) || body.Length<20 ||
      BitConverter.ToUInt32(body,0)!=107 || BitConverter.ToUInt32(body,16)!=400001081)return false;
@@ -302,7 +302,7 @@ public sealed partial class GameServer {
   var row=NpcQuestSession(s,quest)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");
    if(quest is 3266 or 3268 or 3276 && CurrentPlayer(s))
-    await ActivityFeedbackAsync(stream,s,"米內特 · 她在阿法利亞或暗黑城廣場,到她身邊再點一次任務即可完成。");
+    await ActivityFeedbackAsync(stream,s,"米内特 · 她在阿法利亚或暗黑城广场,到她身边再点一次任务即可完成。");
    if(Sanctuary.Quest(quest)&&Sanctuary.Closed(Activities)&&CurrentPlayer(s))
     await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,NpcQuests.Remaining(row,quest));

@@ -180,12 +180,12 @@ public sealed partial class GameServer
         return b.ToArray();
     }
 
-    // C707 是通用 NPC 商店限購查詢（body=U32 NPC id），不是時空石專屬：
-    // 客戶端點 NPC 先發 C707 等 ACK 才開選單/商店。此前非時空石 NPC 一律
-    // 落 unknown 無回覆，緹娜（2514 可見後）及熊貓/袖珍罐/像素/飛空艇/
-    // 騎士/巴恩/探險迷妹/長老等有限購商店的 NPC 點了都沒選單。
-    // ACK707 四組：角色買/角色賣/帳號買/帳號賣，每組 U32 筆數+(物品,已購)。
-    // 本服限購皆帳號級（Festival），故只填第三組；購買端仍各自驗上限。
+    // C707 是通用 NPC 商店限购查询（body=U32 NPC id），不是时空石专属：
+    // 客户端点 NPC 先发 C707 等 ACK 才开菜单/商店。此前非时空石 NPC 一律
+    // 落 unknown 无回复，缇娜（2514 可见后）及熊猫/袖珍罐/像素/飞空艇/
+    // 骑士/巴恩/探险迷妹/长老等有限购商店的 NPC 点了都没菜单。
+    // ACK707 四组：角色买/角色卖/账号买/账号卖，每组 U32 笔数+(物品,已购)。
+    // 本服限购皆账号级（Festival），故只填第三组；购买端仍各自验上限。
     internal static byte[] NpcShopCounts707(IReadOnlyList<(uint Item,int Quantity)> rows)
     {
         var b=new List<byte>{1};
@@ -199,7 +199,7 @@ public sealed partial class GameServer
 
     private static byte[] ShopLimitCounts707(Festival festival,int day)
     {
-        // Period 三種值域互不重疊：活動期=0、日=FestivalDay、週=(day-3)/7。
+        // Period 三种值域互不重叠：活动期=0、日=FestivalDay、周=(day-3)/7。
         int week=(day-3)/7;
         var counts=new Dictionary<uint,int>();
         void Add(Dictionary<uint,ShopCount> source)

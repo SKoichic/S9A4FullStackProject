@@ -28,7 +28,7 @@ public static partial class DungeonRewards
         (3052, 20000), (3053, 20000),
     ];
 
-    // 劇情掉落 stack 表的品級欄，供自動拾取判材料品級；不在表回 -1。
+    // 剧情掉落 stack 表的品级栏，供自动拾取判材料品级；不在表回 -1。
     private static readonly Lazy<Dictionary<long,int>> StackRarities = new(() =>
         Story.Value.Stacks.GroupBy(r => (long)r[0])
             .ToDictionary(g => g.Key, g => g.Max(r => r[2])));

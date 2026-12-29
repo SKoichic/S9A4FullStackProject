@@ -172,7 +172,7 @@ public static partial class ExpansionCatalog
         if (action.Contains("upgrade inventory", StringComparison.OrdinalIgnoreCase) || name.Contains("物品栏扩展券", StringComparison.Ordinal))
             kind = ExpansionKind.Inventory;
         else if (action.Contains("upgrade cargo", StringComparison.OrdinalIgnoreCase) ||
-                 ((name.Contains("金库升级工具") || name.Contains("金库扩展券")) && !name.Contains("帐号") && !name.Contains("账号")))
+                 ((name.Contains("金库升级工具") || name.Contains("金库扩展券")) && !name.Contains("账号") && !name.Contains("账号")))
             kind = ExpansionKind.Cargo;
         else if (action.Contains("avatar inventory expansion", StringComparison.OrdinalIgnoreCase) || name.StartsWith("装扮栏扩展券", StringComparison.Ordinal))
             kind = ExpansionKind.Avatar;

@@ -76,8 +76,8 @@ public sealed partial class GameServer
         await ActivityFeedbackAsync(stream,s,$"凝视之光 +{GuidanceItems.Charge(item)}，当前 {CharStore.WatcherGauge(result)} / {CharStore.WatcherCap}。可在终末的引导选图时查看。");
     }
 
-    // 凝視禮盒右鍵走 C507 action=294（body 19B同故事簿格式，參數段為0）。
-    // 此前507只認130/119/122/139，294落badbody無回覆，禮盒全部用不了。
+    // 凝视礼盒右键走 C507 action=294（body 19B同故事簿格式，参数段为0）。
+    // 此前507只认130/119/122/139，294落badbody无回复，礼盒全部用不了。
     internal static bool TryParseWatcherBoxAction(byte[] body,out ushort slot)
     {
         slot=0;

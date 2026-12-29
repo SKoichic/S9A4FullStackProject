@@ -7,14 +7,14 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // CN100 原生 [special passive object item] 材料表（對照 110cn PR117 邏輯移植）：
-    // DGN 表 index0 綁定地圖 [special passive object] 的無條件 [item] 宣告。
-    // 下表為 1.1 已按 100 PVF 實際放置整理的 (副本,地圖,物件碼)->數量；
-    // 只看該房間實際放置的物件。70/311 等其餘原生表副本因放置序號/數量
-    // 需 PVF 萃取（伺服器 PVF 封裝金鑰與 110cn 附帶不匹配）尚未納入。
-    // 發放沿用 100 版既有直接入包+收據核銷（非 PR117 的 N29 extra 地面掉落，
-    // 因 extra item 需物件在地圖中的序號，無 PVF 數據不可猜）；組隊時 C39
-    // 已由 RouteOrdinaryPartyAsync 扇出到每位隊員，各自計數/抽取/收據。
+    // CN100 原生 [special passive object item] 材料表（对照 110cn PR117 逻辑移植）：
+    // DGN 表 index0 绑定地图 [special passive object] 的无条件 [item] 宣告。
+    // 下表为 1.1 已按 100 PVF 实际放置整理的 (副本,地图,物件码)->数量；
+    // 只看该房间实际放置的物件。70/311 等其余原生表副本因放置序号/数量
+    // 需 PVF 萃取（服务器 PVF 封装金钥与 110cn 附带不匹配）尚未纳入。
+    // 发放沿用 100 版既有直接入包+收据核销（非 PR117 的 N29 extra 地面掉落，
+    // 因 extra item 需物件在地图中的序号，无 PVF 数据不可猜）；组队时 C39
+    // 已由 RouteOrdinaryPartyAsync 扇出到每位队员，各自计数/抽取/收据。
     private static int PowerObjectCount(uint dungeon, uint map, uint code) => (dungeon, map, code) switch
     {
         (101, 42106, 11230) => 4,
@@ -53,7 +53,7 @@ public sealed partial class GameServer
         _ => 0
     };
 
-    // [special passive object item] 0 -1 1，原版每萬份權重。未命中也消耗物件。
+    // [special passive object item] 0 -1 1，原版每万份权重。未命中也消耗物件。
     internal static (int Item, int Weight) PowerObjectReward(uint dungeon) =>
         dungeon <= 104 ? (3341, 1500) : (10099829, 2600);
 
@@ -82,8 +82,8 @@ public sealed partial class GameServer
             s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
             s.Selected is not {} before) return true;
 
-        // 同類物件共用報告編號。沿用本次入場計數，回房不還次數；
-        // 同一報告 stamp 重放不重複消耗/抽取（重連/重送防重複）。
+        // 同类物件共用报告编号。沿用本次入场计数，回房不还次数；
+        // 同一报告 stamp 重放不重复消耗/抽取（重连/重送防重复）。
         ushort stamp = body.Length >= 41 ? BitConverter.ToUInt16(body, 39) : (ushort)0;
         int used = ConsumePowerObject(s.DestroyedQuestObjects, s.PowerObjectStamps,
             s.MapId, code, stamp, total);
@@ -92,13 +92,13 @@ public sealed partial class GameServer
         var (item, weight) = PowerObjectReward(s.DungeonId);
         if (Random.Shared.Next(10000) >= weight) return true;
 
-        // 物件編號可超過 16 位，不能冒充怪物發 N38。按現有場景物件方式入包並通知。
-        // 收據綁入場時間+地圖+物件+序號，C43/重連重送都不能重複領取。
+        // 物件编号可超过 16 位，不能冒充怪物发 N38。按现有场景物件方式入包并通知。
+        // 收据绑入场时间+地图+物件+序号，C43/重连重送都不能重复领取。
         string receipt = $"power:{s.DungeonEnteredAt.UtcTicks}:{s.MapId}:{code}:{used}";
         var saved = _store.GrantDungeonLoot(before, receipt, [(item, 1)]);
         if (saved == null)
         {
-            await ActivityFeedbackAsync(stream, s, "材料未能放入，請檢查材料欄剩餘空間。");
+            await ActivityFeedbackAsync(stream, s, "材料未能放入，请检查材料栏剩余空间。");
             return true;
         }
         ApplyTicketRow(s, saved);
@@ -111,7 +111,7 @@ public sealed partial class GameServer
     {
         int failed = 0;
         void Check(string name, bool ok) { if (!ok) failed++; }
-        // 已整理放置表：發電站/格藍迪 101-104、190-195 有表，其餘無表不發。
+        // 已整理放置表：发电站/格蓝迪 101-104、190-195 有表，其余无表不发。
         Check("grandine", PowerObjectCount(104, 42006, 10673) == 6);
         Check("power101", PowerObjectCount(101, 42106, 11230) == 4);
         Check("harlem190", PowerObjectCount(190, 58490, 68001) == 3);

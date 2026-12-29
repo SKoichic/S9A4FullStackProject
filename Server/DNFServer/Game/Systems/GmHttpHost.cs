@@ -13,15 +13,15 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// GM 熱更新通道（Linux/雲端）：Windows 版 GM 走命名管道（GmPipeHost，
-// Linux 被跳過），雲端工作台是獨立進程，過去只能停服改存檔文件。
-// 這裡在遊戲服進程內開一個只綁 loopback 的 HTTP 通道，複用同一套
-// GmApplication.Dispatch：寫入在記憶體中應用、走正常持久化路徑，
-// 在線城鎮角色即時下發刷新，離線角色改存檔數據，玩家不斷線。
-// 鑑權：state/gm-token 本機 token 文件（0600，不入庫），工作台從同一
-// 文件讀取並以 Authorization: Bearer 帶上；無 token 一律拒絕。
-// 端口 DNF_GM_HTTP_PORT 覆寫，預設 18082（工作台 18081 的隔壁）。
-// Windows 單機版已有命名管道，預設不開此通道（DNF_GM_HTTP=1 可強制開）。
+// GM 热更新通道（Linux/云端）：Windows 版 GM 走命名管道（GmPipeHost，
+// Linux 被跳过），云端工作台是独立进程，过去只能停服改存档文件。
+// 这里在游戏服进程内开一个只绑 loopback 的 HTTP 通道，复用同一套
+// GmApplication.Dispatch：写入在内存中应用、走正常持久化路径，
+// 在线城镇角色即时下发刷新，离线角色改存档数据，玩家不断线。
+// 鉴权：state/gm-token 本机 token 文件（0600，不入库），工作台从同一
+// 文件读取并以 Authorization: Bearer 带上；无 token 一律拒绝。
+// 端口 DNF_GM_HTTP_PORT 覆写，预设 18082（工作台 18081 的隔壁）。
+// Windows 单机版已有命名管道，预设不开此通道（DNF_GM_HTTP=1 可强制开）。
 public sealed class GmHttpHost
 {
     public static readonly int Port =
@@ -53,8 +53,8 @@ public sealed class GmHttpHost
 
     public string TokenPath => Path.Combine(_root, "state", "gm-token");
 
-    // 讀或生成 token。生成時寫入 0600 文件；已存在則收緊權限。
-    // token 本身永不寫進日誌。
+    // 读或生成 token。生成时写入 0600 文件；已存在则收紧权限。
+    // token 本身永不写进日志。
     private string LoadOrCreateToken()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(TokenPath)!);
@@ -81,15 +81,15 @@ public sealed class GmHttpHost
     {
         if (OperatingSystem.IsWindows()) return;
         try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
-        catch { /* 權限收緊失敗不擋啟動，loopback+token 仍是主防線 */ }
+        catch { /* 权限收紧失败不挡启动，loopback+token 仍是主防线 */ }
     }
 
-    // 同步綁定：綁不上就讓啟動流程知道（工作台會回退停服寫入並提示）。
+    // 同步绑定：绑不上就让启动流程知道（工作台会回退停服写入并提示）。
     public Task RunAsync(CancellationToken ct)
     {
         _token = LoadOrCreateToken();
-        // 注意：雲端補丁會把 Program.cs 的 loopback TcpListener 改成 Any，
-        // 本文件不在補丁範圍，且這裡明確只綁 IPAddress.Loopback。
+        // 注意：云端补丁会把 Program.cs 的 loopback TcpListener 改成 Any，
+        // 本文件不在补丁范围，且这里明确只绑 IPAddress.Loopback。
         _listener = new TcpListener(IPAddress.Loopback, Port);
         _listener.Start();
         _log.Write($"gm-http listening 127.0.0.1:{Port} (loopback, token auth)");
@@ -172,8 +172,8 @@ public sealed class GmHttpHost
                         deadline.Token);
                     return;
                 }
-                // 與命名管道同一條派發路徑；solo-profile-login 是本機
-                // 存檔驗證專用，永不經 HTTP 通道派發。
+                // 与命名管道同一条派发路径；solo-profile-login 是本机
+                // 存档验证专用，永不经 HTTP 通道派发。
                 if (operation == "solo-profile-login")
                 {
                     await WriteJsonAsync(stream, 403,

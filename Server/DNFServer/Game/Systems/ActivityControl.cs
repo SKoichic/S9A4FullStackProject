@@ -115,7 +115,7 @@ public sealed partial class ActivityControl
     //   462  (0x1CE) = 希洛克攻坚战 (ch_type=67)
     //   482  (0x1E2) = 混沌之奥兹玛 (ch_type=76)
     //   2449 (0x991) = 超时空漩涡   (ch_type=45)
-    // 2514 緹娜NPC可見事件：常開下發，否則旅館找不到緹娜。
+    // 2514 缇娜NPC可见事件：常开下发，否则旅馆找不到缇娜。
     private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449, 2514 };
 
     // GM 的总开关和各项开关共同决定是否开放。旧活动起日只用于轮换与局标识。
@@ -162,11 +162,11 @@ public sealed partial class ActivityControl
         return true;
     }
 
-    // 服務端有實裝（窗口數據/計數/領取）的活動編號全集，含下發別名
-    // 312/322/4179 與常開團本。GM 清單裡若有表外編號（例如舊版
-    // 「回歸勇士送好禮」這類本版未實裝活動），客戶端只會按 PVF 開出
-    // 使命名稱 Static Text、進度全 0 的空窗口，故一律不下發入口；
-    // 開關本身保留在存檔，實裝後把編號加進本表即可開放。
+    // 服务端有实装（窗口数据/计数/领取）的活动编号全集，含下发别名
+    // 312/322/4179 与常开团本。GM 清单里若有表外编号（例如旧版
+    // 「回归勇士送好礼」这类本版未实装活动），客户端只会按 PVF 开出
+    // 使命名称 Static Text、进度全 0 的空窗口，故一律不下发入口；
+    // 开关本身保留在存档，实装后把编号加进本表即可开放。
     private static readonly HashSet<ushort> ImplementedEventIds = new()
     {
         143,312,313,320,322,368,389,414,427,462,482,601,615,851,2107,
@@ -267,8 +267,8 @@ public sealed partial class ActivityControl
         // explicit switch as both quests, independently of the raid channels.
         return activeEvents.Concat(new ushort[]{2378}).Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
     }
-    // 官方抓包 108 長記錄（活動日曆條目）：短記錄只影響開關判定，不生成
-    // 日曆/HUD 入口。字符串長度為 GBK 字節數，逐條原樣保留，勿手改。
+    // 官方抓包 108 长记录（活动日历条目）：短记录只影响开关判定，不生成
+    // 日历/HUD 入口。字符串长度为 GBK 字节数，逐条原样保留，勿手改。
     private static readonly Dictionary<ushort, byte[]> OfficialFullRecords = new()
     {
         [2615] = Convert.FromHexString("370A01000000000000000000000001020408000000C3BFD6DCC8CECEF108000000C3BFD6DCC8CECEF100000000809D0D6BFF7B366B0000000024000000CDEAB3C9C3BFD6DCCEAFCDD0BBF1C8A1BBFDB7D6A3ACC1ECC8A1BDD7B6CEBDB1C0F8A1A300"),

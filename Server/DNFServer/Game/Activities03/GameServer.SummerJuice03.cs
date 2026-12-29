@@ -70,9 +70,9 @@ public sealed partial class GameServer
         }
         return true;
     }
-    // 雲端部署下啟動器按本地 activities.json 安裝果汁機 NPC/窗口，服務端開了
-    // 2347 客戶端也可能沒有機器入口。城鎮聊天指令走同一套扣料/郵件邏輯，
-    // 不發原生窗口回執，避免沒開窗的客戶端收到陌生 680 包。
+    // 云端部署下启动器按本地 activities.json 安装果汁机 NPC/窗口，服务端开了
+    // 2347 客户端也可能没有机器入口。城镇聊天指令走同一套扣料/邮件逻辑，
+    // 不发原生窗口回执，避免没开窗的客户端收到陌生 680 包。
     private async Task<bool> TrySummerJuiceChatAsync(Stream stream,GameSession s,byte[] body)
     {
         if (body.Length<12 || body[0] is not (2 or 3) || s.Phase!="Town" || !CurrentPlayer(s)) return false;

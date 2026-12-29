@@ -31,7 +31,7 @@ public sealed partial class CharStore
         reason="本版尚未接入这个礼盒的活动来源。";
         int amount = GuidanceItems.Charge(item);
         if (amount<=0) return null;
-        // 凝視禮盒常開：不綁活動開關，城鎮內即可使用（上限/冷卻/鎖格仍驗）。
+        // 凝视礼盒常开：不绑活动开关，城镇内即可使用（上限/冷却/锁格仍验）。
         reason="请检查礼盒所在的格子和道具锁。";
         if (slot < 3 || !AllowedBagPosition(row,item,slot)) return null;
         var inv = GetInventory(row);

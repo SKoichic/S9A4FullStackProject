@@ -99,14 +99,14 @@ public sealed partial class GameServer
             !run.Active(s) || QuestObjects.IsObjectReport(body)) return;
 
         uint actor=BitConverter.ToUInt32(body,0);
-        // 不回 N38 客戶端不移除屍體（白影）且重送。重複/召喚物/未知 actor
-        // 只回空死亡確認，不進擊殺結算（通關判定仍只認房間 BOSS 清單）。
+        // 不回 N38 客户端不移除尸体（白影）且重送。重复/召唤物/未知 actor
+        // 只回空死亡确认，不进击杀结算（通关判定仍只认房间 BOSS 清单）。
         async Task Echo38() => await SendAsync(stream,s,0,38,
             Packets.GroundDeath((ushort)actor,0,[]),"dazzlement-death-replay38");
         if(actor>ushort.MaxValue) return;
-        // actor 在房間怪表即認死亡：原 [37]/物件報告守衛會誤殺部分
-        // 怪的死亡報告（實測 7 隻只認 4 隻，清房判定永遠不滿，
-        // C45 過不了下一張）。物件報告的 actor 是物件代碼，不在表內。
+        // actor 在房间怪表即认死亡：原 [37]/物件报告守卫会误杀部分
+        // 怪的死亡报告（实测 7 只只认 4 只，清房判定永远不满，
+        // C45 过不了下一张）。物件报告的 actor 是物件代码，不在表内。
         if(!run.Active(s) ||
             !Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor))
         {

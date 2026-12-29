@@ -7,8 +7,8 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // 裝扮預設櫥窗擴展券。櫥窗數量與預設內容的封包尚未確認，先明確拒絕並保留道具，
-    // 同時記下請求內容。不得以扣一張券代替真正的解鎖。
+    // 装扮预设橱窗扩展券。橱窗数量与预设内容的数据包尚未确认，先明确拒绝并保留道具，
+    // 同时记下请求内容。不得以扣一张券代替真正的解锁。
     internal const long WardrobeWindowTicket = 490704493;
 
     private async Task RefuseWardrobeTicketAsync(Stream stream, GameSession s, ushort slot, byte[] body)
@@ -18,8 +18,8 @@ public sealed partial class GameServer
         await ActivityFeedbackAsync(stream, s, "装扮预设橱窗 · 该功能尚未开放，扩展券已保留。");
     }
 
-    // 2026-12-27 實測：客戶端右鍵使用走 C507，動作 220，其餘欄位皆為 0。
-    // 之前落入 ticket507-badbody，沒有任何回覆。
+    // 2026-12-27 实测：客户端右键使用走 C507，动作 220，其余栏位皆为 0。
+    // 之前落入 ticket507-badbody，没有任何回复。
     private async Task<bool> RefuseWardrobeActionAsync(Stream stream, GameSession s, byte[] body)
     {
         const uint action = 220;
@@ -32,8 +32,8 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 2026-12-27 下架：商城商品 105511 與探險記 60 級獎勵皆已移除。
-    // 客戶端商城頁面來自 PVF，仍會顯示該商品，在此說明並且不扣點券。
+    // 2026-12-27 下架：商城商品 105511 与探险记 60 级奖励皆已移除。
+    // 客户端商城页面来自 PVF，仍会显示该商品，在此说明并且不扣点券。
     private const uint WardrobeWindowSale = 105511;
 
     private async Task<bool> RefuseWardrobeSaleAsync(Stream stream, GameSession s, byte[] body)
@@ -48,14 +48,14 @@ public sealed partial class GameServer
         return true;
     }
 
-    // C1586 [U8 預設序號]：套用裝扮預設。回包格式未確認，只提示，不送猜測的 ACK。
+    // C1586 [U8 预设序号]：套用装扮预设。回包格式未确认，只提示，不送猜测的 ACK。
     private async Task RefuseWardrobePresetAsync(Stream stream, GameSession s, byte[] body)
     {
         _log.Write($"DIAG wardrobe-preset1586 char={s.Selected?.Id} body={Convert.ToHexString(body)}");
         if (s.Selected != null) await ActivityFeedbackAsync(stream, s, "装扮预设 · 该功能尚未开放。");
     }
 
-    // 只在城鎮、持有該券且請求很短時記下未知請求的內容，用來找出開窗與切換預設的封包。
+    // 只在城镇、持有该券且请求很短时记下未知请求的内容，用来找出开窗与切换预设的数据包。
     private static bool HoldsWardrobeTicket(GameSession s, byte[] body) =>
         body.Length <= 64 && s.Phase == "Town" && s.Selected != null &&
         CharStore.GetInventory(s.Selected).Any(i => i.ItemId == WardrobeWindowTicket);

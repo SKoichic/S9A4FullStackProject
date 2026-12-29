@@ -2,10 +2,10 @@ using System;using System.IO;using System.Linq;using System.Collections.Generic;
 namespace FreshRoot;
 public static class AccountCargoPolicy {
  private static readonly Lazy<Dictionary<long,string>> Attach=new(()=>{using var f=typeof(AccountCargoPolicy).Assembly.GetManifestResourceStream("FreshRoot.account-cargo-policy.json.gz");using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Dictionary<long,string>>(z);});
- // [free]=自由交易（經典材料全屬此類：无尽的永恒3332/印章3050-3053/
- // 诞生之芽10161610，2026-12-25 實證漏列此類導致紫材料/印章存不進
- // 帳號倉庫，與自動拾取無關、物品實例無綁定污染，修白名單即既有
- // 物品可直接存入，免遷移）。
+ // [free]=自由交易（经典材料全属此类：无尽的永恒3332/印章3050-3053/
+ // 诞生之芽10161610，2026-12-25 实证漏列此类导致紫材料/印章存不进
+ // 账号仓库，与自动拾取无关、物品实例无绑定污染，修白名单即既有
+ // 物品可直接存入，免迁移）。
  public static bool Allows(long item,bool unsealed){if(item==GiftCatalog.PureBloodAura||PrivilegeRentals.Contains(item))return false;var attach=Attach.Value.GetValueOrDefault(item) ?? ModCatalog.Data.Binding.GetValueOrDefault(item);return attach is "[free]" or "[trade]" or "[account]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
  // Player trade: [free]/[trade] always, sealed gear while still
  // sealed; [account]/[character] bound and rentals never. Items
@@ -81,9 +81,9 @@ public sealed partial class CharStore {
   var virtualRow=AccountCargoVirtual(expected,snapshot);var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,0);
   return FinishAccountCargoPlan(expected,snapshot,plan);
  }
- // C307 存金幣 / C308 取金幣（110cn 協議索引：4B U32 金額，ACK=[1]+U32
- // 金額由客戶端增減身上金幣）。此前未實作，客戶端送 307 無回覆，
- // 金錢存不進帳號倉庫（2026-12-25 日誌 unknown opcode=307）。
+ // C307 存金币 / C308 取金币（110cn 协议索引：4B U32 金额，ACK=[1]+U32
+ // 金额由客户端增减身上金币）。此前未实作，客户端送 307 无回复，
+ // 金钱存不进账号仓库（2026-12-25 日志 unknown opcode=307）。
  public static (int Carried,long Cargo)? PlanAccountCargoGold(int carried,long cargo,int capacity,bool deposit,uint amount){
   if(capacity<=0||amount==0||amount>int.MaxValue)return null;
   if(deposit)return amount>carried||cargo+amount>int.MaxValue?null:(carried-(int)amount,cargo+amount);
@@ -139,11 +139,11 @@ public sealed partial class CharStore {
  }
 }
 public static partial class Packets {
- // 租賃裝備（網咖史詩/武器、優享主套/增益套）物品行 +56 客戶端按
- // 「剩餘秒數」讀（對照 95JP 租賃投影：+0x38 為剩余秒，存檔保留 Unix
- // 截止）；此前寫 Unix 時間戳，客戶端以 now+剩餘換算溢出判過期，
- // 整套標紅、屬性與套裝效果不適用（2026-12-25 鮮紅血紋 2/3/5 件綠字
- // 未亮實證）。非租賃限時裝（試用/成長型）維持 Unix 到期。
+ // 租赁装备（网咖史诗/武器、优享主套/增益套）物品行 +56 客户端按
+ // 「剩余秒数」读（对照 95JP 租赁投影：+0x38 为剩余秒，存档保留 Unix
+ // 截止）；此前写 Unix 时间戳，客户端以 now+剩余换算溢出判过期，
+ // 整套标红、属性与套装效果不适用（2026-12-25 鲜红血纹 2/3/5 件绿字
+ // 未亮实证）。非租赁限时装（试用/成长型）维持 Unix 到期。
  internal static uint ExpiryProjection(long item,CharStore.CraftState state,long now)
  {
   bool rental=PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item) ||

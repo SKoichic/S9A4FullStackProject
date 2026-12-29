@@ -458,6 +458,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - `ClientPatchs/Mods/BuiltInRepairs.zip`、`Tools/EmbeddedResources/CN100.Repairs.zip`、`CN100.Items.gz`、`CN100.ModRuntime.zip` 对齐 1.3 公开版（16,144 条修复、35 个变体目录、945 条变体文件、295,324 条物品索引）；`PrepareEmbeddedResources.ps1` 只从固定侧图条目读取。制作期 `PvfMerge`/`ItemCatalog` 增加 `GmMergedItemFields`、纯文字引用、回放等适配，但外部 PVF-Utility 未在本机执行，未读取私有 PVF。
 - 跨端边界：GM 页面现在要求 `status.directGifts=true`，旧服务端会被拒绝而非静默寄信；`ExtraRosterSlots` 校验与活动 2646 开关需要 S2/S4 的存档和活动模型配套，现阶段只完成客户端/启动器侧。
 - 验证：`pwsh -NoProfile -File .\build.ps1 -项目 启动器`、`-项目 全部` 通过；[MOD 测试](../../Tools/BuildScripts/TestLauncherMods.ps1) 通过（84 个修复分组、295,324 条物品目录、合成 1.4 REP 的路径、CRC、越界拒绝、每周任务变体）；更新 JS 执行 `node --check`，PowerShell 脚本经解析检查。
+- 启动器校验修正（2026-12-29）：客户端 `Script.pvf` 允许被外部替换，启动核对不再按清单摘要拦截；切换以磁盘当前 PVF 作为换出版本，失败事务恢复时保留外部 `Script.pvf` 并回滚已换入的其他文件；典藏选项不再要求先启用典藏 MOD，界面与后端同步放开。`-项目 启动器` 构建通过，隔离回归 `launcher-pvf-regression` 通过，已更新验收运行目录的 `服务端/100CN典藏启动器`，未提交 Git。
 
 #### C3 原生插件宿主、镜头修复与版本识别（已完成代码验证）
 

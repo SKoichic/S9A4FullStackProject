@@ -13,7 +13,7 @@ internal static class CombatDeathFrame
     internal static bool ActorFlag(byte[] body) =>
         body.Length >= 38 && body[37 + DetailBytes(body)] == 0;
 
-    // 實測有怪物的旗標位為 1（擊殺方式不同），只擋明確的物件或殘缺回報。
+    // 实测有怪物的旗标位为 1（击杀方式不同），只挡明确的物件或残缺回报。
     internal static bool LivingActor(byte[] body) =>
         body.Length >= 38 && (ActorFlag(body) || body[37] is 0 or 1);
 

@@ -17,9 +17,9 @@ public sealed partial class GameServer
         owner.Id==group.Owner && s.Account==group.Account && owner.AccountId==s.Account &&
         group.Numbers.Length is >=1 and <=3 && group.Numbers.Length==group.Members.Length;
 
-    // 副本內客戶端會把怪物與友軍 APC 的 AI 分給隊伍席位。假人沒有真實客戶端，
-    // 分到的那幾份就沒人執行。普通圖改以單人身分進場，假人只以 N29 友軍出場。
-    // 城鎮隊伍不變。設 DNF_AI_DUNGEON_PARTY=1 可還原舊行為。
+    // 副本内客户端会把怪物与友军 APC 的 AI 分给队伍席位。假人没有真实客户端，
+    // 分到的那几份就没人执行。普通图改以单人身分进场，假人只以 N29 友军出场。
+    // 城镇队伍不变。设 DNF_AI_DUNGEON_PARTY=1 可还原旧行为。
     private static readonly bool CompanionDungeonParty =
         Environment.GetEnvironmentVariable("DNF_AI_DUNGEON_PARTY") == "1";
     private static bool CompanionSoloView(GameSession s) =>
@@ -27,8 +27,8 @@ public sealed partial class GameServer
         s.CompanionTrip is {} trip && trip.Pending is not { NativeElite: true } &&
         s.CompanionVisit is not { NativeElite: true };
 
-    // 先撤隊伍引用，再撤城鎮人物，順序與不支援假人的副本相同。
-    // 伺服器端的編組與席位保留，回城時照常整組重發。
+    // 先撤队伍引用，再撤城镇人物，顺序与不支援假人的副本相同。
+    // 服务器端的编组与席位保留，回城时照常整组重发。
     private async Task HideCompanionPartyAsync(GameSession s,CompanionFormation group)
     {
         if (s.Stream is not {} stream || s.Closing || s.ExitHandled || !CurrentPlayer(s)) return;

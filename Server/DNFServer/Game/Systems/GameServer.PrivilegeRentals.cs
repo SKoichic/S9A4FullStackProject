@@ -39,8 +39,8 @@ public sealed partial class CharStore
             pieces.Select(p=>WornSlotForEquipment(p.Item)).Distinct().Count()!=12 ||
             pieces.Any(p=>!PrivilegeRentals.Contains(p.Item) || WornSlotForEquipment(p.Item) is <11 or 17 or >23))
             return null;
-        // 主套 Lv97、增益套 Lv95，租賃件穿戴免等級門檻（CanPutOn），
-        // Lv95 角色可租主套，不再以等級拒租。
+        // 主套 Lv97、增益套 Lv95，租赁件穿戴免等级门槛（CanPutOn），
+        // Lv95 角色可租主套，不再以等级拒租。
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var worn=GetEquipment(row).ToList();
         var bag=GetInventory(row);

@@ -134,8 +134,8 @@ public sealed partial class CharStore {
       targetSlot=Enumerable.Range(3,6).FirstOrDefault(pos=>!positions.ContainsKey(pos)&&Allowed(pos),-1);
    }
   }
-  // 顯式拖到空位也併入既有同 ID 疊，不另開一疊（2026-12-26
-  // 倉庫同類分開實證）；裝備/單件維持原位。
+  // 显式拖到空位也并入既有同 ID 叠，不另开一叠（2026-12-26
+  // 仓库同类分开实证）；装备/单件维持原位。
   if(!single&&targetSlot!=ushort.MaxValue&&
      !target.Any(i=>i.Slot==targetSlot))
   {

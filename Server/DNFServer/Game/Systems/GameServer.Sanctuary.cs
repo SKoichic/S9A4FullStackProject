@@ -143,9 +143,9 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,$"圣域商店 · {FestivalName(item)} ×{qty} 已放入背包");
     }
 
-    // Lv105史詩武器自選禮盒 (490026346) is [etc] in the client PVF, so
+    // Lv105史诗武器自选礼盒 (490026346) is [etc] in the client PVF, so
     // right-clicking pops no frame and sends nothing. Open it from town
-    // chat instead: 「開105武器盒」 explains, adding 勝負/本源 spends one
+    // chat instead: 「开105武器盒」 explains, adding 胜负/本源 spends one
     // outer box for that nested box through the normal gift transaction
     // (failure keeps the outer box). The nested boxes are real
     // [booster selection] items, so they open by right-click as usual.
@@ -163,14 +163,14 @@ public sealed partial class GameServer
         if(choice==0)
         {
             await ActivityFeedbackAsync(stream,s,held.Length==0
-                ? "聖域降臨 · 背包沒有Lv105史詩武器自選禮盒。"
-                : $"聖域降臨 · 外盒右鍵不會彈框，請城鎮聊天輸入「開105武器盒勝負」換勝負之役子盒，或「開105武器盒本源」換本源武器子盒（持有外盒×{held.Sum(i=>i.Count)}，一次開一個，子盒到手後右鍵選武器）。");
+                ? "圣域降临 · 背包没有Lv105史诗武器自选礼盒。"
+                : $"圣域降临 · 外盒右键不会弹框，请城镇聊天输入「开105武器盒胜负」换胜负之役子盒，或「开105武器盒本源」换本源武器子盒（持有外盒×{held.Sum(i=>i.Count)}，一次开一个，子盒到手后右键选武器）。");
             return true;
         }
         var source=held.OrderBy(i=>i.Slot).FirstOrDefault();
         if(source.ItemId!=490026346)
         {
-            await ActivityFeedbackAsync(stream,s,"聖域降臨 · 背包沒有Lv105史詩武器自選禮盒，未消耗任何物品。");
+            await ActivityFeedbackAsync(stream,s,"圣域降临 · 背包没有Lv105史诗武器自选礼盒，未消耗任何物品。");
             return true;
         }
         _log.Write($"DIAG sanctuary-weapon-box-chat char={selected.Id} slot={source.Slot} choice={choice}");

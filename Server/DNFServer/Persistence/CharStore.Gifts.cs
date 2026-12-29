@@ -254,7 +254,7 @@ public sealed partial class CharStore
             try
             {
                 SaveRosterRow(index, updated);
-                // 回傳同步後（點券/晶體/靈魂鏡像）的存檔列。
+                // 回传同步后（点券/晶体/灵魂镜像）的存档列。
                 return _file.Characters[index];
             }
             catch (Exception)

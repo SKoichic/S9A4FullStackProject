@@ -39,10 +39,10 @@ internal static partial class WeaponRules
 
 public sealed partial class CharStore
 {
-    // 網吧/優享租賃裝備是 Lv97 主套、Lv95 增益套，發給 Lv95 角色穿的；
-    // 2026-12-25 20:22 實證 Lv95 奶神整套 op19 被等級門檻拒（帳號無
-    // type22 契約）。租賃件免等級門檻，職業/技能/槽位門檻照舊；
-    // Buff 換裝登記走同一個 CanPutOn，一併放行。
+    // 网吧/优享租赁装备是 Lv97 主套、Lv95 增益套，发给 Lv95 角色穿的；
+    // 2026-12-25 20:22 实证 Lv95 奶神整套 op19 被等级门槛拒（账号无
+    // type22 契约）。租赁件免等级门槛，职业/技能/槽位门槛照旧；
+    // Buff 换装登记走同一个 CanPutOn，一并放行。
     internal static bool RentalLevelExempt(long item) =>
         PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item);
     internal static bool LevelAllowsWear(long item,int level,int minimum,bool contractActive) =>

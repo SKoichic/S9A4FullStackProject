@@ -21,7 +21,7 @@ public sealed partial class GameServer {
     // 极昼 213 → 214 → 215。53501 退回已加载的 53480 时保留退层标志，
     // 复用原格以保留 scene_53501，避免重新执行开场 213 和清零动作。
     // N29 +2 负责层切换，+13 独立控制是否重建房间。未完成首载仍发全量。
-    // 同一格由劇情層退回底層的任務都有這個問題，清單與 1.2 一致。
+    // 同一格由剧情层退回底层的任务都有这个问题，清单与 1.2 一致。
     bool sceneReturn = packet[2] == 2 && s.ActiveDungeonRoute is {} route &&
         route.Dungeon == s.DungeonId && route.Quest == s.SirocoChainQuest &&
         (route.Quest,s.DungeonId,s.MapId,packet[0],packet[1]) is
@@ -33,11 +33,11 @@ public sealed partial class GameServer {
             (12165,100000006,292106929,4,2) or        // 14042 -> 14046 -> 14047
             (12368,100000497,100001824,3,0);          // 13986 -> 13987
     if (packet[2] != 0 && !sceneReturn) return packet;
-    // 首房一定先載入過底層才會進劇情層。非首房可能先進劇情層，仍須下方 C37 登記。
+    // 首房一定先加载过底层才会进剧情层。非首房可能先进剧情层，仍须下方 C37 登记。
     if (sceneReturn && s.MapId is 53480 or 53530)
     {
-        // 不依賴 LoadedRooms 登記: 首房 C37 時序未登記時完整包會重建房間、
-        // 重跑開場電影 213 無限循環。路由吻合即發 mode2/create0 快取包。
+        // 不依赖 LoadedRooms 登记: 首房 C37 时序未登记时完整包会重建房间、
+        // 重跑开场电影 213 无限循环。路由吻合即发 mode2/create0 缓存包。
         byte[] back = new byte[16];
         Array.Copy(packet, back, 13);
         back[15] = byte.MaxValue;
@@ -55,7 +55,7 @@ public sealed partial class GameServer {
     return revisit;
  }
 
- // 只認已存檔的目標，而且本次入場確實清掉目標房。上次留下的 ready 不能直接開門。
+ // 只认已存档的目标，而且本次入场确实清掉目标房。上次留下的 ready 不能直接开门。
  private static bool ReachedStoryObjective(GameSession s) =>
   s.ActiveDungeonRoute is {} layout && SirocoQuestChain.HasLaterBoss(layout) &&
   layout.Quest==s.SirocoChainQuest && layout.Dungeon==s.DungeonId &&
@@ -65,7 +65,7 @@ public sealed partial class GameServer {
    CharStore.WisdomReady(row,layout.Quest));
 
  internal static bool StoryRoomCleared(GameSession s, uint map) {
-  // 首領死亡後才切到最後的劇情層（3275、3581）。已成立的勝利要保留到該層。
+  // 首领死亡后才切到最后的剧情层（3275、3581）。已成立的胜利要保留到该层。
   if(s.SettlementStarted && s.ActiveDungeonRoute is {} route &&
      route.Quest==s.SirocoChainQuest && route.Dungeon==s.DungeonId &&
      SirocoQuestChain.FinalBossLayer(route,map) && StoryRoomCleared(s,route.Boss))return true;
@@ -148,7 +148,7 @@ public sealed partial class GameServer {
   // A late C35/C623 must actually put this character in the PVF destination.
   if(!SirocoQuestChain.RangeReached(s,pending.Quest))return;
   s.PendingStoryWalk=null;
-  // 冪等: 已 ready 不再重下 561/提示, 避免與 C33 競爭時劇情重入閃退。
+  // 幂等: 已 ready 不再重下 561/提示, 避免与 C33 竞争时剧情重入闪退。
   if(CharStore.WisdomReady(s.Selected,pending.Quest))return;
   var saved=_store.SetWisdomReady(s.Selected,pending.Quest,true);
   if(saved==null){
@@ -161,8 +161,8 @@ public sealed partial class GameServer {
   await ActivityTextAsync(stream,s,"主线 · 已到达任务地点，请按任务栏指引继续。");
  }
 
- // 已 ready 的重複 C33 只回 ACK33: 再 SetWisdomReady+下發 561 會讓
- // 客戶端劇情重入閃退 (2026-12-24 12383, RetryStoryWalk 先下 561 後 C33 再下)。
+ // 已 ready 的重复 C33 只回 ACK33: 再 SetWisdomReady+下发 561 会让
+ // 客户端剧情重入闪退 (2026-12-24 12383, RetryStoryWalk 先下 561 后 C33 再下)。
  internal static bool SirocoRangeDupAckOnly(bool valid,bool accepted,bool alreadyReady)=>
   valid && accepted && alreadyReady;
 
@@ -191,12 +191,12 @@ public sealed partial class GameServer {
  private async Task<bool> HandleSirocoChainMoveAsync(Stream stream,GameSession s,byte[] body){
   var layout=s.ActiveDungeonRoute;if(layout==null||layout.Dungeon!=s.DungeonId)return false;
   if(!CurrentPlayer(s)||s.Phase!="Dungeon"||body.Length is not (64 or 100)||body[10]>1){
-    // 靜默吞包會讓客戶端切換等待不解除; 回失敗清 pending。
+    // 静默吞包会让客户端切换等待不解除; 回失败清 pending。
     _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} phase={s.Phase} len={body.Length}");
     await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
   }
-  // N31 之後遲到或重複的 C45 不能把玩家帶離結算房，否則 C46 對不上、收不到結算。
-  // 保留真正的結尾換層（2843/2863、425/2447）。
+  // N31 之后迟到或重复的 C45 不能把玩家带离结算房，否则 C46 对不上、收不到结算。
+  // 保留真正的结尾换层（2843/2863、425/2447）。
   bool storyWon=layout.Quest>0 && layout.Quest==s.SirocoChainQuest &&
       (s.SettlementStarted||s.SettlementPublished) && IsOrdinaryStory(s) &&
       SirocoQuestChain.IsEndRoom(layout,s.MapId);
@@ -227,7 +227,7 @@ public sealed partial class GameServer {
     _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} to={x},{y}");
     await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
   }
-  // 重複的換層要求會從最後一層繞回戰鬥層（3508）。
+  // 重复的换层要求会从最后一层绕回战斗层（3508）。
   if(storyWon && !SirocoQuestChain.IsEndRoom(layout,target.Id)){
     _log.Write($"DIAG chain-move45-after-win quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} target={target.Id}");
     await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
@@ -281,7 +281,7 @@ public sealed partial class GameServer {
     _log.Write($"DIAG story-door-denied45 char={s.Selected?.Id} dungeon={s.DungeonId} map={s.MapId} target={target.Id} chainQuest={s.SirocoChainQuest} routeQuest={layout.Quest} party={s.PartyId} fanout={s.PartyMoveFanout}");
     await SendAsync(stream,s,1,45,Packets.Fail(20),"story-room-door-denied45");return true;
   }
-  // 任務目標在中途房。只鎖往首領的路，回頭與離開不受影響；隊員跟隨隊長時放行。
+  // 任务目标在中途房。只锁往首领的路，回头与离开不受影响；队员跟随队长时放行。
   if(!s.PartyMoveFanout && SirocoQuestChain.HasLaterBoss(layout) &&
      ((layout.Quest,target.Id) is (3560,92250 or 92249 or 92251) or
        (3649,91938 or 91936 or 91937) or (3753,76649)) &&
@@ -326,7 +326,7 @@ public sealed partial class GameServer {
     await SendAsync(stream,s,1,45,Packets.Fail(20),"watcher-room-denied45");return true;
   }
   s.MapId=target.Id;s.Room=Array.IndexOf(layout.Rooms,target);s.RoomKills.Clear();
-  // 結算可能早於最後一次劇情換層，N29 與 C37 之間的 C46 或直接回城仍屬於這場通關。
+  // 结算可能早于最后一次剧情换层，N29 与 C37 之间的 C46 或直接回城仍属于这场通关。
   if(!storyWon || !SirocoQuestChain.IsEndRoom(layout,target.Id))s.Phase="DungeonSelect";
   s.KilledByMap.TryGetValue(target.Id,out var killed);
   var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :

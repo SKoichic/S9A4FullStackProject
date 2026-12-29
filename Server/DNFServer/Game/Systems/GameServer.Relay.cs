@@ -93,7 +93,7 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to
             || from.GamePort != to.GamePort || !SameUdpContext(from, to)) return false;
-        // 自由決鬥房成員同房即放行(無普通隊伍PartyId)。
+        // 自由决斗房成员同房即放行(无普通队伍PartyId)。
         if (SameFreeDuelRoom(from, to)) return true;
         if (from.PartyId == 0 || from.PartyId != to.PartyId) return false;
         // SameUdpContext only compares DungeonId when both are in a dungeon.

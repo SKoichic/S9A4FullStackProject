@@ -37,9 +37,9 @@ public sealed partial class CharStore
         root[spentKey] = Math.Max(0L,spent);
     }
 
-    // 卷軸折扣開啟後，二覺主動由系統自動加滿（見 AwakeningSp.AutoRanks），
-    // 不花 SP、客戶端也拒絕手動變更。只升不降，保留原快捷欄位置；
-    // 契約 +5 的顯示等級由 DisplaySkills 處理，存檔只存基礎上限。
+    // 卷轴折扣开启后，二觉主动由系统自动加满（见 AwakeningSp.AutoRanks），
+    // 不花 SP、客户端也拒绝手动变更。只升不降，保留原快捷栏位置；
+    // 契约 +5 的显示等级由 DisplaySkills 处理，存档只存基础上限。
     internal static void ApplyAutomaticAwakening(Dictionary<int,(int Level,int Slot)> skills,int job,byte grow,int level)
     {
         foreach(var (id,rank) in AwakeningSp.AutoRanks(job,grow,level))
@@ -54,8 +54,8 @@ public sealed partial class CharStore
         }
     }
 
-    // 刷圖與 PK 兩套配點同步自動加滿；PK 套未初始化時不憑空建立，
-    // 首次進決鬥複製刷圖套即帶入。已花 SP 的退還由呼叫端先 Reprice。
+    // 刷图与 PK 两套配点同步自动加满；PK 套未初始化时不凭空建立，
+    // 首次进决斗复制刷图套即带入。已花 SP 的退还由呼叫端先 Reprice。
     internal static void ApplyAutomaticAwakening(JsonObject root,int job,byte grow,int level)
     {
         foreach(var (key,spentKey) in new[]{("skills","sp_spent"),("duel_skills","duel_sp_spent")})
@@ -70,8 +70,8 @@ public sealed partial class CharStore
         }
     }
 
-    // PK 配點與刷圖配點分離(110cn DuelSkills): duel_skills 缺失是遷移標記,
-    // 首次進決鬥頻道以當前刷圖配點複製初始化, 之後兩套獨立保存。
+    // PK 配点与刷图配点分离(110cn DuelSkills): duel_skills 缺失是迁移标记,
+    // 首次进决斗频道以当前刷图配点复制初始化, 之后两套独立保存。
     internal static bool HasDuelSkills(CharRow row)
     {
         var doc=ReadState(row.StateJson);
@@ -95,7 +95,7 @@ public sealed partial class CharStore
     private static void GrantGrowthSkills(JsonObject root, int job, byte before, int oldLevel, byte grow, int level)
     {
         GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"skills","sp_spent");
-        // PK 套已初始化時贈技同步到兩套, 否則轉職/覺醒後 PK 套缺技能。
+        // PK 套已初始化时赠技同步到两套, 否则转职/觉醒后 PK 套缺技能。
         if (root["duel_skills"] is JsonArray)
             GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"duel_skills","duel_sp_spent");
     }
@@ -212,13 +212,13 @@ public sealed partial class CharStore
             skills[id] = (v.Level,next);
             slots.Add(next);
         }
-        // 已拿卷軸/已三覺的存量角色在此追溯自動加滿；先 Reprice 退還
-        // 已花 SP 再補免費等級，順序不可換，否則帳目對不上退不到。
+        // 已拿卷轴/已三觉的存量角色在此追溯自动加满；先 Reprice 退还
+        // 已花 SP 再补免费等级，顺序不可换，否则帐目对不上退不到。
         if(discount)ApplyAutomaticAwakening(skills,row.Job,grow,row.Level);
         bool sameSkills = spent == GetSpSpent(row) && skills.Count == previous.Count &&
             skills.All(p=>previous.TryGetValue(p.Key,out var v) && v==p.Value);
-        // PK 套同步：補贈技、退折扣、自動加滿。未初始化不建立，
-        // 首次進決鬥複製已修好的刷圖套。
+        // PK 套同步：补赠技、退折扣、自动加满。未初始化不建立，
+        // 首次进决斗复制已修好的刷图套。
         Dictionary<int,(int Level,int Slot)> duelSkills=null;
         long duelSpent=0;bool duelChanged=false;
         if(HasDuelSkills(row))

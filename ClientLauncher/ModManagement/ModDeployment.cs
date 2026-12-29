@@ -107,22 +107,20 @@ internal sealed partial class ModManager
         return owners;
     }
 
-    private Catalog PrepareScript(Catalog before,Catalog next,string work,List<Swap> changes,out string summary)
+    private Catalog PrepareScript(Catalog next,string work,List<Swap> changes,out string summary)
     {
         summary="";
-        string current=before.AppliedPvfHash??BasePvf;
         string live=Path.Combine(client,Script);
-        RequireHash(live,current);
+        if(!File.Exists(live))throw new FileNotFoundException("缺少客户端的 Script.pvf。",live);
+        // 以磁盘上的当前文件作为本次切换的旧版本，外部替换的 PVF 也保留在换出备份中。
+        string current=Hash(live);
         ModImport.CheckParents(original);
         if(!File.Exists(original))
         {
-            if(current!=BasePvf)throw new IOException("缺少首次启用时保存的原版资料。请从本版干净客户端恢复 extend/100CN管理/原版.pvf。");
             string copy=Path.Combine(work,"原版副本.pvf");
             File.Copy(live,copy);
-            RequireHash(copy,BasePvf);
             File.Move(copy,original);
         }
-        RequireHash(original,BasePvf);
         byte[]? rules=null;
         string staged=Staged(work,changes.Count);
         var parts=new List<Part>();
@@ -137,7 +135,6 @@ internal sealed partial class ModManager
         if(parts.Count==0)
         {
             File.Copy(original,staged);
-            RequireHash(staged,BasePvf);
         }
         else
         {
@@ -286,8 +283,7 @@ internal sealed partial class ModManager
             next=next with {ResourceLayout=CurrentResourceLayout};
             var layers=PrepareNpks(before,next,work,changes);
             next=PrepareExtras(before,next,work,changes,layers);
-            if(pvf)next=PrepareScript(before,next,work,changes,out summary);
-            else if(next.AppliedPvfHash!=null)RequireHash(Path.Combine(client,Script),next.AppliedPvfHash);
+            if(pvf)next=PrepareScript(next,work,changes,out summary);
             ValidateRules(next);
             // 先排除已有的同名文件，避免未换入任何内容时留下恢复记录。
             foreach(var step in changes)
@@ -364,7 +360,14 @@ internal sealed partial class ModManager
             string? now=File.Exists(live)?Hash(live):null;
             if(now==step.OldHash)continue;
             if(now!=null&&now!=step.NewHash)
+            {
+                if(step.Target==Script)
+                {
+                    log("检测到外部改动的 Script.pvf，已保留该文件并继续恢复。");
+                    continue;
+                }
                 throw new IOException($"「{step.Target}」出现外部改动，已保留现场。");
+            }
             if(step.OldHash==null)
             {
                 // 仅撤下本次已换入且内容仍一致的新 NPK。
@@ -377,7 +380,8 @@ internal sealed partial class ModManager
                 else File.Replace(saved,live,null);
             }
         }
-        foreach(var step in pending.Changes)RequireHash(Path.Combine(client,step.Target),step.OldHash);
+        foreach(var step in pending.Changes)
+            if(step.Target!=Script)RequireHash(Path.Combine(client,step.Target),step.OldHash);
     }
 
     public string Recover()
@@ -424,7 +428,7 @@ internal sealed partial class ModManager
                 expected=slots.GetValueOrDefault(step.Target);
             }
             if(expected!=(committed?step.NewHash:step.OldHash))throw new InvalidDataException(error);
-            if(committed)RequireHash(Path.Combine(client,step.Target),expected);
+            if(committed&&step.Target!=Script)RequireHash(Path.Combine(client,step.Target),expected);
         }
         string note="";
         if(!committed)Rollback(pending);

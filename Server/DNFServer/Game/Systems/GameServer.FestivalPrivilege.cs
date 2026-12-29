@@ -363,9 +363,9 @@ public sealed partial class GameServer
         {
             var request=new TownResume(destTown,destArea,
                 BitConverter.ToUInt16(body,18),BitConverter.ToUInt16(body,20),s.Dir<=7 ? s.Dir : (byte)5);
-            // 世界地圖個人傳送（1633）由優享合約或升級版光環開啟；
-            // 此前只認合約，且落點前置任務不認成長加速通行標記，
-            // 加速角色選任何目的地都被拒、客戶端只顯示未知錯誤。
+            // 世界地图个人传送（1633）由优享合约或升级版光环开启；
+            // 此前只认合约，且落点前置任务不认成长加速通行标记，
+            // 加速角色选任何目的地都被拒、客户端只显示未知错误。
             var unlocks=AccelerationAreaUnlocks(s,actor);
             bool privilege=FestivalDiscount(s);
             var aura=CharStore.GetWornAvatars(actor).SingleOrDefault(a=>a.Slot==9);

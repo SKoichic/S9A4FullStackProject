@@ -6950,7 +6950,7 @@ public sealed partial class GameServer
 
     // 子类查表（由池子生成）：物品 ID → 子类键；子类 → 该子类池子；子类 → 该子类目标挂单数（能到 400 的取 400，不足 400 的取池子数、挂满为止）。
     private static readonly Dictionary<long, string> AuctionPoolSubCat = AuctionBotPool.ToDictionary(p => p.ItemId, p => p.SubCat);
-    // 池子品級（PVF 提取）供自動拾取判材料品級；同 id 多行取最高。
+    // 池子品级（PVF 提取）供自动拾取判材料品级；同 id 多行取最高。
     private static readonly Dictionary<long, int> AuctionPoolRarity = AuctionBotPool
         .GroupBy(p => p.ItemId).ToDictionary(g => g.Key, g => g.Max(p => p.Rarity));
     internal static int PoolRarity(long itemId) =>
@@ -7134,7 +7134,7 @@ public sealed partial class GameServer
         };
     }
 
-    // GM 熱更新 inbox-clear：刪該角色全部郵件並保存，在線時刷新未讀提醒。
+    // GM 热更新 inbox-clear：删该角色全部邮件并保存，在线时刷新未读提醒。
     public async Task<int> GmClearInboxAsync(int charId)
     {
         var st = await EnsureAuctionStateAsync();
@@ -7147,7 +7147,7 @@ public sealed partial class GameServer
             if (removed > 0 && !SaveAuctionState(st))
             {
                 st.Mails.AddRange(mine);
-                throw new InvalidDataException("郵箱清空保存失敗，什麼都沒改。");
+                throw new InvalidDataException("邮箱清空保存失败，什么都没改。");
             }
         }
         finally { _auctionLock.Release(); }

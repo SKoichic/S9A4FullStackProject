@@ -110,9 +110,9 @@ public sealed partial class CharStore
            BitConverter.ToInt32(score,7)!=DuelNewWins ||
            BitConverter.ToInt32(score,34)!=0)
             return "duel-data-selftest FAIL score375";
-        // 決鬥任務 4742（9級）/4744（8級）：真實段位或單人旗標任一
-        // 達標即完成。0=10級未達、1=9級只完成4742、2=8級與至尊1
-        // 兩者皆完成；舊存檔無 duel_grade 欄位視為10級未完成。
+        // 决斗任务 4742（9级）/4744（8级）：真实段位或单人旗标任一
+        // 达标即完成。0=10级未达、1=9级只完成4742、2=8级与至尊1
+        // 两者皆完成；旧存档无 duel_grade 栏位视为10级未完成。
         CharRow QuestRow(string extra) => new(3,"selftest",0,"quest",100,0,
             "{\"job\":0,\"level\":100,\"accepted_quests\":[4742,4744],"
             +"\"completed_quests\":[4740,4741,4743]"+extra+"}");
@@ -132,8 +132,8 @@ public sealed partial class CharStore
            QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":1"),4744)!=1 ||
            QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":2"),4744)!=0)
             return "duel-data-selftest FAIL quest-solo-grade";
-        // 4745 交付30決鬥勝點: 真實勝點即客戶端道具2計數, 與單人
-        // 保留獎章合計達30可交付; 勝點5000不應卡未完成, 29仍未達。
+        // 4745 交付30决斗胜点: 真实胜点即客户端道具2计数, 与单人
+        // 保留奖章合计达30可交付; 胜点5000不应卡未完成, 29仍未达。
         CharRow MedalRow(string extra) => new(4,"selftest",0,"medal",100,0,
             "{\"job\":0,\"level\":100,\"accepted_quests\":[4745],"
             +"\"completed_quests\":[4740,4741,4742,4743,4744]"+extra+"}");

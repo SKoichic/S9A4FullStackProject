@@ -51,7 +51,7 @@ internal static partial class AdventureRules
         bool previewOk = CapsulePreview(0) == 0 && CapsulePreview(CapsuleUnit - 1) == 0 &&
             CapsulePreview(CapsuleUnit) == CapsuleReward &&
             CapsulePreview(ulong.MaxValue) == CapsuleMaxCount * CapsuleReward;
-        // 私服放寬 50-99：Lv95 可領、Lv100/Lv20 不領。
+        // 私服放宽 50-99：Lv95 可领、Lv100/Lv20 不领。
         bool levelOk = CapsuleMinLevel == 1 && CapsuleMaxLevel == 99;
         bool ok = infoOk && updateOk && previewOk && levelOk;
         return $"adventure-capsule-selftest {(ok ? "PASS" : "FAIL")} info1331={infoOk} update1337={updateOk} preview={previewOk} level1-99={levelOk}";

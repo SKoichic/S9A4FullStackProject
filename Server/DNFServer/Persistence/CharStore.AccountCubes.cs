@@ -72,9 +72,9 @@ public sealed partial class CharStore
                 continue;
             }
             var totals=new long[CubeItems.Length];
-            // 舊版以 AccountFixedItems 保存同一批帳號存量（已鏡像到每個角色）。
-            // 存在該欄位時直接繼承，避免把已鏡像的數量再加總一次；沒有舊欄位
-            // 的存檔才依各角色倉庫存量首次加總。
+            // 旧版以 AccountFixedItems 保存同一批账号存量（已镜像到每个角色）。
+            // 存在该栏位时直接继承，避免把已镜像的数量再加总一次；没有旧栏位
+            // 的存档才依各角色仓库存量首次加总。
             if (db.AccountFixedItems!=null &&
                 db.AccountFixedItems.TryGetValue(group.Key,out var legacy) &&
                 legacy!=null && legacy.Length==CubeItems.Length)

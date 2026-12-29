@@ -91,9 +91,9 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2052,packet,"grave-roster2052");
     }
 
-    // 選圖的「角色绑定地下城」：名字來自 0/1615（組號 10 = dungeonincountinfo.etc 冥靈之塔），
-    // 層數來自 0/2052，兩邊按名字對應；缺少 0/1615 時框是空的（dof 亡者峽谷修復）。
-    // 0/1615 每收一次會清掉客戶端全部名單，所以只在亡者峽谷打開選圖時、在 0/27 之前下發。
+    // 选图的「角色绑定地下城」：名字来自 0/1615（组号 10 = dungeonincountinfo.etc 冥灵之塔），
+    // 层数来自 0/2052，两边按名字对应；缺少 0/1615 时框是空的（dof 亡者峡谷修复）。
+    // 0/1615 每收一次会清掉客户端全部名单，所以只在亡者峡谷打开选图时、在 0/27 之前下发。
     private async Task PublishGraveBindingAsync(Stream stream,GameSession s)
     {
         if(!AtGraveGate(s) || s.Selected is not {} row) return;
@@ -159,8 +159,8 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 正常副本載入完成序列（同GameServer C37主路徑）：只發37+30時
-    // 客戶端不啟動傳送門/計時（冥靈0/100層時間不動、祭壇進圖異常）。
+    // 正常副本加载完成序列（同GameServer C37主路径）：只发37+30时
+    // 客户端不启动传送门/计时（冥灵0/100层时间不动、祭坛进图异常）。
     private async Task SendFinishLoadingAsync(Stream stream,GameSession s,string tag)
     {
         await SendAsync(stream,s,1,37,Packets.Ack(),tag+"-load37");
@@ -294,7 +294,7 @@ public sealed partial class GameServer
     {
         if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s)) return;
         uint actor=BitConverter.ToUInt32(body,0);
-        // 玩家已死/已結算時仍回 N38，否則屍體白影不消失且客戶端重送。
+        // 玩家已死/已结算时仍回 N38，否则尸体白影不消失且客户端重送。
         if(s.PlayerDead || s.SettlementStarted)
         {
             if(actor<=ushort.MaxValue)
@@ -316,8 +316,8 @@ public sealed partial class GameServer
         {
             if(run.Ended)
                 return;
-            // 倒計時歸零後客戶端放毒霧，怪物全滅時毒霧停止；dof 亡者峽谷修復：
-            // 毒霧裡打死怪物也能過層，所以逾時後的擊殺不再拒絕。
+            // 倒计时归零后客户端放毒雾，怪物全灭时毒雾停止；dof 亡者峡谷修复：
+            // 毒雾里打死怪物也能过层，所以逾时后的击杀不再拒绝。
             stage=await SaveGraveFloorAsync(s,run);
             if(stage==null)
             {
@@ -350,9 +350,9 @@ public sealed partial class GameServer
         run.Ended=true;
         if(!results)
         {
-            // C1892 是死亡/放棄離開：只回 Ack 客戶端不動（幽靈卡死、ESC 無效，
-            // 實測 09:49:30 後無下文）。Ack 後直接走 C42 回城流程，
-            // 已結算樓層獎勵由 case42 的 DeliverGrave 投遞。
+            // C1892 是死亡/放弃离开：只回 Ack 客户端不动（幽灵卡死、ESC 无效，
+            // 实测 09:49:30 后无下文）。Ack 后直接走 C42 回城流程，
+            // 已结算楼层奖励由 case42 的 DeliverGrave 投递。
             await SendAsync(stream,s,1,1892,Packets.Ack(),"grave-end1892");
             await DispatchCoreAsync(stream,s,remote,42,Array.Empty<byte>());
             return;

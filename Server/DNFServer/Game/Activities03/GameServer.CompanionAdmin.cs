@@ -10,19 +10,19 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// GB-80: 智能队友的游戏内聊天指令 (/ai /队友 /隊友) 与 GM 工作台入口。
+// GB-80: 智能队友的游戏内聊天指令 (/ai /队友 /队友) 与 GM 工作台入口。
 // 两条入口都在 _testCommandGate 内按 cid 找到在线角色，再调用与 1.2 面板
 // 相同的 CompanionSettingsAsync，不要求 loopback、单人或 pressed 时间窗。
 public sealed partial class GameServer
 {
     // GB-83: 38.9.12.0 客户端把以「/」开头的聊天当作内置聊天命令（/w /tr /帮助 …）在本地处理，
     // 未知的「/ai」不会以 op17 送到服务端。因此主指令改为不带斜杠的「ai」，
-    // 「队友 / 隊友」同样可用；斜杠写法仍保留，供客户端未拦截时使用。
+    // 「队友 / 队友」同样可用；斜杠写法仍保留，供客户端未拦截时使用。
     // 只接受整句等于指令，或指令后紧跟空白再接子指令，避免误判普通聊天。
     private static readonly string[] CompanionChatPrefixes =
     {
-        "ai", "队友", "隊友",
-        "/ai", "/队友", "/隊友", "／ai", "／队友", "／隊友"
+        "ai", "队友", "队友",
+        "/ai", "/队友", "/队友", "／ai", "／队友", "／队友"
     };
 
     internal static bool TryMatchCompanionChatPrefix(string text, out string rest)
@@ -90,9 +90,9 @@ public sealed partial class GameServer
         var args = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         int cid = s.Selected.Id;
         List<string> lines;
-        // GB-83b: op17 聊天已在 DispatchAsync 內持有 _testCommandGate（SemaphoreSlim 不可重入）。
-        // 舊寫法在這裡再次等待同一把鎖，必定等滿 3000ms 逾時，每次都回「服务器忙碌」。
-        // 已在序列化上下文內就直接執行；只有不在上下文內時才自行取鎖。
+        // GB-83b: op17 聊天已在 DispatchAsync 内持有 _testCommandGate（SemaphoreSlim 不可重入）。
+        // 旧写法在这里再次等待同一把锁，必定等满 3000ms 逾时，每次都回「服务器忙碌」。
+        // 已在序列化上下文内就直接执行；只有不在上下文内时才自行取锁。
         bool owns = !_testCommandContext.Value;
         if (owns && !await _testCommandGate.WaitAsync(3000))
         {
@@ -112,7 +112,7 @@ public sealed partial class GameServer
                 if (owns) { _testCommandContext.Value = false; _testCommandGate.Release(); }
             }
         }
-        // GB-83b: 回覆送到普通對話框（N12 mode 3，只發給本人），不再走系統框 opcode 488。
+        // GB-83b: 回复送到普通对话框（N12 mode 3，只发给本人），不再走系统框 opcode 488。
         await SendAsync(stream, s, 1, 17, new byte[] { 1 }, "chat-ack17");
         byte group = ChannelOp1For(s)[7];
         foreach (string line in lines)
@@ -126,7 +126,7 @@ public sealed partial class GameServer
 
     private static List<string> CompanionHelpLines() => new()
     {
-        "【智能队友】在城镇聊天输入以下指令（ai、队友、隊友 通用，不要加斜杠，不会被其他人看到）：",
+        "【智能队友】在城镇聊天输入以下指令（ai、队友、队友 通用，不要加斜杠，不会被其他人看到）：",
         "· ai list 或 ai 列表 —— 查看可选队友与目前队伍",
         "· ai on 或 ai 开 —— 开启智能队友（尚未选人时自动挑选）",
         "· ai off 或 ai 关 —— 解散智能队友",
@@ -150,9 +150,9 @@ public sealed partial class GameServer
         if (s.Selected?.Id != cid || !CurrentPlayer(s)) { lines.Add("智能队友 · 角色状态已变化，请稍后再试。"); return lines; }
         string cmd = args.Length == 0 ? "help" : args[0].ToLowerInvariant();
         string[] rest = args.Skip(1).ToArray();
-        if (cmd is "help" or "帮助" or "幫助" or "?" or "？") return CompanionHelpLines();
+        if (cmd is "help" or "帮助" or "帮助" or "?" or "？") return CompanionHelpLines();
 
-        if (cmd is "list" or "列表" or "清單" or "清单")
+        if (cmd is "list" or "列表" or "清单" or "清单")
         {
             var (state, error) = await CompanionReadStateAsync(s, 1);
             if (state == null) { lines.Add("智能队友 · " + error); return lines; }
@@ -175,7 +175,7 @@ public sealed partial class GameServer
             return lines;
         }
 
-        if (cmd is "on" or "开" or "開" or "开启" or "開啟")
+        if (cmd is "on" or "开" or "开" or "开启" or "开启")
         {
             var (state, error) = await CompanionReadStateAsync(s, 1);
             if (state == null) { lines.Add("智能队友 · " + error); return lines; }
@@ -191,7 +191,7 @@ public sealed partial class GameServer
             return await CompanionApplyAsync(s, st, 1, active, "已开启智能队友");
         }
 
-        if (cmd is "off" or "关" or "關" or "关闭" or "關閉" or "解散")
+        if (cmd is "off" or "关" or "关" or "关闭" or "关闭" or "解散")
         {
             var (state, error) = await CompanionReadStateAsync(s, 1);
             if (state == null) { lines.Add("智能队友 · " + error); return lines; }
@@ -204,13 +204,13 @@ public sealed partial class GameServer
         {
             if (rest.Length < 2 || !int.TryParse(rest[0], out int id)) { lines.Add("智能队友 · 用法：ai rename 编号 新名字"); return lines; }
             string name = string.Join(" ", rest.Skip(1)).Trim();
-            var (ok, message) = await CompanionRenameAsync(s, id, name, reset: name is "-" or "重置" or "重設");
+            var (ok, message) = await CompanionRenameAsync(s, id, name, reset: name is "-" or "重置" or "重设");
             lines.Add("智能队友 · " + message);
             return lines;
         }
 
         // /ai set 1 2 3 或 /ai 1 2 3
-        string[] ids = cmd is "set" or "指定" or "设置" or "設置" ? rest : args;
+        string[] ids = cmd is "set" or "指定" or "设置" or "设置" ? rest : args;
         if (ids.Length is >= 1 and <= 3 && ids.All(x => int.TryParse(x, out _)))
         {
             var picked = ids.Select(int.Parse).ToList();

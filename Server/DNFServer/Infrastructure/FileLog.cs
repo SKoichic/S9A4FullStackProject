@@ -5,17 +5,17 @@ using System.Threading;
 
 namespace FreshRoot;
 
-// 非同步緩衝日誌：逐包 op 日誌原本在封包路徑上同步 AppendAllText
-// （開檔/寫/關）再 Console.WriteLine 進 journal，journal 或磁碟偶爾
-// 卡頓就直接拖住接任/完成回包。現在 Write 只入列，背景執行緒批次
-// 落檔；op 行不再重複進 journal（檔案保留完整記錄），其餘行照舊
-// 同步到主控台。佇列滿時丟 op 行保重要行，絕不反壓封包路徑。
+// 非同步缓冲日志：逐包 op 日志原本在数据包路径上同步 AppendAllText
+// （开档/写/关）再 Console.WriteLine 进 journal，journal 或磁碟偶尔
+// 卡顿就直接拖住接任/完成回包。现在 Write 只入列，背景执行绪批次
+// 落档；op 行不再重复进 journal（文件保留完整记录），其余行照旧
+// 同步到主控台。队列满时丢 op 行保重要行，绝不反压数据包路径。
 public sealed class FileLog
 {
-	// 副本日誌緩衝：逐封包 op 與一般 DIAG 先留在記憶體，
-	// Boss 結算/回城/斷線/容量上限才整批入列落檔；錯誤行即時寫。
-	// 環形上限以行數+字元數雙限，達上限 flush 後繼續緩衝，
-	// 不丟行也不讓單場副本無上限吃記憶體。
+	// 副本日志缓冲：逐数据包 op 与一般 DIAG 先留在内存，
+	// Boss 结算/回城/断线/容量上限才整批入列落档；错误行即时写。
+	// 环形上限以行数+字元数双限，达上限 flush 后继续缓冲，
+	// 不丢行也不让单场副本无上限吃内存。
 	internal sealed class DungeonLogBuffer
 	{
 		internal readonly object Gate = new();
@@ -41,7 +41,7 @@ public sealed class FileLog
 		string text = System.IO.Path.Combine(root, "log");
 		Directory.CreateDirectory(text);
 		_path = System.IO.Path.Combine(text, "server.log");
-		// 啟動時輪替過大日誌，避免無上限增長拖慢 append 與磁碟。
+		// 启动时轮替过大日志，避免无上限增长拖慢 append 与磁碟。
 		try
 		{
 			if (File.Exists(_path) && new FileInfo(_path).Length > 32 * 1024 * 1024)
@@ -86,7 +86,7 @@ public sealed class FileLog
 		return true;
 	}
 
-	// 進入副本：建立/啟用該 session 的緩衝並綁到目前 async context。
+	// 进入副本：建立/启用该 session 的缓冲并绑到目前 async context。
 	internal DungeonLogBuffer BeginDungeon(DungeonLogBuffer? existing)
 	{
 		var buffer = existing is { Active: true } ? existing : new DungeonLogBuffer();
@@ -95,11 +95,11 @@ public sealed class FileLog
 	}
 
 	internal void UseDungeon(DungeonLogBuffer? buffer) => _dungeon.Value = buffer;
-	// 切房載入期 Phase=DungeonSelect 仍在副本內，緩衝不可 flush。
+	// 切房加载期 Phase=DungeonSelect 仍在副本内，缓冲不可 flush。
 	internal static bool IsDungeonLogPhase(string phase) =>
 		phase is "Dungeon" or "DungeonSelect";
 
-	// 整批入列落檔；keep=true 時緩衝繼續（Boss 結算後仍在副本）。
+	// 整批入列落档；keep=true 时缓冲继续（Boss 结算后仍在副本）。
 	internal void FlushDungeon(DungeonLogBuffer? buffer, string reason, bool keep = true)
 	{
 		if (buffer == null) return;
@@ -126,7 +126,7 @@ public sealed class FileLog
 	{
 		if (!_queue.TryAdd((text, console, null)) && console)
 		{
-			// 佇列被 op 行塞滿時，重要行直接寫主控台，至少 journal 有跡。
+			// 队列被 op 行塞满时，重要行直接写主控台，至少 journal 有迹。
 			try { Console.WriteLine(text); } catch { }
 		}
 	}
@@ -172,7 +172,7 @@ public sealed class FileLog
 		}
 		catch
 		{
-			// 日誌執行緒故障不能拖垮遊戲服；後續 Write 只入列/丟棄。
+			// 日志执行绪故障不能拖垮游戏服；后续 Write 只入列/丢弃。
 		}
 		finally
 		{
@@ -180,7 +180,7 @@ public sealed class FileLog
 		}
 	}
 
-	// 等佇列排空且批次已落檔（關機/自測用），最多等約2秒。
+	// 等队列排空且批次已落档（关机/自测用），最多等约2秒。
 	public void Flush()
 	{
 		using var done = new ManualResetEventSlim();
@@ -206,8 +206,8 @@ public sealed class FileLog
 			console: false);
 	}
 
-	// 寫入執行緒在執行期間保持日誌檔開啟；讀取端需同時共享讀寫，
-	// 才能在 Flush 之後讀到目前內容而不與開啟中的寫入控制代碼衝突。
+	// 写入执行绪在执行期间保持日志档开启；读取端需同时共享读写，
+	// 才能在 Flush 之后读到目前内容而不与开启中的写入控制代码冲突。
 	internal static string ReadShared(string path)
 	{
 		if (!File.Exists(path)) return "";
@@ -232,7 +232,7 @@ public sealed class FileLog
 		log.Flush();
 		string afterError = ReadShared(log.Path);
 		bool immediate = afterError.Contains("immediate-error") && !afterError.Contains("buffered-op");
-		// 第三行達上限自動 flush（cap），不需手動。
+		// 第三行达上限自动 flush（cap），不需手动。
 		log.LogOp("S2C", "game", 38, 9, "cap-third");
 		log.Flush();
 		string afterCap = ReadShared(log.Path);

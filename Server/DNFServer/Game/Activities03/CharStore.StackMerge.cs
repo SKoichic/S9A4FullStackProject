@@ -1,13 +1,13 @@
 using System;using System.Linq;using System.Collections.Generic;using System.Text.Json.Nodes;
 namespace FreshRoot;
-// 同類物品分開不堆疊（2026-12-26 實證：背包典藏幣 490985050 分 68+10
-// 兩疊、帳號倉庫一次性增幅器/+10 券多個變體 ID 圖示相同分開顯示）。
-// 存入拖到空位時客戶端送顯式目標格，舊邏輯只在 target=65535 自動時
-// 才找既有疊，顯式空位一律另開一疊；發放路徑偶爾也直接另開。
-// 修法：存入/取出顯式空位改併入既有同 ID 疊（PlanPersonalCargo），
-// 進城時把背包/個人倉庫/帳號倉庫既有同 ID 無屬性疊合併，總量不變。
-// 裝備（category 9）、SeparateCopies 單件、帶逐格屬性（開封/耐久/
-// 打造/異變/到期）的疊不合；共享石只合相同到期。
+// 同类物品分开不堆叠（2026-12-26 实证：背包典藏币 490985050 分 68+10
+// 两叠、账号仓库一次性增幅器/+10 券多个变体 ID 图示相同分开显示）。
+// 存入拖到空位时客户端送显式目标格，旧逻辑只在 target=65535 自动时
+// 才找既有叠，显式空位一律另开一叠；发放路径偶尔也直接另开。
+// 修法：存入/取出显式空位改并入既有同 ID 叠（PlanPersonalCargo），
+// 进城时把背包/个人仓库/账号仓库既有同 ID 无属性叠合并，总量不变。
+// 装备（category 9）、SeparateCopies 单件、带逐格属性（开封/耐久/
+// 打造/异变/到期）的叠不合；共享石只合相同到期。
 public sealed partial class CharStore {
  internal static List<(int Slot,long ItemId,long Count)> MergeStackRows(
      List<(int Slot,long ItemId,long Count)> items,
@@ -20,7 +20,7 @@ public sealed partial class CharStore {
    bool stackable=rows.Count>1 && !SeparateCopies(group.Key) &&
        CategoryRange(group.Key).Start!=9;
    if(!stackable){result.AddRange(rows);continue;}
-   // 帶屬性的疊原樣保留，只合無屬性的。
+   // 带属性的叠原样保留，只合无属性的。
    result.AddRange(rows.Where(i=>attributed(i.Slot)));
    foreach(var part in rows.Where(i=>!attributed(i.Slot))
        .GroupBy(i=>SharedStone(group.Key)?stoneEnd(i.Slot,group.Key):0L))
@@ -41,7 +41,7 @@ public sealed partial class CharStore {
  private static bool SameRows(List<(int Slot,long ItemId,long Count)> a,
      List<(int Slot,long ItemId,long Count)> b)=>
   a.Count==b.Count && a.OrderBy(i=>i.Slot).SequenceEqual(b.OrderBy(i=>i.Slot));
- // 進城合併既有分開疊。無重複時不寫存檔、回原列。
+ // 进城合并既有分开叠。无重复时不写存档、回原列。
  public CharRow NormalizeStacks(CharRow expected)
  {
   if(expected==null)return null;
@@ -64,7 +64,7 @@ public sealed partial class CharStore {
    var saved=CommitCharacterState(row,next.ToJsonString());
    if(saved!=null)row=saved;
   }
-  // 帳號倉庫同樣合併（屬性鍵帶 131072 偏移）。
+  // 账号仓库同样合并（属性键带 131072 偏移）。
   var snapshot=AccountCargoSnapshot(row.AccountId);
   if(snapshot["Items"] is JsonArray items && items.Count>1)
   {
@@ -89,19 +89,19 @@ public sealed partial class CharStore {
  {
   var checks=new List<(string Name,bool Ok)>();
   void Check(string name,bool ok)=>checks.Add((name,ok));
-  // 典藏幣 68+10 合一疊，總量不變、保留首格。
+  // 典藏币 68+10 合一叠，总量不变、保留首格。
   var coin=MergeStackRows(new(){(132,490985050,68),(133,490985050,10)},
       _=>false,(s,i)=>0);
   Check("coin-merge",coin.Count==1&&coin[0]==(132,490985050L,78L));
-  // 帶屬性疊不合。
+  // 带属性叠不合。
   var attr=MergeStackRows(new(){(10,3332,5),(11,3332,7)},
       slot=>slot==11,(s,i)=>0);
   Check("attributed-kept",attr.Count==2&&attr.Sum(i=>i.Count)==12);
-  // 裝備不合。
+  // 装备不合。
   var gear=MergeStackRows(new(){(9,100270604,1),(10,100270604,1)},
       _=>false,(s,i)=>0);
   Check("gear-kept",gear.Count==2);
-  // 超堆疊上限分疊保留總量。
+  // 超堆叠上限分叠保留总量。
   long cap=StackCapacity(2749134);
   var over=MergeStackRows(new(){(20,2749134,cap),(21,2749134,cap)},
       _=>false,(s,i)=>0);

@@ -184,7 +184,7 @@ public sealed partial class GameServer
         }
         if (DanjinJourneyTable.Tasks[4].Key != "100 lv dungeon clear")
             throw new InvalidOperationException("growth-selftest FAIL wisdom-journey-task4");
-        // 风暴航路剧情版 100000196：战令每周 8_93（任务 78）與土罐
+        // 风暴航路剧情版 100000196：战令每周 8_93（任务 78）与土罐
         // 累计任务 4 一并认；普通路线照旧，智慧图不混入风暴判定。
         if (!StormPassClear(100000196) || !StormPassClear(100000003) ||
             StormPassClear(100000197) || StormPassClear(100000151))

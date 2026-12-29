@@ -15,16 +15,16 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1363, Packets.AdventureName(s.AdventureGroup ?? ""), "adventure-name1363");
     }
 
-    // 客戶端膠囊按鈕按 PVF 等級表（50-94）灰掉時不發 C1491；
-    // 50-99 級角色在城鎮輸入「領取成長膠囊」走同一領取路徑兜底，
-    // 充能/經驗/存檔與原生按鈕完全一致，不丟經驗。
+    // 客户端胶囊按钮按 PVF 等级表（50-94）灰掉时不发 C1491；
+    // 50-99 级角色在城镇输入「领取成长胶囊」走同一领取路径兜底，
+    // 充能/经验/存档与原生按钮完全一致，不丢经验。
     private async Task<bool> TryCapsuleChatAsync(Stream stream, GameSession s, byte[] body)
     {
         if (body.Length < 17 || body[0] is not (2 or 3) || s.Phase != "Town" ||
             !CurrentPlayer(s) || DuelChannel(s)) return false;
         int at = 7;
         if (!NativeSocialText.Read(body, ref at, 8, out string text) || at != body.Length ||
-            text is not ("領取成長膠囊" or "领取成长胶囊" or "成長膠囊" or "成长胶囊"))
+            text is not ("领取成长胶囊" or "领取成长胶囊" or "成长胶囊" or "成长胶囊"))
             return false;
         var before = s.Selected;
         var row = _store.ClaimGrowthCapsule(before);
@@ -34,13 +34,13 @@ public sealed partial class GameServer
             await SendAdventureLevelAsync(stream, s);
             await PublishAdventureAsync(stream, s, s, reply: false);
             await ActivityTextAsync(stream, s,
-                $"已領取冒險團成長膠囊，{before.Name} 獲得 {CharStore.GetExp(row)-CharStore.GetExp(before):N0} 點經驗（Lv{before.Level}→Lv{row.Level}）。");
+                $"已领取冒险团成长胶囊，{before.Name} 获得 {CharStore.GetExp(row)-CharStore.GetExp(before):N0} 点经验（Lv{before.Level}→Lv{row.Level}）。");
             _log.Write($"DIAG adventure-capsule-chat char={row.Id} level={before.Level}->{row.Level}");
             return true;
         }
         string reason = before.Level is < AdventureRules.CapsuleMinLevel or > AdventureRules.CapsuleMaxLevel
-            ? $"成長膠囊僅供 {AdventureRules.CapsuleMinLevel} 至 {AdventureRules.CapsuleMaxLevel} 級角色領取，當前 {before.Level} 級，充能保留。"
-            : "還沒有攢滿一個成長膠囊，充能保留。";
+            ? $"成长胶囊仅供 {AdventureRules.CapsuleMinLevel} 至 {AdventureRules.CapsuleMaxLevel} 级角色领取，当前 {before.Level} 级，充能保留。"
+            : "还没有攒满一个成长胶囊，充能保留。";
         await ActivityFeedbackAsync(stream, s, reason);
         return true;
     }
@@ -221,7 +221,7 @@ public sealed partial class GameServer
         {
             viewer.CapsuleFullNotified = true;
             await ActivityFeedbackAsync(stream, viewer,
-                "冒險團成長膠囊已充滿 10 顆，1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+                "冒险团成长胶囊已充满 10 颗，1-99 级角色城镇聊天输入「领取成长胶囊」领取。");
         }
     }
 
@@ -233,7 +233,7 @@ public sealed partial class GameServer
         {
             s.CapsuleFullNotified = true;
             await ActivityFeedbackAsync(stream, s,
-                "冒險團成長膠囊已充滿 10 顆（再刷滿級經驗不再累積），1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+                "冒险团成长胶囊已充满 10 颗（再刷满级经验不再累积），1-99 级角色城镇聊天输入「领取成长胶囊」领取。");
         }
         else if (next.Capsule < AdventureRules.CapsuleCapacity) s.CapsuleFullNotified = false;
         if (s.Adventure == next) return;

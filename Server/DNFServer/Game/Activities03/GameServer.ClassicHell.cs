@@ -50,7 +50,7 @@ public sealed partial class GameServer
         if (ClassicHellPlanned(s.DungeonId)) return;
         _log.Write($"DIAG classic-hell-unplanned dungeon={s.DungeonId} char={s.Selected?.Id}");
         await ActivityFeedbackAsync(stream, s,
-            "經典深淵 · 本副本深淵尚未啟用，本次以普通模式進入，未扣除深淵派對邀請函。");
+            "经典深渊 · 本副本深渊尚未启用，本次以普通模式进入，未扣除深渊派对邀请函。");
     }
 
     internal static string ClassicHellSelfTest()

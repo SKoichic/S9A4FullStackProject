@@ -35,8 +35,8 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
-    // 故事簿任務為帳號共用：任一角色已完成/已接取/已解鎖都算已處理，
-    // 提示後不消耗。回傳 null 表示可使用。
+    // 故事簿任务为账号共用：任一角色已完成/已接取/已解锁都算已处理，
+    // 提示后不消耗。回传 null 表示可使用。
     internal string StoryBookBlockReason(CharRow expected, uint quest)
     {
         lock (_gate)
@@ -49,8 +49,8 @@ public sealed partial class CharStore
         }
     }
 
-    // 故事簿完成狀態為帳號共用（同 StoryBookBlockReason）：任一角色
-    // 完成的故事任務，全部角色的故事簿都要顯示已完成。
+    // 故事簿完成状态为账号共用（同 StoryBookBlockReason）：任一角色
+    // 完成的故事任务，全部角色的故事簿都要显示已完成。
     internal uint[] AccountCompletedStoryBooks(CharRow row)
     {
         if (row == null) return Array.Empty<uint>();
@@ -105,12 +105,12 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    // N703 STORY_BOOK_INFO：故事簿 UI 的完成章節只認這包，不讀
-    // N342 完成位圖。此前從未下發，用書接任務、甚至任務已完成，
-    // 簿內永遠顯示「沒有進行中或者完成的故事簿」。
-    // 格式（95JP 同協議實證）：U32 數量 + 每筆 48B 記錄，
-    // 記錄首字節=完成態 1，+4 處 U32 任務號，其餘保留 0。
-    // 進行中章節由客戶端依 N561 已接任務自行呈現。
+    // N703 STORY_BOOK_INFO：故事簿 UI 的完成章节只认这包，不读
+    // N342 完成位图。此前从未下发，用书接任务、甚至任务已完成，
+    // 簿内永远显示「没有进行中或者完成的故事簿」。
+    // 格式（95JP 同协议实证）：U32 数量 + 每笔 48B 记录，
+    // 记录首字节=完成态 1，+4 处 U32 任务号，其余保留 0。
+    // 进行中章节由客户端依 N561 已接任务自行呈现。
     internal static byte[] StoryBookInfo703(IReadOnlyList<uint> completed)
     {
         var ids = completed.Where(id => id is > 0 and < 30000)
@@ -131,10 +131,10 @@ public sealed partial class GameServer
             StoryBookInfo703(_store.AccountCompletedStoryBooks(row)),
             "story-book-info703");
 
-    // 故事簿右鍵走 C507 USE_STACKABLE_ACTION action=139，body 19B：
+    // 故事簿右键走 C507 USE_STACKABLE_ACTION action=139，body 19B：
     // [U16 slot][U8 0][U32 0][U32 139][U32 quest][U32 0]（2026-12-25
-    // 實測 slot=65 quest=2905）。此前 507 只認完成券/成長券 action，
-    // 139 落入 badbody 無回覆，53 本故事簿全部無法使用；C44 入口保留。
+    // 实测 slot=65 quest=2905）。此前 507 只认完成券/成长券 action，
+    // 139 落入 badbody 无回复，53 本故事簿全部无法使用；C44 入口保留。
     internal static bool TryParseStoryBookAction(byte[] body, out ushort slot, out uint quest)
     {
         slot = 0; quest = 0;

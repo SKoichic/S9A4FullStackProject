@@ -66,7 +66,7 @@ internal sealed record StoryBoss(uint Dungeon,uint Map,ushort Actor,uint Code)
         s.ActiveDungeonRoute is { } route && route.Quest == s.SirocoChainQuest &&
         route.Dungeon == s.DungeonId && (route.Quest,s.DungeonId,s.MapId,actor) switch
         {
-            // 延遲終點電影隱藏銷毀占位怪, 零經驗/掉落 (3204 電影227 等)。
+            // 延迟终点电影隐藏销毁占位怪, 零经验/掉落 (3204 电影227 等)。
             (3204,24,53486,456) => true,
             (3206,25,53500,456) => true,
             (3243,35,91428,448) => true,

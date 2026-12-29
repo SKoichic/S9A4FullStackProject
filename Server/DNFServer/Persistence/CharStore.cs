@@ -71,12 +71,12 @@ public sealed partial class CharStore
         public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
         public Dictionary<string,long[]> AccountCubes {get;set;} = new();
-        // 舊版晶體/靈魂倉庫帳號總量欄位；現由 FileDb.AccountCubes 唯一維護，
-        // 此欄位只在首次遷移時被 AccountCubes 讀取，不再單獨鏡像或寫入。
+        // 旧版晶体/灵魂仓库账号总量栏位；现由 FileDb.AccountCubes 唯一维护，
+        // 此栏位只在首次迁移时被 AccountCubes 读取，不再单独镜像或写入。
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,long[]>? AccountFixedItems {get;set;}
-        // 舊版新角色點卷一次性發放標記，保留欄位兼容舊存檔；
-        // 現行規則為每次創角都補足至 100 萬，不再以此標記限制。
+        // 旧版新角色点卷一次性发放标记，保留栏位兼容旧存档；
+        // 现行规则为每次创角都补足至 100 万，不再以此标记限制。
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,bool>? NewCharCeraGranted {get;set;}
 
@@ -109,11 +109,11 @@ public sealed partial class CharStore
 
 	private readonly object _gate = new object();
 
-	// 存檔 debounce：SaveFile 只發佈記憶體快照並排程落盤（120ms 內
-	// 多次存檔合併一次全量序列化+fsync），接任/完成 ACK 不再等磁碟。
-	// 快照整體原子替換，崩潰最多回退到 120ms 前的一致狀態，不會
-	// 出現獎勵已發但任務未完成之類的半套狀態。斷線、關機
-	// (ProcessExit) 與 create-account 都會 FlushPendingSave 立即落盤。
+	// 存档 debounce：SaveFile 只发布内存快照并排程落盘（120ms 内
+	// 多次存档合并一次全量序列化+fsync），接任/完成 ACK 不再等磁碟。
+	// 快照整体原子替换，崩溃最多回退到 120ms 前的一致状态，不会
+	// 出现奖励已发但任务未完成之类的半套状态。断线、关机
+	// (ProcessExit) 与 create-account 都会 FlushPendingSave 立即落盘。
 	private readonly object _saveGate = new object();
 	private bool _savePending;
 	private bool _saveScheduled;
@@ -296,10 +296,10 @@ public sealed partial class CharStore
         }
     }
 
-    // 發佈記憶體快照並排程 debounce 落盤（見 _saveGate 欄位說明）。
-    // StageAccountCera 的校驗仍同步執行，校驗失敗照舊拋出拒絕本次變更；
-    // 只有序列化+fsync+替換檔案移到背景，失敗會記錄並自動重試，
-    // 期間記憶體狀態不回退（下一次成功落盤即追上）。
+    // 发布内存快照并排程 debounce 落盘（见 _saveGate 栏位说明）。
+    // StageAccountCera 的校验仍同步执行，校验失败照旧抛出拒绝本次变更；
+    // 只有序列化+fsync+替换文件移到背景，失败会记录并自动重试，
+    // 期间内存状态不回退（下一次成功落盘即追上）。
     private void SaveFile(FileDb next = null)
 	{
 		lock (_gate)
@@ -326,9 +326,9 @@ public sealed partial class CharStore
 		});
 	}
 
-	// 立即把待落盤快照寫入 store.json（序列化在 _gate 內完成，
-	// 避免與原地修改共用集合的路徑競態；寫檔+fsync 在 _gate 外，
-	// 不再堵住其他封包）。無待落盤時直接返回。
+	// 立即把待落盘快照写入 store.json（序列化在 _gate 内完成，
+	// 避免与原地修改共用集合的路径竞态；写档+fsync 在 _gate 外，
+	// 不再堵住其他数据包）。无待落盘时直接返回。
 	public bool FlushPendingSave()
 	{
 		lock (_saveGate)
@@ -372,7 +372,7 @@ public sealed partial class CharStore
 		}
 	}
 
-    // debounce 落盤 + 非同步日誌自測：臨時目錄，不碰真存檔。
+    // debounce 落盘 + 非同步日志自测：临时目录，不碰真存档。
     internal static string SaveSelfTest()
     {
         string root = Path.Combine(Path.GetTempPath(),
@@ -923,7 +923,7 @@ public sealed partial class CharStore
 			exp = TotalExpForLevel(level),
 			gold = 0,
 			cera = 0,
-			duel_grade = DuelGradeSupreme1, // 新角色決鬥等級直接至尊1
+			duel_grade = DuelGradeSupreme1, // 新角色决斗等级直接至尊1
 			duel_win_point = DuelNewWinPoint,
 			duel_wins = DuelNewWins,
 			duel_losses = 0,
@@ -943,7 +943,7 @@ public sealed partial class CharStore
 			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
-			personal_cargo_expansion_stage = 16, // 新角色個人倉庫直接滿倉庫：8 + 16*16 = 264 格
+			personal_cargo_expansion_stage = 16, // 新角色个人仓库直接满仓库：8 + 16*16 = 264 格
 			created = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
 		});
 	}
@@ -1409,7 +1409,7 @@ public sealed partial class CharStore
 				Job = item2
 			};
             SaveRosterRow(num, charRow2);
-            // 回傳同步後（點券/晶體/靈魂鏡像）的存檔列，而非同步前副本。
+            // 回传同步后（点券/晶体/灵魂镜像）的存档列，而非同步前副本。
 			return _file.Characters[num];
 		}
 	}
@@ -3162,14 +3162,14 @@ public sealed partial class CharStore
             if (id == 0) return null;
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
-            // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：每次創建
-            // 新角色都把餘額補足至 100 萬，低於補到 100 萬、高於不扣；
-            // 刪角重建可再次補足（用戶明確要求）。只由創角觸發。
-            // StageAccountCera 會把新角色與帳號錢包的差額入帳並同步所有角色。
+            // 点卷是账号级钱包（AccountCera，镜像到每个角色）：每次创建
+            // 新角色都把余额补足至 100 万，低于补到 100 万、高于不扣；
+            // 删角重建可再次补足（用户明确要求）。只由创角触发。
+            // StageAccountCera 会把新角色与账号钱包的差额入帐并同步所有角色。
             wallet = Math.Max(wallet, 1_000_000);
             charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
-            // 帳號倉庫同步開滿：商城擴展銷售表最後一檔為 248 格，
-            // 已高於此值不降級。個人倉庫已在 NewState 設為滿階 264 格。
+            // 账号仓库同步开满：商城扩展销售表最后一档为 248 格，
+            // 已高于此值不降级。个人仓库已在 NewState 设为满阶 264 格。
             int accountCargoMax = 32 + (AccountCargoSales.Length - 1) * 8;
             if (_file.AccountCargoCapacity.GetValueOrDefault(accountId) < accountCargoMax)
             {
@@ -3182,7 +3182,7 @@ public sealed partial class CharStore
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
             SaveFile(next);
-            // 回傳已繼承帳號晶體/靈魂鏡像的存檔列。
+            // 回传已继承账号晶体/灵魂镜像的存档列。
 			return _file.Characters.First(c => c.Id == id);
 
 		}

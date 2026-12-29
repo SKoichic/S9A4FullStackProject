@@ -393,8 +393,8 @@ public static class Program
 				ProfileLogin = (pipe, payload) => SoloLogin.AuthorizeProfile(pipe, payload, store, pending)
 			};
 			gm.Start();
-			// GM 熱更新通道（Linux/雲端工作台用）：只綁 loopback + token。
-			// 綁定失敗不擋遊戲服啟動，工作台會回退停服寫入並明確提示。
+			// GM 热更新通道（Linux/云端工作台用）：只绑 loopback + token。
+			// 绑定失败不挡游戏服启动，工作台会回退停服写入并明确提示。
 			if (GmHttpHost.Enabled)
 			{
 				try { workers.Add(new GmHttpHost(root, new GmApplication(store, game, log, root), log).RunAsync(cts.Token)); }

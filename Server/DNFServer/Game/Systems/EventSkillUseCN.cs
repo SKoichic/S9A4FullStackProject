@@ -73,8 +73,8 @@ public sealed partial class GameServer
         s.AwakeningTitleReport=null;
         var receipt=s.PaidSkillCubes;
         s.PaidSkillCubes=null;
-        // 本版客户端 C38 實測為 15 字節（舊格式 11 字節），技能 ID 同在偏移 1；
-        // 只認 11 會把全部技能使用事件丟掉，成長任務永遠不計數。
+        // 本版客户端 C38 实测为 15 字节（旧格式 11 字节），技能 ID 同在偏移 1；
+        // 只认 11 会把全部技能使用事件丢掉，成长任务永远不计数。
         if (body.Length is not (11 or 15) || s.Phase!="Dungeon" || s.DungeonId==0 || s.PlayerDead ||
             s.SettlementStarted || s.Selected is not {} row || !CurrentPlayer(s)) return;
         int skill=BitConverter.ToUInt16(body,1);
@@ -111,8 +111,8 @@ public sealed partial class GameServer
         // FIX-0011. The title also counts the first awakening below level 100.
         // Classify before considering the skill-switch mission (not an awakening).
         bool title=awakening!=0 || EventSkillUseCN.FirstAwakeningCast(row.Job,grow,skill);
-        // 成長類任務練級期間就計數：二覺技能（13）在 Lv75 二覺後即可完成，
-        // 不能再用 Lv100 門檻擋；三覺技能（22）本身是 Lv100 技能，維持門檻。
+        // 成长类任务练级期间就计数：二觉技能（13）在 Lv75 二觉后即可完成，
+        // 不能再用 Lv100 门槛挡；三觉技能（22）本身是 Lv100 技能，维持门槛。
         int mission=awakening==13 || row.Level>=100 ? awakening : 0;
         if (mission==0 && SkillSwitchCN.Has(row) &&
 

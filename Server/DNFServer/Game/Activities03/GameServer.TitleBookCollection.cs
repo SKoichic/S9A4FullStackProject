@@ -7,14 +7,14 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 稱號簿收藏（展示欄）：C404 放入 / C405 取出或直接穿戴 / C415 查看他人 /
-// C560 展示稱號，進城以 N344 同步 5 個分類。封包格式對齊 110cn
-// Client110TitleBookPackets（原生客戶端驗證）：請求 20B = 5*U32，
-// 成功 ACK 17B，失敗 ACK 11B。失敗也必須回 11B，否則客戶端會把來源
-// 容器（背包）與稱號簿一起鎖住，連帶倉庫存取、賣店、丟棄都發不出封包。
-// 存檔：state["title_book_items"] = [[分類,格,物品],...]；物品屬性
-// （封印/耐久/打造/異變）沿用既有屬性表，鍵 = 196608+分類*1024+格，
-// 與背包裸槽、穿戴 65536+、倉庫 131072+ 分段不重疊。
+// 称号簿收藏（展示栏）：C404 放入 / C405 取出或直接穿戴 / C415 查看他人 /
+// C560 展示称号，进城以 N344 同步 5 个分类。数据包格式对齐 110cn
+// Client110TitleBookPackets（原生客户端验证）：请求 20B = 5*U32，
+// 成功 ACK 17B，失败 ACK 11B。失败也必须回 11B，否则客户端会把来源
+// 容器（背包）与称号簿一起锁住，连带仓库存取、卖店、丢弃都发不出数据包。
+// 存档：state["title_book_items"] = [[分类,格,物品],...]；物品属性
+// （封印/耐久/打造/异变）沿用既有属性表，键 = 196608+分类*1024+格，
+// 与背包裸槽、穿戴 65536+、仓库 131072+ 分段不重叠。
 public sealed partial class CharStore
 {
     internal const int TitleBookCategories = 5;
@@ -55,7 +55,7 @@ public sealed partial class CharStore
 
     private static bool IsTitleItem(long item) => EquipmentMetadata.WornSlot(item) == 17;
 
-    // C404：srcType 0=背包 3=穿戴（稱號槽）。成功回傳新列，失敗 null。
+    // C404：srcType 0=背包 3=穿戴（称号槽）。成功回传新列，失败 null。
     internal CharRow? TitleBookPut(CharRow expected, uint srcType, uint srcSlot,
         uint itemId, uint category, uint bookSlot)
     {
@@ -99,8 +99,8 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, root.ToJsonString());
     }
 
-    // C405：dstType 0=背包 3/17=直接穿戴（原穿戴稱號退回背包空位，不遺失）。
-    // 成功回傳 (新列, 解析後目標格)；穿戴時目標格回客戶端慣用的 13。
+    // C405：dstType 0=背包 3/17=直接穿戴（原穿戴称号退回背包空位，不遗失）。
+    // 成功回传 (新列, 解析后目标格)；穿戴时目标格回客户端惯用的 13。
     internal (CharRow? Row, uint DstSlot) TitleBookGet(CharRow expected, uint dstType,
         uint dstSlot, uint itemId, uint category, uint bookSlot)
     {
@@ -159,7 +159,7 @@ public sealed partial class CharStore
         return (row, row == null ? 0u : resolved);
     }
 
-    // C560 展示稱號：只能選稱號簿內現有的稱號，0 = 取消展示。
+    // C560 展示称号：只能选称号簿内现有的称号，0 = 取消展示。
     internal CharRow? SetCloneTitle(CharRow expected, uint titleId)
     {
         if (expected == null) return null;
@@ -201,8 +201,8 @@ public sealed partial class GameServer
         return body.ToArray();
     }
 
-    // N344：U8 他人旗標 + U16 角色 + U32 分類 + U32 數量 + 每件 31B
-    // （無稱號附魔擴展時）。欄位對齊 110cn ListNotice。
+    // N344：U8 他人旗标 + U16 角色 + U32 分类 + U32 数量 + 每件 31B
+    // （无称号附魔扩展时）。栏位对齐 110cn ListNotice。
     private static byte[] TitleBookListNotice(CharRow row, bool other, ushort peerId, int category)
     {
         var items = CharStore.GetTitleBookItems(row)
@@ -231,7 +231,7 @@ public sealed partial class GameServer
             Wire.PutU32(body, hasState && ModCatalog.ShowCard(state!.EnchantCard) ? state.EnchantCard : 0u);
             body.Add(0); body.Add(0);
             Wire.PutU16(body, (ushort)(hasState && ampType > 0 ? Math.Clamp(state!.Value, 0, 65535) : 0));
-            Wire.PutU32(body, 0); // 無稱號附魔擴展
+            Wire.PutU32(body, 0); // 无称号附魔扩展
             Wire.PutU32(body, uint.MaxValue); // 永久
             body.Add(0); // tailFlag
         }

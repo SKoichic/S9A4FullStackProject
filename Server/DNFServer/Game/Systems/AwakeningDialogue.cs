@@ -78,7 +78,7 @@ public sealed partial class CharStore {
       refund+=AwakeningSp.Cost(discount,expected.Job,id,def,rank);
    }
    WriteSkills(root,skills,GetSpSpent(expected)-refund);
-   // PK 套同步移除退役技能並退還其 SP，否則三覺後 PK 欄殘留舊技能。
+   // PK 套同步移除退役技能并退还其 SP，否则三觉后 PK 栏残留旧技能。
    if(root["duel_skills"] is JsonArray)
    {
     using var doc=System.Text.Json.JsonDocument.Parse(root.ToJsonString());

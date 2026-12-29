@@ -86,7 +86,7 @@ public sealed partial class GameServer
         return rest;
     }
 
-    // 黑鑽常開：出圖不虛弱，已有虛弱進城清除（顯示一律0，存檔在UpdateTownRest清）。
+    // 黑钻常开：出图不虚弱，已有虚弱进城清除（显示一律0，存档在UpdateTownRest清）。
     private int RestLeft(GameSession s) => s.Perks.BlackDiamond ? 0 :
         s.Selected is {} row ? RestFor(s,row).Current() : 0;
 
@@ -137,7 +137,7 @@ public sealed partial class GameServer
         if (n==0) rest.Reset(0,false);
     }
 
-    // 修煉場(5000)是練習場, 進出不算撤退, 不套虛弱; 其餘特殊副本同理。
+    // 修炼场(5000)是练习场, 进出不算撤退, 不套虚弱; 其余特殊副本同理。
     internal static bool IsPracticeDungeon(uint id) => id==5000;
     internal static bool RetreatDungeonWeakens(uint id) =>
         id!=0 && !IsPracticeDungeon(id) && !TutorialCatalog.IsTutorial(id) &&
@@ -156,7 +156,7 @@ public sealed partial class GameServer
 
     private void RecordRetreat(GameSession s)
     {
-        if (s.Perks.BlackDiamond) return; // 黑鑽常開，撤退不虛弱
+        if (s.Perks.BlackDiamond) return; // 黑钻常开，撤退不虚弱
         if (s.Selected is not {} row || !CurrentPlayer(s) || CharStore.PcRestProtected(row,DateTimeOffset.UtcNow) ||
             _store.SaveTownRest(row,600) is not {} saved) return;
         if (!ReferenceEquals(row,saved)) ApplyTicketRow(s,saved);

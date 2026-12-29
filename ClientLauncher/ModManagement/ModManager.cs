@@ -200,7 +200,6 @@ internal sealed partial class ModManager
         if(verify)
         {
             CheckDeployed(data);
-            if(data.AppliedPvfHash==null && !Path.Exists(original))RequireHash(Path.Combine(client,Script),BasePvf);
             RequireIdle();
             if(Load().Revision!=data.Revision)throw new IOException("资料在核对期间有更改，请重试。");
         }
@@ -283,8 +282,7 @@ internal sealed partial class ModManager
                     throw new IOException("发现不在当前清单中的已部署图包，已保留文件并暂停启动。"+slot);
             }
         }
-        if(data.AppliedPvfHash!=null||Path.Exists(original))
-            RequireHash(Path.Combine(client,Script),data.AppliedPvfHash??BasePvf);
+        // 客户端 PVF 允许被外部替换，启动时不按清单摘要拦截。
         ValidateRules(data);
     }
 
@@ -411,8 +409,8 @@ internal sealed partial class ModManager
             var pack=packs[at];
             if(action is "galleryOn" or "galleryOff" or "stormOn" or "stormOff")
             {
-                if(!Unified(pack)||pack.RemoveOnPlay||!Selected(pack))
-                    throw new InvalidDataException("请先启用典藏 MOD 并刷新。");
+                if(!Unified(pack)||pack.RemoveOnPlay)
+                    throw new InvalidDataException("当前作品不可调整典藏选项。");
                 var flags=before.CollectionOptions??new CollectionFlags();
                 bool enable=action.EndsWith("On",StringComparison.Ordinal);
                 var update=action is "galleryOn" or "galleryOff"

@@ -18,8 +18,8 @@ internal static class GriefTowerCN
     internal sealed record State(string Day="", int Passed=0, int Tries=0, bool Cleared=false, Guid Entry=default)
     {
         internal int Floor => Cleared ? Passed : Passed%100+1;
-        // 悲嘆通關後選圖立刻顯示下一層（dof 亡者峽谷修復），不再等到第二天；
-        // 入場仍用 Floor，當天已通關本來就會被 Left=0 擋下。
+        // 悲叹通关后选图立刻显示下一层（dof 亡者峡谷修复），不再等到第二天；
+        // 入场仍用 Floor，当天已通关本来就会被 Left=0 挡下。
         internal int SelectorFloor => Cleared && Passed<100 ? Passed+1 : Floor;
         internal uint Dungeon => (uint)(First+Floor-1);
         internal int Left => Cleared ? 0 : Math.Max(0,2-Tries);
@@ -68,10 +68,10 @@ internal static class GriefTowerCN
             new Dictionary<int,(uint Item,uint Count)[]>{[0]=Prizes};
     }
 
-    // 悲嘆原生結算不是普通翻牌（34/35 客戶端不開、不回 C69/C70）：
-    // 專用結算頁 1255 = [耗時 u32][通關層 u16][條數 u8][物品/數量 u32 對]。
-    // dof100service 亡者峽谷修復（b09b9255/763899fd）按 100 客戶端讀取函數核對：
-    // 0/1267 在 100 客戶端沒有處理函數，發了不會彈窗，改發 1255。
+    // 悲叹原生结算不是普通翻牌（34/35 客户端不开、不回 C69/C70）：
+    // 专用结算页 1255 = [耗时 u32][通关层 u16][条数 u8][物品/数量 u32 对]。
+    // dof100service 亡者峡谷修复（b09b9255/763899fd）按 100 客户端读取函数核对：
+    // 0/1267 在 100 客户端没有处理函数，发了不会弹窗，改发 1255。
     internal const ushort ClearRewardOpcode=1255;
     internal static byte[] ClearReward1255(uint elapsedMs,int floor,(uint Item,uint Count)[] prizes)
     {

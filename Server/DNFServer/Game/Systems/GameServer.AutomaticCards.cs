@@ -251,8 +251,8 @@ public sealed partial class GameServer {
   if(s.Expedition!=null || s.ExpeditionView!=null) await ExpeditionClockAsync(stream,s);
   if(s.Land!=null){await LandClockAsync(stream,s);return;}
   if(s.SoulRush!=null){await SoulRushClockAsync(stream,s);return;}
-  // 祭壇/悲嘆專用結算播完自動回城：同95JP第三段後伺服器主動返城，
-  // 只是不等60秒。獎勵結算時已入帳，走既有C42回城流程切場景。
+  // 祭坛/悲叹专用结算播完自动回城：同95JP第三段后服务器主动返城，
+  // 只是不等60秒。奖励结算时已入帐，走既有C42回城流程切场景。
   if(s.SettlementAutoReturnDue!=default && now>=s.SettlementAutoReturnDue){
    object? run=s.SettlementAutoReturnRun;
    s.SettlementAutoReturnDue=default; s.SettlementAutoReturnRun=null;

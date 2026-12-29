@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 移植自 dof100service 的 LocalItemProtection（C267/268/705/706）與應急晶塊商店（C21 商店 280）。
-// 存檔沿用本服原有的 equipment_lock / sort_lock 欄位：格號 -> 上鎖時的物品編號。
-// 出售、分解、整理、移動等流程本來就讀這兩個欄位，不需另外改動。
+// 移植自 dof100service 的 LocalItemProtection（C267/268/705/706）与应急晶块商店（C21 商店 280）。
+// 存档沿用本服原有的 equipment_lock / sort_lock 栏位：格号 -> 上锁时的物品编号。
+// 出售、分解、整理、移动等流程本来就读这两个栏位，不需另外改动。
 public sealed partial class CharStore
 {
     private static readonly string[] ItemLockFields = { "equipment_lock", "sort_lock" };
@@ -30,7 +30,7 @@ public sealed partial class CharStore
         return slots;
     }
 
-    // 鎖定的物品已被用完、到期清除或換成別的物品時，順手清掉舊鎖，避免空格一直被佔住。
+    // 锁定的物品已被用完、到期清除或换成别的物品时，顺手清掉旧锁，避免空格一直被占住。
     private static string DropStaleItemLocks(CharRow expected, string state)
     {
         if (!HasItemLocks(state)) return state;
@@ -78,7 +78,7 @@ public sealed partial class CharStore
         return CommitCharacterState(row, root.ToJsonString());
     }
 
-    // serverparameter_chn.etc [emergency consumable shop]：無色 1000，其餘四色 2000 金幣。
+    // serverparameter_chn.etc [emergency consumable shop]：无色 1000，其余四色 2000 金币。
     internal static long EmergencyCubePrice(uint item) => item switch
     {
         3037 => 1000L,
@@ -149,7 +149,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)), "emergency-cube-gold14");
     }
 
-    // 成功回覆：1、列表 U8、格號 U16、U32 零。
+    // 成功回复：1、列表 U8、格号 U16、U32 零。
     private static byte[] ItemLockAck(int slot)
     {
         var body = new List<byte> { 1, 0 };
@@ -158,7 +158,7 @@ public sealed partial class GameServer
         return body.ToArray();
     }
 
-    // N251：U16 數量，每列為列表 U8、格號 U16、狀態 U8；尾端補零到 8 的倍數。
+    // N251：U16 数量，每列为列表 U8、格号 U16、状态 U8；尾端补零到 8 的倍数。
     private static byte[] ItemLockStates(IReadOnlyCollection<int> slots, byte state)
     {
         var body = new List<byte>();
@@ -189,7 +189,7 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream, s, "目前只能锁定背包内的装备或道具，请先卸下再锁定。");
             return;
         }
-        // C267 在已上鎖時代表解鎖；C268 與 C706 只解鎖。
+        // C267 在已上锁时代表解锁；C268 与 C706 只解锁。
         bool locked = op == 705 || op == 267 && !CharStore.ItemLocks(row, false).Contains(slot);
         var saved = _store.SetItemLock(row, slot, position, locked);
         if (saved == null)
@@ -204,7 +204,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 0, 251, ItemLockStates(new[] { slot }, (byte)(locked ? 1 : 0)), "item-lock251");
     }
 
-    // N13 會重建客戶端背包物件，鎖定圖示要在本次請求結束前補回。
+    // N13 会重建客户端背包物件，锁定图示要在本次请求结束前补回。
     private async Task RestoreItemLocksAsync(Stream stream, GameSession s)
     {
         s.ItemLockRestorePending = false;

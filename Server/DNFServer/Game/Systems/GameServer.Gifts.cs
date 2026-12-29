@@ -378,7 +378,7 @@ public sealed partial class GameServer
             await PublishBagReceiptAsync(stream,s,timedGift,prior,updated,id=>FestivalName(id));
         if(chatCommand && plan.Source==490026346)
             await ActivityFeedbackAsync(stream,s,
-                $"聖域降臨 · 已開外盒，{FestivalName(plan.Rewards[0].Item)}已放入消耗品欄，右鍵它即可選Lv105武器。");
+                $"圣域降临 · 已开外盒，{FestivalName(plan.Rewards[0].Item)}已放入消耗品栏，右键它即可选Lv105武器。");
         _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count}");
     }
 

@@ -162,10 +162,10 @@ public sealed partial class GameServer
 
     // 宇尤的黄金成长胶囊 490710140 是 [jumping lv]：右键走 C507
     // USE_STACKABLE_ACTION action=193（19B [U16 slot][U8 0][U32 0]
-    // [U32 193][U32 arg][U32 0]，2026-12-25 實測 slot=65 落
-    // ticket507-badbody 無回覆）。此前只有 C44 入口。經驗沿用
-    // [levelUpByTable] 1 85 95：Lv85 以下在賽麗亞旅館使用直達
-    // Lv95 起點經驗，不超級；ACK507 8B 同故事簿/凝視禮盒。
+    // [U32 193][U32 arg][U32 0]，2026-12-25 实测 slot=65 落
+    // ticket507-badbody 无回复）。此前只有 C44 入口。经验沿用
+    // [levelUpByTable] 1 85 95：Lv85 以下在赛丽亚旅馆使用直达
+    // Lv95 起点经验，不超级；ACK507 8B 同故事簿/凝视礼盒。
     internal static bool TryParseCapsuleAction193(byte[] body,out ushort slot)
     {
         slot=0;

@@ -71,7 +71,7 @@ public sealed partial class GameServer
         PreyRun c=>c.Remaining(now)>0, CosmoFiendWarRun d=>d.Remaining(now)>0, _=>false
     };
     // S9A4 的 AntonRaid 把小队编成保存在 Squads（成员顺序走 RaidRoster 的席位顺序），
-    // 因此这里返回 CharRow[]：按小隊归并后交给 AntonPackets.Modify/Members 重算队内槽位。
+    // 因此这里返回 CharRow[]：按小队归并后交给 AntonPackets.Modify/Members 重算队内槽位。
     private CharRow[] DisplayRoster(GameSession s){
         var real=RaidRoster(s);
         return s.Anton?.RaidType==6 && s.Anton.Squads.Count>0

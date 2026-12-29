@@ -67,7 +67,7 @@ public sealed partial class GameServer
         int day=FestivalDay(DateTimeOffset.UtcNow);
         if (day<old.Tree.Day) return;
         var tree=old.Tree.At(day);
-        // N2163 按原表 ID 排列。中文说明的 04 / 05 与挑战编号相反，不能按字串后缀换行。
+        // N2163 按原表 ID 排列。中文说明的 04 / 05 与挑战编号相反，不能按字符串后缀换行。
         // 原窗读取每行首个计数和末字节已领位，其余两字段仍保留本版默认值。
         var data=new byte[238];
         foreach (var rule in FestivalRules.TreeMissions)

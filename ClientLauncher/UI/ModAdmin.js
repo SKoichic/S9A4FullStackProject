@@ -93,7 +93,7 @@ function mountModPanel(confirmDialog) {
     }
     if (chosen && get("toggleMod")) {
       get("toggleMod").disabled = !canChange(chosen);
-      for(const cb of details.querySelectorAll("[data-option]"))cb.disabled=!canChange(chosen)||!chosen.enabled;
+      for(const cb of details.querySelectorAll("[data-option]"))cb.disabled=!canChange(chosen);
       get("toggleMod").title = limit(chosen);
       get("removeMod").disabled = !canRemove(chosen);
       get("removeMod").title = get("removeMod").disabled ? limit(chosen) : "";
@@ -205,7 +205,7 @@ function mountModPanel(confirmDialog) {
         check.onchange=()=>{
           const enabled=check.checked;
           check.checked=!enabled;
-          if(canChange(item)&&item.enabled)send(key.toLowerCase()+(enabled?"On:":"Off:")+item.id);
+          if(canChange(item))send(key.toLowerCase()+(enabled?"On:":"Off:")+item.id);
         };
         label.append(check,document.createTextNode(title));box.append(label);
       }

@@ -128,7 +128,7 @@ public sealed partial class GameServer
                     await SendAsync(stream,s,0,584,AntonPackets.Remaining(0,remaining),"raid-project-remain584");
                 }
             }
-            return; // 現代團符號/地下城狀態由各團看板 N571/N621 同步，不發安徒恩佔位 570/572。
+            return; // 现代团符号/地下城状态由各团看板 N571/N621 同步，不发安徒恩占位 570/572。
         }
 
         await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(raid), "anton-symbols570");
@@ -288,7 +288,7 @@ public sealed partial class GameServer
                         await SendAsync(stream, s, 1, 656, Packets.Ack(ack.ToArray()), "anton-ack656");
                     }
                     break;
-                case 657: // LEAVE_RAID: U16 charId（自己=退團，他人=團長踢人）
+                case 657: // LEAVE_RAID: U16 charId（自己=退团，他人=团长踢人）
                     if (body.Length < 2)
                         throw new InvalidDataException("Leave raid actor");
                     if (s.Phase != "Town") throw new InvalidOperationException("Leave raid from waiting town");
@@ -346,7 +346,7 @@ public sealed partial class GameServer
                         throw new InvalidDataException("Raid rejoin identity");
                     if (s.Anton == null)
                     {
-                        // 斷線保留席位歸隊：還原戰局與小隊，不重扣票。
+                        // 断线保留席位归队：还原战局与小队，不重扣票。
                         if (!await TryRestoreRaidSeatAsync(s, BitConverter.ToUInt32(body, 0)))
                             throw new InvalidOperationException("No retained raid seat");
                         break;

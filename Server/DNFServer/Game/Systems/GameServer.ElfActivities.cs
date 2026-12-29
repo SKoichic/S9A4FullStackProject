@@ -57,7 +57,7 @@ public sealed partial class GameServer
             Cleared=0,Revision=checked(song.Revision+1)};
     }
 
-    // 仅用于已确认的精灵战歌开局请求。重新载入同一局不消耗次数，不能把查询当作开始。
+    // 仅用于已确认的精灵战歌开局请求。重新加载同一局不消耗次数，不能把查询当作开始。
     private Task<bool> StartElfSongAsync(Stream stream,GameSession s,long revision,
         Func<Festival,Festival,Purchase?>? prepare=null) =>
         FestivalOperationAsync(stream,s,4180,(row,old,day)=>

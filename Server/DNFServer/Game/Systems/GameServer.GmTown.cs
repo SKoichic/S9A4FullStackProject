@@ -103,8 +103,8 @@ public sealed partial class GameServer
     }
 
     // 与角色请求、选角、结算定时器使用同一把锁。界面的状态仅作提示。
-    // 不要求玩家連線是 loopback：雲端玩家遠端連入，GM 通道本身已是
-    // loopback+token 鑑權（gm-http）或本機命名管道，編輯權限由通道把關。
+    // 不要求玩家连线是 loopback：云端玩家远端连入，GM 通道本身已是
+    // loopback+token 鉴权（gm-http）或本机命名管道，编辑权限由通道把关。
     internal bool GmTownReady(int id) =>
         _online.TryGetValue(id,out var s) && !s.Closing && s.IsLoopback && s.Stream != null && CurrentPlayer(s) &&
 
@@ -209,8 +209,8 @@ public sealed partial class GameServer
         }
     }
 
-    // 公會熱更新後刷新所有在線城鎮角色的公會顯示（加入/退出/滿級/改名）。
-    // 與玩家請求同一把鎖，避免與角色操作交錯下發。
+    // 公会热更新后刷新所有在线城镇角色的公会显示（加入/退出/满级/改名）。
+    // 与玩家请求同一把锁，避免与角色操作交错下发。
     internal async Task RefreshGmGuildAsync()
     {
         if (_testCommandContext.Value) { await RefreshGmGuildCoreAsync(); return; }
@@ -276,8 +276,8 @@ public sealed partial class GameServer
             if (op == "duel") await SendQuestCharacterStateAsync(stream,s);
             await SendAsync(stream,s,0,37,Packets.ExpBody((byte)row.Level,CharStore.GetExp(row),
                 (ushort)AvailableSp(s,row.Level),DuelWinPointGain(s,row)),"gm-duel37");
-            // 段位達標即完成決鬥任務（4742/4744）：重發已接列表，
-            // 在線玩家不用重登就看到任務變完成可交付。
+            // 段位达标即完成决斗任务（4742/4744）：重发已接列表，
+            // 在线玩家不用重登就看到任务变完成可交付。
             if (op == "duel")
                 await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),
                     "gm-duel-active561","gm-duel-completed342");
@@ -340,7 +340,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,1734,RewardCountsFor(row),"gm-counts1734");
             await SendExileCounts1947Async(stream,s);
             await SendRaidEntranceInfoAsync(stream,s);
-            // 統整清單新增的亡者峽谷/哈林/希望等次數同樣在線重發，不踢人。
+            // 统整清单新增的亡者峡谷/哈林/希望等次数同样在线重发，不踢人。
             await PublishAltarEntriesAsync(stream,s);
             await PublishHarlemEntriesAsync(stream,s);
             await PublishEkernCountsAsync(stream,s);

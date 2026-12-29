@@ -7,35 +7,35 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 決鬥房三種:
-// 練習/AI決鬥 C50 包體(本版實測22字節): flags1 + 房名長U32 + 房名GBK
-// + reservedU16 + reserved1 + kind1 + difficulty1。kind=1/diff=0 是連續技練習
-// (房 mode6, 客戶端原生練習UI); kind=3/diff=1普通2冒險3勇士是
-// AI決鬥 (房 mode10, 客戶端原生管理器按PVF名單生成APC對手, 回合以C1279上報)。
-// 自由決鬥創建 C50(dof100service console-v4.2 同100版實證,
-// LocalFreeDuelPackets): preset1(0=自訂房名Block, 1..16=預設房名)
-// + [title Block] + mapU16(0隨機/1..7/FFFF隨機) + passwordFlag
+// 决斗房三种:
+// 练习/AI决斗 C50 包体(本版实测22字节): flags1 + 房名长U32 + 房名GBK
+// + reservedU16 + reserved1 + kind1 + difficulty1。kind=1/diff=0 是连续技练习
+// (房 mode6, 客户端原生练习UI); kind=3/diff=1普通2冒险3勇士是
+// AI决斗 (房 mode10, 客户端原生管理器按PVF名单生成APC对手, 回合以C1279上报)。
+// 自由决斗创建 C50(dof100service console-v4.2 同100版实证,
+// LocalFreeDuelPackets): preset1(0=自订房名Block, 1..16=预设房名)
+// + [title Block] + mapU16(0随机/1..7/FFFF随机) + passwordFlag
 // + [password Block] + kind1(=0自由房) + difficulty1(=0)。
-// 2026-12-24實測6字節包即 preset + map0 + 無密碼 + kind0 + diff0,
-// 首字節9/1/10/5是preset不是mode; 當時誤讀為mode並回N41
-// preset0空房名+map50036(練習地圖)+mode1+座位全255, 建房閃退。
-// 正確序: ACK50[1] -> N41單房(preset原樣, state1, owner座位,
-// map原樣, mode2組隊戰, 座位0-3隊伍1/2或255空, 4-7為254)
-// -> N23 area254。加入: 互發actor投影+N11端點 -> ACK51 17字節
-// (1+8座位ready/體力100) -> N43座位 -> N23 area254, 不發N26
-// (普通隊伍隊長槽, 會提示被任命為隊長)。準備/開始C53, 換座C52,
-// 模式C54, 地圖C59, 死亡C55->N46, 結算N49->C58->N47->C57回等待。
-// 無獎勵; 勇士全勝記風卷流雲2679, 連續技/壓制走C33房內回調。
-// AI對手由客戶端原生管理器按PVF etc/pvparcade 名單選(固定回合表+隨機池),
-// N41房包沒有可傳APC模板ID的字段(110cn原生分析同結論); 服務端能控制的
-// 只有房號/地圖/座位。此前房號恆為1(退出清零後重建), 客戶端選角種子恆定,
-// 每場第一個對手永遠同一隻; 改為每場隨機房號且不與上一場重複。
+// 2026-12-24实测6字节包即 preset + map0 + 无密码 + kind0 + diff0,
+// 首字节9/1/10/5是preset不是mode; 当时误读为mode并回N41
+// preset0空房名+map50036(练习地图)+mode1+座位全255, 建房闪退。
+// 正确序: ACK50[1] -> N41单房(preset原样, state1, owner座位,
+// map原样, mode2组队战, 座位0-3队伍1/2或255空, 4-7为254)
+// -> N23 area254。加入: 互发actor投影+N11端点 -> ACK51 17字节
+// (1+8座位ready/体力100) -> N43座位 -> N23 area254, 不发N26
+// (普通队伍队长槽, 会提示被任命为队长)。准备/开始C53, 换座C52,
+// 模式C54, 地图C59, 死亡C55->N46, 结算N49->C58->N47->C57回等待。
+// 无奖励; 勇士全胜记风卷流云2679, 连续技/压制走C33房内回调。
+// AI对手由客户端原生管理器按PVF etc/pvparcade 名单选(固定回合表+随机池),
+// N41房包没有可传APC模板ID的字段(110cn原生分析同结论); 服务端能控制的
+// 只有房号/地图/座位。此前房号恒为1(退出清零后重建), 客户端选角种子恒定,
+// 每场第一个对手永远同一只; 改为每场随机房号且不与上一场重复。
 public sealed partial class GameServer
 {
     private const ushort DuelPracticeMap = 50036;
-    private const byte DuelPracticeMode = 6;   // 連續技練習
-    private const byte DuelArcadeMode = 10;    // AI決鬥
-    private const byte DuelFreeKind = 2;       // 內部標記: 自由決鬥房(kind0)
+    private const byte DuelPracticeMode = 6;   // 连续技练习
+    private const byte DuelArcadeMode = 10;    // AI决斗
+    private const byte DuelFreeKind = 2;       // 内部标记: 自由决斗房(kind0)
 
     private enum FreeDuelPhase { Waiting, Fighting, Reports, Results }
 
@@ -43,7 +43,7 @@ public sealed partial class GameServer
     {
         internal byte Slot;
         internal GameSession Player;
-        internal byte Team;          // 0混戰/1/2隊伍, 255空座, 254觀戰空座
+        internal byte Team;          // 0混战/1/2队伍, 255空座, 254观战空座
         internal bool Ready, Alive, Reported;
         internal uint Kills;
     }
@@ -55,8 +55,8 @@ public sealed partial class GameServer
         internal byte[] Title = Array.Empty<byte>();
         internal ushort Map;
         internal byte[] Password = Array.Empty<byte>();
-        internal byte Owner;         // 房主座位號
-        internal byte Mode = 2;      // 1個人混戰 2組隊戰(建房預設)
+        internal byte Owner;         // 房主座位号
+        internal byte Mode = 2;      // 1个人混战 2组队战(建房预设)
         internal byte Winner = 255;
         internal FreeDuelPhase Phase = FreeDuelPhase.Waiting;
         internal long Deadline;
@@ -93,7 +93,7 @@ public sealed partial class GameServer
 
     internal sealed class DuelCreateRequest
     {
-        internal byte Kind;          // 0自由房 1練習 3AI決鬥
+        internal byte Kind;          // 0自由房 1练习 3AI决斗
         internal byte Difficulty;
         internal byte Preset;
         internal byte[] Title = Array.Empty<byte>();
@@ -112,9 +112,9 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 解析C50: kind0自由房(preset/title/map/password)與kind1/3練習/AI
-    // (preset0+title+reserved3+kind+difficulty)。preset0兩者同形,
-    // 以尾部判定: 練習/AI尾5字節[0,0,0,kind1/3,diff], 自由房尾
+    // 解析C50: kind0自由房(preset/title/map/password)与kind1/3练习/AI
+    // (preset0+title+reserved3+kind+difficulty)。preset0两者同形,
+    // 以尾部判定: 练习/AI尾5字节[0,0,0,kind1/3,diff], 自由房尾
     // mapU16+pwFlag+[pwBlock]+0+0。
     internal static bool ParseDuelCreateFull(byte[] body, out DuelCreateRequest req)
     {
@@ -125,7 +125,7 @@ public sealed partial class GameServer
         int at = 1;
         byte[] title = Array.Empty<byte>();
         if (preset == 0 && !ReadBlock(body, ref at, 128, out title)) return false;
-        // 練習/AI: title後reserved3零 + kind1/3 + difficulty
+        // 练习/AI: title后reserved3零 + kind1/3 + difficulty
         if (preset == 0 && body.Length - at == 5
             && body[at] == 0 && body[at + 1] == 0 && body[at + 2] == 0
             && (body[at + 3] == 1 && body[at + 4] == 0
@@ -155,7 +155,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 自測/舊呼叫相容: kind自由房回內部標記2, freeMode=preset。
+    // 自测/旧呼叫兼容: kind自由房回内部标记2, freeMode=preset。
     internal static bool ParseDuelCreate(byte[] body, out byte kind, out byte difficulty, out byte freeMode)
     {
         kind = 0; difficulty = 0; freeMode = 0;
@@ -169,8 +169,8 @@ public sealed partial class GameServer
     private static byte DuelRoomModeFor(byte kind, byte freeMode) =>
         kind == 1 ? DuelPracticeMode : kind == 3 ? DuelArcadeMode : (byte)2;
 
-    // N41單房行(不含列表計數): 房號/預設房名0/房名長0/狀態1等待/0/地圖/mode/
-    // 8座位(狀態+角色ID, 空座FF/FFFF)/0/U32 0, 共41字節。
+    // N41单房行(不含列表计数): 房号/预设房名0/房名长0/状态1等待/0/地图/mode/
+    // 8座位(状态+角色ID, 空座FF/FFFF)/0/U32 0, 共41字节。
     private static byte[] DuelRoomRow(ushort roomId, byte mode, IReadOnlyList<ushort> seatChars)
     {
         var w = new List<byte>();
@@ -194,7 +194,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // 自由房N41行: 房號/preset/[title Block]/state/owner/map/mode/
+    // 自由房N41行: 房号/preset/[title Block]/state/owner/map/mode/
     // 8座位(team+actor, 空座actor FFFF)/locked/U32 0。
     private static byte[] FreeDuelRoomRow(FreeDuelRoom room)
     {
@@ -221,7 +221,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // N42房狀態變更: 房號/state/owner/map/mode/U32 0, 共11字節。
+    // N42房状态变更: 房号/state/owner/map/mode/U32 0, 共11字节。
     private static byte[] FreeDuelChangedPacket(FreeDuelRoom room, byte? state = null)
     {
         var w = new List<byte>();
@@ -231,7 +231,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // N43座位變更: 房號/mode/座位數 + 每座(slot/team/actor)。
+    // N43座位变更: 房号/mode/座位数 + 每座(slot/team/actor)。
     private static byte[] FreeDuelSeatsPacket(FreeDuelRoom room, params byte[] slots)
     {
         var w = new List<byte>();
@@ -245,7 +245,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // ACK51加入: [1] + 8座位(ready + 初始體力100), 共17字節。
+    // ACK51加入: [1] + 8座位(ready + 初始体力100), 共17字节。
     private static byte[] FreeDuelJoinedPacket(FreeDuelRoom room)
     {
         var w = new List<byte> { 1 };
@@ -253,7 +253,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // N47戰果: winner/U32 0/U8 0/U32 0/人數 + 每人(actor/U32 0/U8 0/
+    // N47战果: winner/U32 0/U8 0/U32 0/人数 + 每人(actor/U32 0/U8 0/
     // U32 0/U32 0/U32 0/kills) + U16 0/U16 FFFF/U32 0/draw/U8 0/U32 0/U8 0。
     private static byte[] FreeDuelResultsPacket(FreeDuelRoom room)
     {
@@ -275,7 +275,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // 自由頻道回真實房列表, 排位頻道回空列表(練習/AI房不進列表)。
+    // 自由频道回真实房列表, 排位频道回空列表(练习/AI房不进列表)。
     internal byte[] DuelRoomListPacketFor(GameSession s)
     {
         if (!FreeDuelChannel(s)) return new byte[2];
@@ -290,7 +290,7 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    // 隨機房號: 不與上一場/當前房/已註冊自由房重複, 避免客戶端種子恆定。
+    // 随机房号: 不与上一场/当前房/已注册自由房重复, 避免客户端种子恒定。
     private ushort AllocateDuelRoomId(GameSession s)
     {
         for (int i = 0; i < 64; i++)
@@ -305,7 +305,7 @@ public sealed partial class GameServer
         return fallback;
     }
 
-    // 自由大廳觀眾: 自由頻道town10在線, 不含練習/AI房內的人。
+    // 自由大厅观众: 自由频道town10在线, 不含练习/AI房内的人。
     private GameSession[] FreeDuelViewers() => _online.Values
         .Where(p => FreeDuelChannel(p) && p.Phase == "Town" && p.Town == 10
             && CurrentPlayer(p) && p.Selected != null
@@ -324,7 +324,7 @@ public sealed partial class GameServer
             await SendToSessionAsync(peer, 0, op, body, what);
     }
 
-    // 進出房間場景標記: 進房area254, 退房回原area並給本人N24。
+    // 进出房间场景标记: 进房area254, 退房回原area并给本人N24。
     private async Task ShowFreeDuelAreaAsync(GameSession s, bool inside)
     {
         byte area = inside ? (byte)254 : (byte)s.Area;
@@ -337,7 +337,7 @@ public sealed partial class GameServer
                 "duel-free-areausers24");
     }
 
-    // 房內互發N11端點(不發N26隊長槽): 對方endpoint+Peer identity+體力100。
+    // 房内互发N11端点(不发N26队长槽): 对方endpoint+Peer identity+体力100。
     private async Task SendFreeDuelRoutesAsync(FreeDuelRoom room)
     {
         var players = room.Players;
@@ -392,7 +392,7 @@ public sealed partial class GameServer
             && !_freeDuelRooms.ContainsKey(s.DuelPracticeRoom)
             && (kind != 3 || s.DuelArcadeWins > 0 && !s.DuelArcadeCleared))
         {
-            // 同房重發建房: 重下發房間包讓客戶端重進, 不重置回合進度。
+            // 同房重发建房: 重下发房间包让客户端重进, 不重置回合进度。
             await SendAsync(stream, s, 0, 41,
                 DuelRoomPacket(s.DuelPracticeRoom, (ushort)s.Selected.Id, mode),
                 "duel-room-replay41");
@@ -407,13 +407,13 @@ public sealed partial class GameServer
         s.DuelArcadeWins = 0; s.DuelArcadeTotal = 0; s.DuelArcadeRound = 0; s.DuelArcadeCleared = false;
         await SendAsync(stream, s, 0, 41,
             DuelRoomPacket(room, (ushort)s.Selected.Id, mode), "duel-room41");
-        // 換房先下新房再刪舊房(110cn序), 避免客戶端當前房指針被清。
+        // 换房先下新房再删旧房(110cn序), 避免客户端当前房指针被清。
         if (oldRoom != 0 && !_freeDuelRooms.ContainsKey(oldRoom))
             await SendAsync(stream, s, 0, 42,
                 DuelRoomStatePacket(oldRoom, oldMode, 0), "duel-room-replace42");
     }
 
-    // 自由房建房(dof序): ACK50[1] -> N41單房推給全部觀眾 -> N23 area254。
+    // 自由房建房(dof序): ACK50[1] -> N41单房推给全部观众 -> N23 area254。
     private async Task CreateFreeDuelRoomAsync(Stream stream, GameSession s, DuelCreateRequest req)
     {
         if (InFreeDuelRoom(s) || _freeDuelRooms.Count >= 128)
@@ -448,9 +448,9 @@ public sealed partial class GameServer
         _log.Write($"DIAG duel-free-created char={s.Selected.Id} room={id} preset={req.Preset} map={req.Map} locked={req.Password.Length > 0}");
     }
 
-    // C51加入自由房: 房號U16 + passwordFlag + [password Block]。
-    // dof序: 互發actor投影 -> N11端點 -> ACK51 17字節 -> N43座位
-    // -> N23 area254。不發N41(列表已有此房)、不發N26。
+    // C51加入自由房: 房号U16 + passwordFlag + [password Block]。
+    // dof序: 互发actor投影 -> N11端点 -> ACK51 17字节 -> N43座位
+    // -> N23 area254。不发N41(列表已有此房)、不发N26。
     private async Task HandleDuelFreeJoinAsync(Stream stream, GameSession s, byte[] body)
     {
         ushort roomId = body.Length >= 2 ? BitConverter.ToUInt16(body, 0) : (ushort)0;
@@ -531,8 +531,8 @@ public sealed partial class GameServer
         await NextFreeDuelPhaseAsync(room);
     }
 
-    // 階段推進: Fighting->N49上報(5秒)->N47戰果(10秒)->回等待N42。
-    // 超時由心跳驅動(FreeDuelHeartbeatAsync), 全員上報也可提前。
+    // 阶段推进: Fighting->N49上报(5秒)->N47战果(10秒)->回等待N42。
+    // 超时由心跳驱动(FreeDuelHeartbeatAsync), 全员上报也可提前。
     private async Task NextFreeDuelPhaseAsync(FreeDuelRoom room)
     {
         foreach (var seat in room.Members) seat.Reported = false;
@@ -563,8 +563,8 @@ public sealed partial class GameServer
             await NextFreeDuelPhaseAsync(room);
     }
 
-    // 自由房內操作: C52換座/離房, C53準備/開始, C54模式, C59地圖,
-    // C55死亡上報, C56結束, C58戰報上報, C57戰果確認。
+    // 自由房内操作: C52换座/离房, C53准备/开始, C54模式, C59地图,
+    // C55死亡上报, C56结束, C58战报上报, C57战果确认。
     private async Task HandleDuelFreeRoomOpAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
         if (!_freeDuelRooms.TryGetValue(s.DuelPracticeRoom, out var room)
@@ -692,10 +692,10 @@ public sealed partial class GameServer
         }
     }
 
-    // 離開自由房(dof序): 非等待階段先N42 state1給本人, N23回原area
-    // +N24, 戰鬥中N46死亡通知, N43清座位, 房空N42 state0刪房,
-    // 否則重置準備+N42變更+N11端點, 戰鬥中重判勝負。
-    // 房主離開不解散, 下一位接房主。
+    // 离开自由房(dof序): 非等待阶段先N42 state1给本人, N23回原area
+    // +N24, 战斗中N46死亡通知, N43清座位, 房空N42 state0删房,
+    // 否则重置准备+N42变更+N11端点, 战斗中重判胜负。
+    // 房主离开不解散, 下一位接房主。
     private async Task LeaveFreeDuelRoomAsync(GameSession s, FreeDuelRoom room, bool returning)
     {
         var seat = room.Members.FirstOrDefault(x => x.Player == s);
@@ -739,7 +739,7 @@ public sealed partial class GameServer
             await NextFreeDuelPhaseAsync(room);
     }
 
-    // 斷線/換頻道時清自由房座位, 避免列表留死房。
+    // 断线/换频道时清自由房座位, 避免列表留死房。
     internal void CleanupFreeDuelRoomOnDisconnect(GameSession s)
     {
         if (s.DuelPracticeRoom == 0
@@ -779,10 +779,10 @@ public sealed partial class GameServer
             Packets.AreaUsersSelf(s.Town, s.Area, (uint)s.Selected.Id, s.X, s.Y, s.Dir), "duel-room-areausers24");
     }
 
-    // C1279 AI決鬥回合上報(110cn LocalArcadePackets.ReadRound, 無ACK):
+    // C1279 AI决斗回合上报(110cn LocalArcadePackets.ReadRound, 无ACK):
     // phase1 + opponentU32 + total1 + round1 + elapsedU32 + opaque1 + won1
-    // + attackU16 + metricU32 = 19字節。phase0開局 phase1結算。
-    // 逐回合勝場須連續遞增, 全勝才結算; 重複上報不重計。
+    // + attackU16 + metricU32 = 19字节。phase0开局 phase1结算。
+    // 逐回合胜场须连续递增, 全胜才结算; 重复上报不重计。
     private async Task HandleDuelArcadeRoundAsync(Stream stream, GameSession s, byte[] body)
     {
         uint opponent = body.Length >= 5 ? BitConverter.ToUInt32(body, 1) : 0;
@@ -806,10 +806,10 @@ public sealed partial class GameServer
         await CreditDuelArcadeClearAsync(stream, s);
     }
 
-    // AI決鬥全勝結算: 勇士(diff3)記風卷流雲2679通關; 其餘難度只提示。
+    // AI决斗全胜结算: 勇士(diff3)记风卷流云2679通关; 其余难度只提示。
     private async Task CreditDuelArcadeClearAsync(Stream stream, GameSession s)
     {
-        string name = s.DuelRoomDifficulty switch { 1 => "普通", 2 => "冒險", _ => "勇士" };
+        string name = s.DuelRoomDifficulty switch { 1 => "普通", 2 => "冒险", _ => "勇士" };
         var saved = s.DuelRoomDifficulty == 3 ? _store.StoreArcadeClear(s.Selected, 2679) : null;
         _log.Write($"DIAG duel-arcade-clear char={s.Selected?.Id} diff={s.DuelRoomDifficulty} quest2679saved={saved != null}");
         if (saved != null)
@@ -817,16 +817,16 @@ public sealed partial class GameServer
             ApplyTicketRow(s, saved);
             await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(
                 QuestCatalog.EffectiveAccepted(saved, s.AcceptedQuests), saved), "duel-arcade-clear561");
-            await ActivityFeedbackAsync(stream, s, "決鬥修煉 · 勇士級通關，風卷流雲已達成，可回愛莎處交付。");
+            await ActivityFeedbackAsync(stream, s, "决斗修炼 · 勇士级通关，风卷流云已达成，可回爱莎处交付。");
         }
         else
-            await ActivityFeedbackAsync(stream, s, $"決鬥修煉 · {name}級全勝。");
+            await ActivityFeedbackAsync(stream, s, $"决斗修炼 · {name}级全胜。");
     }
 
-    // C33房內回調: 連續技trigger0x20/壓制0x40(110cn LocalQuestDuelTraining),
-    // 只在決鬥房內認, 客戶端原生UI判定達成後才發。2679在勇士AI房內回調
-    // 同視通關證據(與C1279全勝二選一, 先到先記, 不重複)。
-    // 回傳true表示已處理計數(呼叫端照常回ACK33剩餘)。
+    // C33房内回调: 连续技trigger0x20/压制0x40(110cn LocalQuestDuelTraining),
+    // 只在决斗房内认, 客户端原生UI判定达成后才发。2679在勇士AI房内回调
+    // 同视通关证据(与C1279全胜二选一, 先到先记, 不重复)。
+    // 回传true表示已处理计数(呼叫端照常回ACK33剩余)。
     private async Task<bool> TryDuelRoomQuestTriggerAsync(Stream stream, GameSession s, ushort quest, byte[] body)
     {
         if (s.DuelPracticeRoom == 0 || s.Selected == null || body.Length < 6) return false;
@@ -845,19 +845,19 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(
             QuestCatalog.EffectiveAccepted(saved, s.AcceptedQuests), saved), "duel-room-trigger561");
         await ActivityFeedbackAsync(stream, s, quest == 2679
-            ? "決鬥修煉 · 勇士級通關，風卷流雲已達成，可回愛莎處交付。"
-            : $"決鬥修煉 · {(trigger == 0x20 ? "連續技" : "壓制")}條件已達成。");
+            ? "决斗修炼 · 勇士级通关，风卷流云已达成，可回爱莎处交付。"
+            : $"决斗修炼 · {(trigger == 0x20 ? "连续技" : "压制")}条件已达成。");
         return true;
     }
 
-    // 自測斷言: 解析三種建房包/拒絕壞包, N41行長與字段, 房號不連續重複。
+    // 自测断言: 解析三种建房包/拒绝坏包, N41行长与字段, 房号不连续重复。
     internal static string DuelSelfTest()
     {
         void Assert(bool cond, string name)
         {
             if (!cond) throw new InvalidOperationException("duel-selftest FAIL " + name);
         }
-        // 自由房實測包
+        // 自由房实测包
         Assert(ParseDuelCreate(new byte[] { 9, 0, 0, 0, 0, 0 }, out byte k1, out byte d1, out byte f1)
             && k1 == DuelFreeKind && d1 == 0 && f1 == 9, "free-mode9");
         Assert(ParseDuelCreate(new byte[] { 1, 0, 0, 0, 0, 0 }, out _, out _, out byte f2) && f2 == 1, "free-mode1");
@@ -866,7 +866,7 @@ public sealed partial class GameServer
         Assert(ParseDuelCreateFull(new byte[] { 9, 1, 0, 0, 0, 0 }, out var mapReq)
             && mapReq.Preset == 9 && mapReq.Map == 1, "free-preset9-map1");
         Assert(!ParseDuelCreate(new byte[] { 99, 0, 0, 0, 0, 0 }, out _, out _, out _), "free-mode99-reject");
-        // AI/練習實測包(房名12字節)
+        // AI/练习实测包(房名12字节)
         var arcade = new List<byte> { 0, 12, 0, 0, 0 };
         arcade.AddRange(new byte[12]); arcade.AddRange(new byte[] { 0, 0, 0, 3, 3 });
         Assert(ParseDuelCreate(arcade.ToArray(), out byte k2, out byte d2, out _)
@@ -876,16 +876,16 @@ public sealed partial class GameServer
         Assert(ParseDuelCreate(practice.ToArray(), out byte k3, out byte d3, out _)
             && k3 == 1 && d3 == 0, "practice");
         Assert(!ParseDuelCreate(Array.Empty<byte>(), out _, out _, out _), "empty-reject");
-        // dof向量: 自訂房名+密碼建房
+        // dof向量: 自订房名+密码建房
         var vector = new byte[] { 0, 5,0,0,0, (byte)'A',(byte)'r',(byte)'e',(byte)'n',(byte)'a',
             1,0, 1, 4,0,0,0, (byte)'1',(byte)'2',(byte)'3',(byte)'4', 0,0 };
         Assert(ParseDuelCreateFull(vector, out var vreq) && vreq.Kind == 0 && vreq.Map == 1
             && vreq.Title.Length == 5 && vreq.Password.Length == 4, "free-vector-create");
         Assert(!ParseDuelCreateFull(vector[..^1], out _), "free-vector-truncated");
-        // 自由房預設mode2組隊戰, 首字節preset原樣回填N41
+        // 自由房预设mode2组队战, 首字节preset原样回填N41
         Assert(DuelRoomModeFor(DuelFreeKind, 9) == 2, "free-room-mode2");
         Assert(DuelRoomModeFor(1, 0) == DuelPracticeMode && DuelRoomModeFor(3, 0) == DuelArcadeMode, "practice-arcade-mode");
-        // N41單房包: 計數1 + 41字節行, mode/地圖/座位字段位置
+        // N41单房包: 计数1 + 41字节行, mode/地图/座位字段位置
         byte[] packet = DuelRoomPacket(4242, 7, DuelPracticeMode);
         Assert(packet.Length == 43, "room-packet-length");
         Assert(BitConverter.ToUInt16(packet, 0) == 1, "room-count");
@@ -897,8 +897,8 @@ public sealed partial class GameServer
         // 多座位行
         byte[] row = DuelRoomRow(5, 1, new ushort[] { 7, 8 });
         Assert(row.Length == 41 && row[11] == 1 && row[15] == 1 && BitConverter.ToUInt16(row, 16) == 8, "room-row-seats");
-        // 自由房N41行: preset9無title, state1/owner0/map0/mode2,
-        // 座位0隊伍1, 1-3空255, 4-7觀戰254, 無鎖
+        // 自由房N41行: preset9无title, state1/owner0/map0/mode2,
+        // 座位0队伍1, 1-3空255, 4-7观战254, 无锁
         var freeRoom = new FreeDuelRoom { Id = 1001, Preset = 9, Map = 0, Owner = 0, Mode = 2 };
         byte[] freeRow = FreeDuelRoomRow(freeRoom);
         Assert(freeRow.Length == 37 && BitConverter.ToUInt16(freeRow, 0) == 1001
@@ -906,32 +906,32 @@ public sealed partial class GameServer
             && BitConverter.ToUInt16(freeRow, 5) == 0 && freeRow[7] == 2, "free-row-head");
         Assert(freeRow[8] == 255 && freeRow[11] == 255 && freeRow[20] == 254
             && freeRow[32] == 0, "free-row-seats");
-        // ACK51 17字節, N42 11字節, N43座位行
+        // ACK51 17字节, N42 11字节, N43座位行
         Assert(FreeDuelJoinedPacket(freeRoom).Length == 17
             && FreeDuelJoinedPacket(freeRoom)[0] == 1
             && FreeDuelJoinedPacket(freeRoom)[2] == 100, "free-joined51");
         Assert(FreeDuelChangedPacket(freeRoom).Length == 11
             && FreeDuelChangedPacket(freeRoom)[2] == 1, "free-changed42");
         Assert(FreeDuelSeatsPacket(freeRoom, 1).Length == 8, "free-seats43");
-        // 練習場(修煉場5000)撤退不虛弱, 普通副本仍虛弱
+        // 练习场(修炼场5000)撤退不虚弱, 普通副本仍虚弱
         Assert(IsPracticeDungeon(5000) && !RetreatDungeonWeakens(5000), "practice-no-weaken");
         Assert(RetreatDungeonWeakens(5), "normal-dungeon-weakens");
         Assert(!RetreatDungeonWeakens(0), "no-dungeon-no-weaken");
-        // 4743 已接未會面觸發引導; 已會面/未接不觸發
+        // 4743 已接未会面触发引导; 已会面/未接不触发
         var meetRow=new CharRow(1,"selftest",0,"selftest",35,0,
             "{\"accepted_quests\":[4743],\"completed_quests\":[]}");
         Assert(PendingLessonMeet(meetRow)==4743, "meet-4743-pending");
         Assert(LessonMeetHint(4743).Contains("鹰吉请教") && LessonMeetHint(4743).Contains("决斗请教")
             && LessonMeetHint(4743).Contains("不会显示"), "meet-4743-hint");
-        // 繁簡等價; 會面地點=廣場全區/決鬥大廳, 其他城鎮/副本不認
-        Assert(NormalizeLessonPhrase("決鬥請教")=="决斗请教", "meet-trad-duel");
-        Assert(NormalizeLessonPhrase("鷹吉請教")=="鹰吉请教", "meet-trad-yingji");
-        Assert(NormalizeLessonPhrase("修煉請教")=="修炼请教" && NormalizeLessonPhrase("進階請教")=="进阶请教", "meet-trad-chain");
+        // 繁简等价; 会面地点=广场全区/决斗大厅, 其他城镇/副本不认
+        Assert(NormalizeLessonPhrase("\u6C7A\u9B25\u8ACB\u6559")=="决斗请教", "meet-trad-duel");
+        Assert(NormalizeLessonPhrase("\u9DF9\u5409\u8ACB\u6559")=="鹰吉请教", "meet-trad-yingji");
+        Assert(NormalizeLessonPhrase("\u4FEE\u7149\u8ACB\u6559")=="修炼请教" && NormalizeLessonPhrase("\u9032\u968E\u8ACB\u6559")=="进阶请教", "meet-trad-chain");
         Assert(LessonMeetPlace(false,39,0,"Town"), "meet-place-plaza");
         Assert(LessonMeetPlace(true,10,0,"Town"), "meet-place-duel-hall");
         Assert(!LessonMeetPlace(false,10,0,"Town"), "meet-place-town10-nonduel");
         Assert(!LessonMeetPlace(true,39,1,"Town") && !LessonMeetPlace(true,10,0,"Dungeon"), "meet-place-reject");
-        // 請教優先已接會面任務(已接4743、前置未全完成也不誤選4740)
+        // 请教优先已接会面任务(已接4743、前置未全完成也不误选4740)
         var skipRow=new CharRow(1,"selftest",0,"selftest",100,0,
             "{\"accepted_quests\":[4743],\"completed_quests\":[]}");
         Assert(PickLessonQuest(skipRow,4740,4745,"请教",new HashSet<uint>())==4743, "meet-pick-accepted");
@@ -940,7 +940,7 @@ public sealed partial class GameServer
             "{\"accepted_quests\":[2671,2675],\"completed_quests\":[2670]}");
         Assert(PickLessonQuest(chainRow,2670,2674,"请教",new HashSet<uint>{2670})==2671, "meet-pick-2671");
         Assert(PickLessonQuest(chainRow,2675,2678,"请教",new HashSet<uint>())==2675, "meet-pick-2675");
-        // 同類會面任務目的地核對: 4740/4741/4743/2670/2671/2675 皆有會面定義
+        // 同类会面任务目的地核对: 4740/4741/4743/2670/2671/2675 皆有会面定义
         Assert(LessonMeetQuests.All(q=>NpcQuests.Handles(q)), "meet-chain-handles");
         var metRow=new CharRow(1,"selftest",0,"selftest",35,0,
             "{\"accepted_quests\":[4743],\"completed_quests\":[],\"npc_quest_ready\":{\"4743\":true}}");

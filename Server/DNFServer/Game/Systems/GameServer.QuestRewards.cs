@@ -56,8 +56,8 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"请确认已接任务，回到赫顿玛尔广场大司祭旁交付。");
             return;
         }
-        // 已卡住的劇情代幣任務(如3473毀滅紀碎片)交付前先補齊應得
-        // 數量,補完同一次點擊即可交付,不必先回城重登。
+        // 已卡住的剧情代币任务(如3473毁灭纪碎片)交付前先补齐应得
+        // 数量,补完同一次点击即可交付,不必先回城重登。
         await TopUpStoryTokensAsync(stream,s);
         before = s.Selected;
         bool fragments = id==3458 && s.AcceptedQuests.Contains(3473u);
@@ -122,8 +122,8 @@ public sealed partial class GameServer
 
         var row = result.Row;
         ApplyTicketRow(s, row);
-        // 勝點變化(如4745交付扣30)也要刷新 NOTI37; offset21 只帶
-        // 增量, 扣減帶0, 不再把總量當獲得量提示。
+        // 胜点变化(如4745交付扣30)也要刷新 NOTI37; offset21 只带
+        // 增量, 扣减带0, 不再把总量当获得量提示。
         if (result.Experience > 0 || CharStore.GetDuel(before).WinPoint != CharStore.GetDuel(row).WinPoint)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
                 (ushort)AvailableSp(s, row.Level), DuelWinPointGain(s,row)), "quest-exp37");

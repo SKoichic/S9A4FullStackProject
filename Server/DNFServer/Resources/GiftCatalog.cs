@@ -138,7 +138,7 @@ public static partial class GiftCatalog
     {
         None=0,NoDisassembly=1,NoEpicExchange=2,NoAssault=4,Attributes=8,DelayOneSecond=16,PerfectGrade=32
     }
-    // 禮盒/stackable 定義的 [rarity]，供自動拾取判材料品級；無定義回 -1。
+    // 礼盒/stackable 定义的 [rarity]，供自动拾取判材料品级；无定义回 -1。
     private static readonly Lazy<Dictionary<long,int>> DefinitionRarities=new(() =>
     {
         var result=new Dictionary<long,int>();
@@ -175,7 +175,7 @@ public static partial class GiftCatalog
     internal static byte[] SanctuaryOuterBody(ushort slot,long subBox)
     {
         if(!SanctuaryWeaponBox(subBox))
-            throw new InvalidDataException("Lv105武器盒只能選勝負之役或本源子盒。");
+            throw new InvalidDataException("Lv105武器盒只能选胜负之役或本源子盒。");
         var body=new byte[14];
         BitConverter.GetBytes(slot).CopyTo(body,0);
         BitConverter.GetBytes(1u).CopyTo(body,2);
@@ -820,7 +820,7 @@ public static partial class GiftCatalog
         }
         // Chat-command path: the synthesized body opens the outer box at
         // its real bag slot, and the command words map to the right
-        // sub-box (350=勝負之役, 351=本源武器 per the item name table).
+        // sub-box (350=胜负之役, 351=本源武器 per the item name table).
         var chatRow=new CharRow(1,"selftest",0,"test",100,0,
             CharStore.NewState(0,100).Replace("\"inventory\":[]",
                 "\"inventory\":[[108,490026346,1]]"));
@@ -832,8 +832,8 @@ public static partial class GiftCatalog
                 !chat.Inventory.Any(i=>i.ItemId==sub))
                 return "gift-selftest FAIL sanctuary-chat-"+sub;
         }
-        foreach(var word in new[]{"開105武器盒","开105武器盒胜负",
-            "開105武器盒本源","开105武器盒吞噬本源"})
+        foreach(var word in new[]{"开105武器盒","开105武器盒胜负",
+            "开105武器盒本源","开105武器盒吞噬本源"})
             if(Sanctuary.WeaponBoxChoice(word)!=-1)
                 return "gift-selftest FAIL sanctuary-command-disabled-"+word;
         bool badSub=false;

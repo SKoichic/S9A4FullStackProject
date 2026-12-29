@@ -157,10 +157,10 @@ public sealed partial class GameServer
 		}
 	}
 
-	// 副本日誌緩衝同步：進副本啟用，Boss結算 flush 後繼續，
-	// 真正回城（Phase=Town）才 flush 並停用。切房時 Phase 短暫
-	// 變 DungeonSelect（載入下一房）不是回城，不可誤判 flush；
-	// 其他過渡 Phase 保留緩衝不落檔。錯誤行在 FileLog 內即時寫。
+	// 副本日志缓冲同步：进副本启用，Boss结算 flush 后继续，
+	// 真正回城（Phase=Town）才 flush 并停用。切房时 Phase 短暂
+	// 变 DungeonSelect（加载下一房）不是回城，不可误判 flush；
+	// 其他过渡 Phase 保留缓冲不落档。错误行在 FileLog 内即时写。
 	private void SyncDungeonLog(GameSession s, bool entering = false)
 	{
 		if (FileLog.IsDungeonLogPhase(s.Phase) || entering)
@@ -257,9 +257,9 @@ public sealed partial class GameServer
 				{
 					int peerId = (session.Peer = Interlocked.Increment(ref _peerCounter));
 					session.IsLoopback = IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
-            // 小包（接任/完成 ACK、561/342/21 投影）必須立即發出：
-            // 遠端連線若開 Nagle，會等客戶端延遲 ACK（40-200ms）才送下一包，
-            // 表現為接任/完成偶爾停一下才出來。loopback 與遠端一律 NoDelay。
+            // 小包（接任/完成 ACK、561/342/21 投影）必须立即发出：
+            // 远端连线若开 Nagle，会等客户端延迟 ACK（40-200ms）才送下一包，
+            // 表现为接任/完成偶尔停一下才出来。loopback 与远端一律 NoDelay。
             client.NoDelay = true;
 					session.Account = null;
 					session.Authed = false;
@@ -315,7 +315,7 @@ public sealed partial class GameServer
 			{
 				_log.EndDungeon(session.DungeonLog, "disconnect");
 				session.DungeonLog = null;
-				// 斷線即落盤，debounce 窗口不跨會話。
+				// 断线即落盘，debounce 窗口不跨会话。
 				_store.FlushPendingSave();
                 RememberPublicTown(session);
                 try { await RecordFestivalTimeAsync(session,leaving:true); }
@@ -338,9 +338,9 @@ public sealed partial class GameServer
     {
         await SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
             QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row)), completedTag);
-        // 故事簿完成章節走 N703，不隨 N342 位圖；任務快照是選角/
-        // 進城/接取/完成/回城的共同入口，在此同步下發（含空清單，
-        // 切換角色時清掉上一角色的簿內視圖）。
+        // 故事簿完成章节走 N703，不随 N342 位图；任务快照是选角/
+        // 进城/接取/完成/回城的共同入口，在此同步下发（含空清单，
+        // 切换角色时清掉上一角色的簿内视图）。
         await SendStoryBookInfoAsync(stream, s, row);
     }
 
@@ -361,8 +361,8 @@ public sealed partial class GameServer
             else
                 s.FatigueNoticeSent = true;
         }
-        // N2 mode1 重建本角色會清掉客戶端 Buff 強化登記（技能選擇保留、部位丟失）；
-        // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
+        // N2 mode1 重建本角色会清掉客户端 Buff 强化登记（技能选择保留、部位丢失）；
+        // 标记后在本次请求尾部完整恢复，覆盖进城后 ticket-state 等二次重建。
         if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
             s.Selected is { } actor && BitConverter.ToUInt16(body, 26) == actor.Id)
             s.SwitchRestorePending = true;
@@ -375,7 +375,7 @@ public sealed partial class GameServer
             return;
         }
         await SendPacketsAsync(stream, s, cls, op, body, what, compressed, cancellationToken: cancellationToken);
-        // 掉落自動入包：N38 地面掉落發出後代拾合格物品（見 AutoPickup）。
+        // 掉落自动入包：N38 地面掉落发出后代拾合格物品（见 AutoPickup）。
         if (cls == 0 && op == 38 && !compressed)
             await AutoPickupGroundAsync(stream, s, body);
     }
@@ -404,7 +404,7 @@ public sealed partial class GameServer
             }
 			_log.LogOp("S2C", "game", op, body.Length, what + (compressed ? " compressed seq=0" : $" seq={num}"));
             // Keep the two notifications together, including on a channel change.
-            // 561+342 合併一次寫入，少一次系統呼叫與小包等待。
+            // 561+342 合并一次写入，少一次系统呼叫与小包等待。
             if (completed != null)
             {
                 byte[] snapshot = Wire.EncodeServer(0, 342, 0, completed, compressed: true);
@@ -559,9 +559,9 @@ public sealed partial class GameServer
 		{
 			return false;
 		}
-		// 會話列表可能落後於存檔（副本自動接取、完成鏈補步、GM 等
-		// 路徑只更新存檔行）：寫回前與存檔取聯集再扣真完成，避免
-		// 一次普通接取把先前已接的任務整批洗掉、重登變未接。
+		// 会话列表可能落后于存档（副本自动接取、完成链补步、GM 等
+		// 路径只更新存档行）：写回前与存档取联集再扣真完成，避免
+		// 一次普通接取把先前已接的任务整批洗掉、重登变未接。
 		var completedSave = CharStore.GetCompletedQuests(s.Selected).ToHashSet();
 		s.AcceptedQuests = s.AcceptedQuests
 			.Union(CharStore.GetAcceptedQuests(s.Selected))
@@ -956,9 +956,9 @@ public sealed partial class GameServer
         if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town") return;
         if (DuelChannel(s))
         {
-            // 決鬥場景建好後(C63/C1715 就緒)補發任務投影: DuelBurst 那次在
-            // 場景重建前下發會被清掉, 手冊全空。只補任務三包, 其餘城鎮
-            // 活動/探險記下發仍擋(決鬥場景解析會崩)。
+            // 决斗场景建好后(C63/C1715 就绪)补发任务投影: DuelBurst 那次在
+            // 场景重建前下发会被清掉, 手册全空。只补任务三包, 其余城镇
+            // 活动/探险记下发仍挡(决斗场景解析会崩)。
             s.EntryQuestSyncPending = false;
             await SendDuelQuestProjectionAsync(stream, s, "duel-post-ready");
             return;
@@ -1960,7 +1960,7 @@ public sealed partial class GameServer
                 CharStore.LockedInBag(s.Selected,slot)))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"festival-supply-unavailable44");
-            await ActivityFeedbackAsync(stream,s,"活動消耗品 · 對應活動未開啟、物品不在可用欄位或被鎖定，未扣除道具。");
+            await ActivityFeedbackAsync(stream,s,"活动消耗品 · 对应活动未开启、物品不在可用栏位或被锁定，未扣除道具。");
             return;
         }
         if (WatcherPursuit.Find(item.ItemId) is {} pursuit)
@@ -2057,8 +2057,8 @@ public sealed partial class GameServer
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"danjin-town-speed-denied44");
             await ActivityFeedbackAsync(stream,s,s.DanjinTownSpeedUntil>Environment.TickCount64
-                ? "土罐的移動速度藥水 · 加速效果仍在生效中，未扣除藥水。"
-                : "土罐的移動速度藥水 · 請在普通城鎮使用，未扣除藥水。");
+                ? "土罐的移动速度药水 · 加速效果仍在生效中，未扣除药水。"
+                : "土罐的移动速度药水 · 请在普通城镇使用，未扣除药水。");
             return;
         }
         if (item.ItemId == ElfForest.Spice)
@@ -2160,7 +2160,7 @@ public sealed partial class GameServer
             {
                 await SendAsync(stream, s, 1, 44, Packets.Fail(20), "levelup-ticket-rejected44");
                 await ActivityFeedbackAsync(stream, s,
-                    $"升級券 · 僅供 {levelRange.Min}-{levelRange.Max} 級角色在城鎮使用，當前 {beforeTicket.Level} 級，券已保留。");
+                    $"升级券 · 仅供 {levelRange.Min}-{levelRange.Max} 级角色在城镇使用，当前 {beforeTicket.Level} 级，券已保留。");
                 return;
             }
             ApplyTicketRow(s, afterTicket);
@@ -2177,7 +2177,7 @@ public sealed partial class GameServer
                 CharStore.GetUnsealed(afterTicket), CharStore.GetDurability(afterTicket)), "levelup-ticket14");
             await SendAdventureLevelAsync(stream, s);
             await ActivityTextAsync(stream, s,
-                $"升級券 · {beforeTicket.Name} Lv{beforeTicket.Level}→Lv{afterTicket.Level}。");
+                $"升级券 · {beforeTicket.Name} Lv{beforeTicket.Level}→Lv{afterTicket.Level}。");
             return;
         }
         if (await UseGrowthTicketAsync(stream, s, s.Selected, slot, item.ItemId, 44, instance)) return;
@@ -2547,7 +2547,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,19,SkillPacketFor(s),"town-skill19");
 		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
 		await EnsureLevel100MailAsync(s);
-		// 進城合併背包/個人/帳號倉庫既有同 ID 分開疊，總量不變。
+		// 进城合并背包/个人/账号仓库既有同 ID 分开叠，总量不变。
 		if (s.Selected != null && s.Account == s.Selected.AccountId)
 		{
 			var mergedRow = _store.NormalizeStacks(s.Selected);
@@ -2650,8 +2650,8 @@ public sealed partial class GameServer
             await Pass21Fact(stream,s,BladePass2021.Fact.Attendance,publish:true);
             await DeliverPass21(s,_store.GetSeason(s.Account));
         }
-        // 客戶端建城鎮場景時重建鍵位/選項表，會清掉選角階段下發的設置；
-        // 進城下發尾部重發已保存的快捷鍵與選項，否則快捷鍵無法記憶。
+        // 客户端建城镇场景时重建键位/选项表，会清掉选角阶段下发的设置；
+        // 进城下发尾部重发已保存的快捷键与选项，否则快捷键无法记忆。
         await RestoreNativeOptionsAsync(stream,s,"town-restore");
         // Guild cache last: the privilege/ticket actor refreshes above
         // rebuild the actor and clear the guild detail cache the
@@ -2710,13 +2710,13 @@ public sealed partial class GameServer
             await RecoverStoryCardsAsync(stream,s);
         }
         if(!DuelChannel(s)){await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);}
-        // 回城自動處理裝備：地下城返回城鎮（op42、結算 op72->42、森林撤退等
-        // Dungeon->Town 邊）與登入進城（op4 選角，非城鎮->城鎮）各觸發一次。
-        // 城鎮間移動 phaseBefore 已是 Town、智慧引導重試最終回到 Dungeon，
-        // 都不觸發；巢狀 dispatch 的重複邊由 session 時間戳擋下。
+        // 回城自动处理装备：地下城返回城镇（op42、结算 op72->42、森林撤退等
+        // Dungeon->Town 边）与登录进城（op4 选角，非城镇->城镇）各触发一次。
+        // 城镇间移动 phaseBefore 已是 Town、智慧引导重试最终回到 Dungeon，
+        // 都不触发；巢状 dispatch 的重复边由 session 时间戳挡下。
         if (s.Phase=="Town" && !DuelChannel(s) && (phaseBefore=="Dungeon" || (op==4 && phaseBefore!="Town")))
             await AutoCleanupOnTownEntryAsync(stream,s,phaseBefore=="Dungeon" ? "dungeon-return" : "login");
-        // 地下城回城同樣重建場景，重發已保存快捷鍵/選項（登入進城由 TownBurst 尾部處理）。
+        // 地下城回城同样重建场景，重发已保存快捷键/选项（登录进城由 TownBurst 尾部处理）。
         if (s.Phase=="Town" && phaseBefore=="Dungeon")
             await RestoreNativeOptionsAsync(stream,s,"return-restore");
         // Dungeon return rebuilds the actor too; reinstall the guild
@@ -2754,8 +2754,8 @@ public sealed partial class GameServer
         if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" && !DuelChannel(s) &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
             await SyncSwitchChangesAsync(stream,s,before);
-        // 角色重建（N2 mode1）或物品移動/房間加載後，客戶端登記已被清掉或脫鉤；
-        // 在城鎮/副本內完整恢復，保證重登與進副本後窗口和換裝加成保持。
+        // 角色重建（N2 mode1）或物品移动/房间加载后，客户端登记已被清掉或脱钩；
+        // 在城镇/副本内完整恢复，保证重登与进副本后窗口和换装加成保持。
         if ((s.SwitchRestorePending || op is 19 or 20 or 37) && !DuelChannel(s) && s.Phase is "Town" or "Dungeon" &&
             s.Selected!=null && SkillSwitchCN.Has(s.Selected))
             await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
@@ -3720,9 +3720,9 @@ public sealed partial class GameServer
 			s.AcceptedQuests = CharStore.GetAcceptedQuests(s.Selected);
             if (EpicQuests.AddNextSteps(s.AcceptedQuests,CharStore.GetCompletedQuests(s.Selected)))
                 PersistAcceptedQuests(s);
-            // 登入只清真完成與重複項。投影過濾（資格/活動開關/週次）
-            // 絕不能回寫存檔，否則資格一時不符的已接任務（事件任務
-            // 尤其）會在重登時被永久刪除、變回未接。
+            // 登录只清真完成与重复项。投影过滤（资格/活动开关/周次）
+            // 绝不能回写存档，否则资格一时不符的已接任务（事件任务
+            // 尤其）会在重登时被永久删除、变回未接。
             var completedSave=CharStore.GetCompletedQuests(s.Selected).ToHashSet();
             var retained=s.AcceptedQuests.Where(id=>!completedSave.Contains(id)).Distinct().ToList();
             if(!retained.SequenceEqual(s.AcceptedQuests)) {
@@ -3786,8 +3786,8 @@ public sealed partial class GameServer
             {
                 s.Phase = "Town";
                 s.TownAvatarRefreshPending = false;
-                // 与普通城鎮一致: N1 必須在 Mode0/Mode1 角色包之前下發,
-                // 否則客戶端尚未綁定頻道身份, 角色實體不顯示。
+                // 与普通城镇一致: N1 必须在 Mode0/Mode1 角色包之前下发,
+                // 否则客户端尚未绑定频道身份, 角色实体不显示。
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "duel-op1");
                 await DuelBurstAsync(stream, s);
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
@@ -4200,7 +4200,7 @@ public sealed partial class GameServer
             if (DuelChannel(s) && !s.DuelReadySent && s.Selected != null && s.Phase == "Town")
             {
                 s.DuelReadySent = true;
-                // PK 配點首次初始化: 以刷圖配點複製, 之後兩套獨立。
+                // PK 配点首次初始化: 以刷图配点复制, 之后两套独立。
                 ApplyTicketRow(s,_store.InitializeDuelSkills(s.Selected));
                 // Skills before the full Mode1: parsing the worn weapon
                 // (actor 12) checks the weapon-mastery passive, and a
@@ -4210,8 +4210,8 @@ public sealed partial class GameServer
                 await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-ready-rooms41");
-                // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
-                // 否則決鬥場任務手冊全空、愛莎任務做不了。
+                // 全量 Mode1 重建角色会清掉任务册, 重建后补发任务投影,
+                // 否则决斗场任务手册全空、爱莎任务做不了。
                 await SendDuelQuestProjectionAsync(stream, s, "duel-ready");
                 _log.Write($"DIAG duel-ready char={s.Selected.Id} port={s.GamePort}");
             }
@@ -4243,17 +4243,17 @@ public sealed partial class GameServer
             await HandleDuelPracticeLeaveAsync(stream,s,body);
             break;
         case 54: case 55: case 56: case 57: case 58: case 59:
-            // 自由房內開始/準備類請求; 非自由房走原未知包記錄。
+            // 自由房内开始/准备类请求; 非自由房走原未知包记录。
             if (InFreeDuelRoom(s)) { await HandleDuelFreeRoomOpAsync(stream,s,(ushort)op,body); break; }
             goto default;
         case 1279:
             await HandleDuelArcadeRoundAsync(stream,s,body);
             break;
         case 862:
-            // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
+            // 决斗房建房后客户端报告(1字节), 无ACK消费者, 吞掉不回。
             break;
         case 53:
-            // 自由房內C53是準備/開始; 大廳C53刷新房間列表回N41。
+            // 自由房内C53是准备/开始; 大厅C53刷新房间列表回N41。
             if (InFreeDuelRoom(s)) { await HandleDuelFreeRoomOpAsync(stream,s,53,body); break; }
             if (DuelChannel(s) && s.DuelPracticeRoom==0)
                 await SendAsync(stream,s,0,41,DuelRoomListPacketFor(s),"duel-rooms53-41");
@@ -4380,7 +4380,7 @@ public sealed partial class GameServer
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 			    "quest-active561", "quest-snapshot342");
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
-            // 8734 的指引提到本版沒有的聊天指令；9758/9759 會直接傳送。
+            // 8734 的指引提到本版没有的聊天指令；9758/9759 会直接传送。
             if (!alreadyAccepted31 && s.Phase=="Town" && noti is not (8734 or 9758 or 9759) &&
                 (MainStoryDirections(noti) ?? SideQuestDirections(s.Selected,noti,s) ?? AdditionalDungeonDirections(s.Selected,noti)) is { } directions)
                 await ActivityTextAsync(stream,s,directions);
@@ -4455,7 +4455,7 @@ public sealed partial class GameServer
             {
                 if (!CurrentPlayer(s) || !SoulTournament.EligibleLesson(s.Selected,quest))
                 { await SendAsync(stream,s,1,33,Packets.Fail(7),"solo-lesson-inactive33"); break; }
-                // 決鬥房內連續技/壓制/勇士通關回調先登記, 再回剩餘。
+                // 决斗房内连续技/压制/勇士通关回调先登记, 再回剩余。
                 await TryDuelRoomQuestTriggerAsync(stream,s,quest,body);
                 var drillStatus=new List<byte>{1};
                 Wire.PutU16(drillStatus,quest);
@@ -4510,8 +4510,8 @@ public sealed partial class GameServer
                       s.ActiveDungeonRoute is { Quest:3494, Dungeon:163 } &&
                       s.AcceptedQuests.Contains(3494u) && s.Selected!=null &&
                       EpicQuests.NextStep(3494,CharStore.GetCompletedQuests(s.Selected))==3817;
-              // 冪等: 已 ready 不再 Set/重下 561/重入場景; 僅保留 FinishStoryEvent
-              // 重試 (上次因背包等失敗時仍可推進, 推進成功才下 561)。
+              // 幂等: 已 ready 不再 Set/重下 561/重入场景; 仅保留 FinishStoryEvent
+              // 重试 (上次因背包等失败时仍可推进, 推进成功才下 561)。
               bool alreadyReady=s.Selected!=null&&CharStore.WisdomReady(s.Selected,quest);
               var ready=reached&&s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(quest)?(alreadyReady?s.Selected:_store.SetWisdomReady(s.Selected,quest,true)):null;
               if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"epic-simple-rejected33");break;}
@@ -5937,8 +5937,8 @@ public sealed partial class GameServer
             }
             if (EmpireArenaCN.Dungeon(s.DungeonId)) { await DefeatEmpireArenaAsync(stream,s,body); break; }
             if (s.DungeonId==GatheringRun.Dungeon) { await DefeatGatheringAsync(stream,s,body); break; }
-            // 祭壇怪物死亡實測走 C39（body88，actor 在 offset0），C255 從未出現；
-            // 此前整包丟棄，客戶端收不到 N38 死亡確認，怪物成白影且每秒重送。
+            // 祭坛怪物死亡实测走 C39（body88，actor 在 offset0），C255 从未出现；
+            // 此前整包丢弃，客户端收不到 N38 死亡确认，怪物成白影且每秒重送。
             if (s.Altar!=null) { await HandleAltarAsync(stream,s,op,body); break; }
             if (s.SoulRush!=null) { await DefeatSoulRushAsync(stream,s,body); break; }
             if (s.Grave!=null) { await GraveDefeatAsync(stream,s,body); break; }
@@ -6000,8 +6000,8 @@ public sealed partial class GameServer
                     await HandleTournamentDefeatAsync(stream,s,tournamentRun,sid);
                 break;
             }
-            // 悲嘆BOSS是APC(type5)，死亡報告body88且[37]=1；原守衛只認[37]=0
-            // 把擊殺整包擋掉，任務不結算。放寬為0/1，物件報告仍擋。
+            // 悲叹BOSS是APC(type5)，死亡报告body88且[37]=1；原守卫只认[37]=0
+            // 把击杀整包挡掉，任务不结算。放宽为0/1，物件报告仍挡。
             if (GriefTowerCN.Handles(s.DungeonId) && (!CurrentPlayer(s) || s.Phase!="Dungeon" ||
                 s.Grief?.Matches(s)!=true || s.SettlementStarted || s.SettlementPublished ||
                 body.Length<38 || body[37] is not (0 or 1) || QuestObjects.IsObjectReport(body) ||
@@ -6037,14 +6037,14 @@ public sealed partial class GameServer
 				(s.DungeonId == 7115 ? !SwordTutorialEnemy(s.Room,sid) : !TryGetRoomMonsterFor(s, (ushort)sid, out _, out _, out _)))
 			{
 				_log.Write($"DIAG monster-death-ignored id={s.Selected?.Id} map={s.MapId} actor={sid}");
-				// 已死/不在本房的重送也回空N38，客戶端不必等1秒重送留白影。
+				// 已死/不在本房的重送也回空N38，客户端不必等1秒重送留白影。
 				if (sid <= ushort.MaxValue)
 					await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"death-ignored-echo38");
 				break;
 			}
-            // 死亡先確認、結算後做：普通副本已驗證本房活怪，先回空N38
-            // 讓屍體立刻消失，任務/經驗/掉落記帳在後面照常跑，
-            // 掉落仍由原N38帶出。特殊副本守衛多，不在此搶先。
+            // 死亡先确认、结算后做：普通副本已验证本房活怪，先回空N38
+            // 让尸体立刻消失，任务/经验/掉落记帐在后面照常跑，
+            // 掉落仍由原N38带出。特殊副本守卫多，不在此抢先。
             if (s.SpecialRunKind==0 && s.Altar==null && s.Grave==null && s.Dazzle==null &&
                 s.Land==null && s.Neo==null && s.DarkRun==null && s.SanctuaryRun==null &&
                 s.Expedition==null && s.MiangRun==null && s.SoulTournament==null &&
@@ -6912,23 +6912,23 @@ public sealed partial class GameServer
             if (counted!=null) await GuildClearAsync(stream,s,oldLevel46,clearExp);
 			_log.Write($"DIAG op46-settle id={s.Selected.Id} dungeon={s.DungeonId} clearExp={clearExp} totalExp={newTotalExp} rank={rankPoint} elapsedMs={elapsedMs}");
 			// Native result state must be installed before experience/reward projection.
-            // 悲嘆之塔原生結算是1255專用獎勵頁，普通34/35客戶端不開（不回C69/C70）。
+            // 悲叹之塔原生结算是1255专用奖励页，普通34/35客户端不开（不回C69/C70）。
             if (s.Grief==null)
 			await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
 			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel), DuelWinPointGain(s,s.Selected)), "settle-exp37");
             if (s.Grief!=null)
             {
-                // 專用獎勵頁後不送261：261緊跟專用頁會把客戶端切進EPLP暗屏、
-                // 獎勵頁不跑也不出回城選單（11:26日誌實證，無C72）。
-                // 同眩惑1595/95JP：專用頁後客戶端原生出選單送C72，通用退出接。
-                // FreeCardClaimed必須置位，否則C72被通用門擋下。
+                // 专用奖励页后不送261：261紧跟专用页会把客户端切进EPLP暗屏、
+                // 奖励页不跑也不出回城菜单（11:26日志实证，无C72）。
+                // 同眩惑1595/95JP：专用页后客户端原生出菜单送C72，通用退出接。
+                // FreeCardClaimed必须置位，否则C72被通用门挡下。
                 s.FreeCardClaimed=true;
                 s.CardRound=null;
                 s.AutoCardDue=default;
                 await SendAsync(stream,s,0,GriefTowerCN.ClearRewardOpcode,GriefTowerCN.ClearReward1255(
                     (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1255");
-                // 同祭壇：專用頁後10秒伺服器主動回城（獎勵已入帳），
-                // 不等不存在的C72選單；玩家先ESC/回城則run守衛擋下。
+                // 同祭坛：专用页后10秒服务器主动回城（奖励已入帐），
+                // 不等不存在的C72菜单；玩家先ESC/回城则run守卫挡下。
                 s.SettlementAutoReturnRun=s.Grief;
                 s.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(10);
             }
@@ -7042,7 +7042,7 @@ public sealed partial class GameServer
                 if (body[0] == 2) break;
                 goto case 42;
             }
-            // 祭壇排名頁(208)期間選回城：先補送209獎勵頁再走通用退出。
+            // 祭坛排名页(208)期间选回城：先补送209奖励页再走通用退出。
             if (s.Altar is { Won:true, ResultStage:0 } altarResult && s.SettlementPublished &&
                 body.Length is 2 or 3 && body[0]==1)
                 await PublishAltarRewardAsync(stream,s,altarResult);
@@ -7306,13 +7306,13 @@ public sealed partial class GameServer
 			s.TownAvatarRefreshPending = true;
 			_log.Write($"DIAG fix-exit-avatar3 id={s.Selected?.Id} TownAvatarRefreshPending set on exit-dungeon");
 			await SendAsync(stream, s, 1, 42, new byte[1] { 1 }, "ack-exit42");
-            // 成長加速面板只認 noti1589+2085 快照，開面板不發 cmd681 查詢。
-            // 普通地下城結算有計數落盤（2026-12-25 16:15/16:16 通關智慧的
-            // 引導 100000151 兩次，每日任務 2 與累計任務存檔均 +2），但回城
-            // 原本只有成長/加速副本重發快照，面板停在進城時的每日 0/5、
-            // 累計舊值，看起來像每日不計、第三頁有計。回城一律同步面板
-            // （同頁每日 1/2/3、週常 4/5 與各累計頁共用同一快照）；
-            // RefreshGrowthWindowAsync 只同步面板，不補登錄、不發禮盒。
+            // 成长加速面板只认 noti1589+2085 快照，开面板不发 cmd681 查询。
+            // 普通地下城结算有计数落盘（2026-12-25 16:15/16:16 通关智慧的
+            // 引导 100000151 两次，每日任务 2 与累计任务存档均 +2），但回城
+            // 原本只有成长/加速副本重发快照，面板停在进城时的每日 0/5、
+            // 累计旧值，看起来像每日不计、第三页有计。回城一律同步面板
+            // （同页每日 1/2/3、周常 4/5 与各累计页共用同一快照）；
+            // RefreshGrowthWindowAsync 只同步面板，不补登录、不发礼盒。
             await RefreshGrowthWindowAsync(stream,s);
             // Back in town while teammates are still in the dungeon:
             // auto-leave the party without disturbing their run.
@@ -7492,8 +7492,8 @@ public sealed partial class GameServer
 					0
 				}, "heartbeat1715");
                 await CompleteEntryQuestSyncAsync(stream, s);
-                // 決鬥場景只回心跳ACK: 城鎮活動/任務/探險記包在決鬥場景解析會彈英文斷言框閃退
-                // (2026-12-24 08:23 排位進場5秒後心跳觸發整套下發,1秒後C682崩)。Phase同為Town需顯式擋。
+                // 决斗场景只回心跳ACK: 城镇活动/任务/探险记包在决斗场景解析会弹英文断言框闪退
+                // (2026-12-24 08:23 排位进场5秒后心跳触发整套下发,1秒后C682崩)。Phase同为Town需显式挡。
                 if(!DuelChannel(s)) await RefreshForestSpiceAsync(stream,s,FestivalDay(DateTimeOffset.UtcNow));
                 if (s.SpecialRunKind==8) await CampSanityAsync(s);
                 if (s.SpecialRunKind==9) await PublishFlightAsync(s);

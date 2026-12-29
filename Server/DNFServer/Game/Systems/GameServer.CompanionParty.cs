@@ -329,7 +329,7 @@ public sealed partial class GameServer
         if (s.CompanionVisit is not {} plan || plan.Settled || plan.Invalid ||
             !plan.SameRun(s) || !plan.Departure.Current(s) || !CompanionSolo(s) || s.Selected is not {} owner ||
             !ModCatalog.CollectionEnabled) return;
-        // 已保存的结算必须来自本房，拒收空过场、仅载入、快捷清图和未确认的编组。
+        // 已保存的结算必须来自本房，拒收空过场、仅加载、快捷清图和未确认的编组。
         bool published=s.SettlementStarted && s.SettlementPublished ||
             s.Op31Sent && TutorialCatalog.IsTutorial(s.DungeonId);
         bool cleared=!plan.Assisted && published && plan.Here(s) &&

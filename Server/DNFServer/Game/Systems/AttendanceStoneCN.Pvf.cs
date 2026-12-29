@@ -4,8 +4,8 @@ namespace FreshRoot;
 internal static class AttendanceStoneCN
 {
     internal const uint Item=490022661, Refined=10325868;
-    // etc/cargotransportstone.etc 的規則編號；道具對應的編號取自 dof100service。
-    // 4045 的原規則是 1～100 級史詩，低等級缺少成長型與限時裝備資料，這裡只開放 Lv100。
+    // etc/cargotransportstone.etc 的规则编号；道具对应的编号取自 dof100service。
+    // 4045 的原规则是 1～100 级史诗，低等级缺少成长型与限时装备资料，这里只开放 Lv100。
     internal static int RuleOf(long item) => item switch
     {
         Item or 490019418 or 490707227 or 490707962 or 490708658 or 490709224 or 490709353 or 490709665 => 4047,
@@ -23,7 +23,7 @@ internal static class AttendanceStoneCN
     {
         int rule=RuleOf(stone), slot=CharStore.WornSlotForEquipment(gear);
         if (rule==0 || EquipmentMetadata.Level(gear)!=100) return false;
-        // 4050 列出的 111 件與本版全部 Lv100 神話裝備完全相同。
+        // 4050 列出的 111 件与本版全部 Lv100 神话装备完全相同。
         if (rule is 4050 or 4056) return EquipmentMetadata.Rarity(gear)==7;
         if (EquipmentMetadata.Rarity(gear)!=4 || !Includes(gear)) return false;
         return rule switch
@@ -44,7 +44,7 @@ internal static class AttendanceStoneCN
         _ => "Lv100 史诗装备"
     };
 
-    // 規則 4044 的 [cargo transport stone include index]，共 111 把。
+    // 规则 4044 的 [cargo transport stone include index]，共 111 把。
     private static bool ListedWeapon(long item) => item is
         >=101000860 and <=101000861 or 101000997 or >=101011025 and <=101011026 or 101011169 or
         >=101020806 and <=101020807 or 101020937 or >=101030890 and <=101030891 or 101031036 or

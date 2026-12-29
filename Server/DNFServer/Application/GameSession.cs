@@ -134,14 +134,14 @@ public sealed partial class GameSession
 
     public bool EntryQuestSyncPending;
     public bool DuelReadySent;
-    // 自動加點 C483(action=1) 成功後待 C29 批量加點提交的風雲兒任務與期限。
+    // 自动加点 C483(action=1) 成功后待 C29 批量加点提交的风云儿任务与期限。
     internal uint PendingAutoAddQuest;
     internal long PendingAutoAddUntil;
     internal ushort DuelPracticeRoom;
-    // 決鬥房模式6練習/10AI決鬥與難度1普通2冒險3勇士, 及AI決鬥回合進度。
+    // 决斗房模式6练习/10AI决斗与难度1普通2冒险3勇士, 及AI决斗回合进度。
     internal byte DuelRoomMode;
     internal byte DuelRoomDifficulty;
-    // 上一場決鬥房號, 新房隨機分配時避開, 避免AI對手種子連續重複。
+    // 上一场决斗房号, 新房随机分配时避开, 避免AI对手种子连续重复。
     internal ushort DuelLastRoomId;
     internal int DuelArcadeWins;
     internal int DuelArcadeTotal;
@@ -171,13 +171,13 @@ public sealed partial class GameSession
 	internal long NextHorn;
 
 	public string Phase = "CharacterList";
-	// 副本日誌記憶體緩衝（Boss結算/回城/斷線/上限才落檔）。
+	// 副本日志内存缓冲（Boss结算/回城/断线/上限才落档）。
 	internal FileLog.DungeonLogBuffer? DungeonLog;
 	internal bool DungeonLogSettlementFlushed;
-    // N2 mode1 重建角色會清掉客戶端 Buff 強化登記，置位後於本次請求尾部恢復。
+    // N2 mode1 重建角色会清掉客户端 Buff 强化登记，置位后于本次请求尾部恢复。
     internal bool SwitchRestorePending;
     internal bool ItemLockRestorePending;
-    // 已檢查過契約的存檔列；存檔列一換（獲得道具、換角、收信）就再檢查一次。
+    // 已检查过契约的存档列；存档列一换（获得道具、换角、收信）就再检查一次。
     internal CharRow ContractsCheckedRow;
 
 	public uint Town = 38u;
@@ -223,9 +223,9 @@ public sealed partial class GameSession
 	public DateTimeOffset LastAirshipUse;
 	public int AirshipUser;
 	public DateTimeOffset AutoCardDue; public bool CardLayoutReady;
-	// 祭壇/悲嘆專用結算頁播完後伺服器主動回城（100客戶端不回C72選單，
-	// 11:41日誌208/209/37全送仍暗屏靠ESC C42退出）。Run以物件身分守衛，
-	// 玩家先手動回城/再挑戰換了run就不觸發。
+	// 祭坛/悲叹专用结算页播完后服务器主动回城（100客户端不回C72菜单，
+	// 11:41日志208/209/37全送仍暗屏靠ESC C42退出）。Run以物件身分守卫，
+	// 玩家先手动回城/再挑战换了run就不触发。
 	public DateTimeOffset SettlementAutoReturnDue; public object? SettlementAutoReturnRun;
 	public bool FreeCardClaimed;
 	public bool PaidCardRevealed;
@@ -357,7 +357,7 @@ public sealed partial class GameSession
 
     public bool TownAvatarRefreshPending;
 
-    // 回城自動處理裝備的防重複觸發戳（同角色 1.5 秒內只跑一次）。
+    // 回城自动处理装备的防重复触发戳（同角色 1.5 秒内只跑一次）。
     public int LastTownCleanupChar;
     public long LastTownCleanupTick;
 

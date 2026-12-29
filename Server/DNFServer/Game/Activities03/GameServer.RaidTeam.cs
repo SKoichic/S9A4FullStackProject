@@ -6,12 +6,12 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 團本多人缺口移植（對照 dof100service console-v4.2 LocalRaidModule，
-// 同版 100 客戶端；未雙機實測的部分在回報標明）：
-//  C661 op0 移小隊 / op1 轉團長、踢人走 C657 帶他人 ID、
-//  跨小隊進度廣播（N574/N583/N584/N578kind3 + 看板 N571/N621）、
-//  斷線保留席位 300 秒（註冊表在 session 外，同一進程內）、
-//  C660 歸隊不重扣票、進行中離隊只拆本人、C814 申請 / C825 搜尋。
+// 团本多人缺口移植（对照 dof100service console-v4.2 LocalRaidModule，
+// 同版 100 客户端；未双机实测的部分在回报标明）：
+//  C661 op0 移小队 / op1 转团长、踢人走 C657 带他人 ID、
+//  跨小队进度广播（N574/N583/N584/N578kind3 + 看板 N571/N621）、
+//  断线保留席位 300 秒（注册表在 session 外，同一进程内）、
+//  C660 归队不重扣票、进行中离队只拆本人、C814 申请 / C825 搜寻。
 public sealed partial class GameServer
 {
     private sealed class RetainedRaidSeat
@@ -55,12 +55,12 @@ public sealed partial class GameServer
 
     private int RaidCapacityForPort(int port)
     {
-        // 與 RaidCapacity(GameSession) 同表：漩渦 8、希洛克 16、普雷/奧茲瑪 12。
+        // 与 RaidCapacity(GameSession) 同表：漩涡 8、希洛克 16、普雷/奥兹玛 12。
         bool Is(uint group) => _table?.Endpoints.Any(e => e.Port == port && e.Def.Group == group) == true;
         return Is(115) ? 8 : Is(113) ? 16 : 12;
     }
 
-    // 登記席位並分配小隊：同 PartyHub 小隊的人同編號，否則進第一個未滿小隊。
+    // 登记席位并分配小队：同 PartyHub 小队的人同编号，否则进第一个未满小队。
     private void EnsureRaidSeat(GameSession s)
     {
         var raid = s.Anton;
@@ -103,8 +103,8 @@ public sealed partial class GameServer
         return (timer, remaining);
     }
 
-    // 跨小隊即時同步：整團在線成員都收到狀態/計時/名冊/看板，
-    // 不再只有清圖的那一小隊。呼叫端可能已持有 _partyGate，本函式不取鎖。
+    // 跨小队即时同步：整团在线成员都收到状态/计时/名册/看板，
+    // 不再只有清图的那一小队。呼叫端可能已持有 _partyGate，本函数不取锁。
     private async Task BroadcastRaidProgressAsync(GameSession source, uint clearedDungeon = 0)
     {
         var raid = source.Anton;
@@ -128,7 +128,7 @@ public sealed partial class GameServer
         await PublishRaidBoardAsync(raid, source.GamePort, clearedDungeon);
     }
 
-    // 看板 N571/N621：各小隊目前所在地下城。只發變化組，通關另發 operation4。
+    // 看板 N571/N621：各小队目前所在地下城。只发变化组，通关另发 operation4。
     private async Task PublishRaidBoardAsync(AntonRaid raid, int port, uint clearedDungeon = 0, GameSession restoreFor = null)
     {
         if (raid == null) return;
@@ -181,8 +181,8 @@ public sealed partial class GameServer
             await AntonProjectAsync(member.Stream, member, create: true);
     }
 
-    // 把某成員從攻堅隊拆下（自退/被踢/逾時共用）。呼叫端持有 _partyGate。
-    // 已扣票不退；未扣票先移出共同扣票名單，剩下的人照常進圖。
+    // 把某成员从攻坚队拆下（自退/被踢/逾时共用）。呼叫端持有 _partyGate。
+    // 已扣票不退；未扣票先移出共同扣票名单，剩下的人照常进图。
     private async Task DetachRaidMemberAsync(GameSession member, AntonRaid raid, bool kicked)
     {
         int charId = member.Selected.Id;
@@ -208,7 +208,7 @@ public sealed partial class GameServer
         {
             var remaining = _parties.Leave(oldParty, member.Account);
             member.PartyId = 0;
-            // 同小隊剩下的人人數同步下修，否則 op16/45/39 會因人數不符被擋。
+            // 同小队剩下的人人数同步下修，否则 op16/45/39 会因人数不符被挡。
             if (wasRun)
                 foreach (var entry in remaining)
                     if (_online.TryGetValue((int)entry.Item2, out var mate) && mate.Anton == raid &&
@@ -222,7 +222,7 @@ public sealed partial class GameServer
         _log.Write($"DIAG raid-detach char={charId} raid={raid.Id} kicked={kicked}");
     }
 
-    // 團長離開/斷線：下一位在線成員接任（dof Retain 順位），團不解散。
+    // 团长离开/断线：下一位在线成员接任（dof Retain 顺位），团不解散。
     private bool SucceedRaidLeader(AntonRaid raid, int port)
     {
         var members = RaidSessionsFor(raid, port);
@@ -236,7 +236,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    // C657：自退（actor=自己）或團長踢人（actor=他人，dof 同定義）。
+    // C657：自退（actor=自己）或团长踢人（actor=他人，dof 同定义）。
     private async Task HandleRaidLeaveAsync(GameSession s, int actorId)
     {
         await _partyGate.WaitAsync();
@@ -260,7 +260,7 @@ public sealed partial class GameServer
                                  _retainedRaidSeats.Values.Any(seat => seat.Raid == raid && seat.CharId != actorId);
             if (!othersRemain && target.SpecialRunKind is 8 or 9 or 10 or 12)
             {
-                // 單人已開始：沿用原放棄攻堅規則（票與次數不退）。
+                // 单人已开始：沿用原放弃攻坚规则（票与次数不退）。
                 if (target.SettlementStarted || target.SpecialRunPartyId == 0 ||
                     target.SpecialRunPartyId != target.PartyId || target.SpecialRunMembers != 1 ||
                     ActiveAdmission(target) is not { Members.Length: 1 } pass ||
@@ -269,7 +269,7 @@ public sealed partial class GameServer
             }
             bool wasLeader = raid.CharacterId == actorId;
             await DetachRaidMemberAsync(target, raid, kicked: !self);
-            // dof：自退回 [1,0]、被踢者收 [1,1]，踢人者不收 657（免誤判自己退團）。
+            // dof：自退回 [1,0]、被踢者收 [1,1]，踢人者不收 657（免误判自己退团）。
             await SendToSessionAsync(target, 1, 657, Packets.Ack(self ? (byte)0 : (byte)1), "raid-leave657");
             if (wasLeader) SucceedRaidLeader(raid, s.GamePort);
             if (RaidSessionsFor(raid, s.GamePort).Length > 0)
@@ -283,8 +283,8 @@ public sealed partial class GameServer
     }
 
     // C661 RAID_MANAGER_WORK：U32 operation + U32 actor + U32 argument。
-    // dof 定義：op0 移小隊（argument=目標小隊，0 未分配；團長隨時、
-    // 本人僅開團後）、op1 argument0 轉團長（僅招募中）。
+    // dof 定义：op0 移小队（argument=目标小队，0 未分配；团长随时、
+    // 本人仅开团后）、op1 argument0 转团长（仅招募中）。
     private async Task HandleRaidManagerAsync(GameSession s, byte[] body)
     {
         uint operation = BitConverter.ToUInt32(body, 0);
@@ -298,7 +298,7 @@ public sealed partial class GameServer
             if (!_online.TryGetValue((int)actorId, out var target) || target.Anton != raid ||
                 target.GamePort != s.GamePort || !CurrentPlayer(target))
             {
-                // 舊行為保留：查不到人時補發對方身分與名冊，不當錯誤。
+                // 旧行为保留：查不到人时补发对方身分与名册，不当错误。
                 if (operation == 0 && target != null && target.Anton == raid && SharesTown(s, target) && target != s)
                     await SendTownPeerInfoAsync(s, target);
                 await SendAsync(s.Stream, s, 1, 661, Packets.Ack(), "raid-manager661");
@@ -336,7 +336,7 @@ public sealed partial class GameServer
         finally { _partyGate.Release(); }
     }
 
-    // 移小隊同時搬 PartyHub 實體小隊，顯示編成與戰鬥小隊一致。
+    // 移小队同时搬 PartyHub 实体小队，显示编成与战斗小队一致。
     // 呼叫端持有 _partyGate。
     private async Task MoveRaidSquadAsync(GameSession target, AntonRaid raid, byte squad)
     {
@@ -376,7 +376,7 @@ public sealed partial class GameServer
         }
         else if (wasRun)
         {
-            // 開團後移到未分配：自成一隊等待，戰局保留但不跟隊進圖。
+            // 开团后移到未分配：自成一队等待，战局保留但不跟队进图。
             target.PartyId = _parties.Join(0, target.Account, (uint)target.Selected.Id).PartyId;
             target.SpecialRunPartyId = target.PartyId;
             target.SpecialRunMembers = 1;
@@ -389,7 +389,7 @@ public sealed partial class GameServer
             await RefreshPartyRosterAsync(_parties.Members(target.PartyId), "raid-squad-new");
     }
 
-    // 開團前把顯示編成落實為實體小隊：未分配者補位、各隊 PartyHub 重組。
+    // 开团前把显示编成落实为实体小队：未分配者补位、各队 PartyHub 重组。
     private async Task NormalizeRaidSquadsAsync(GameSession leader)
     {
         var raid = leader.Anton;
@@ -431,8 +431,8 @@ public sealed partial class GameServer
         finally { _partyGate.Release(); }
     }
 
-    // 斷線保留席位：註冊表在 session 外（同進程），300 秒內 C660 歸隊。
-    // 在 ClearPartyOnDisconnect 拆小隊之前呼叫。
+    // 断线保留席位：注册表在 session 外（同进程），300 秒内 C660 归队。
+    // 在 ClearPartyOnDisconnect 拆小队之前呼叫。
     private async Task RetainRaidSeatOnDisconnectAsync(GameSession s)
     {
         try
@@ -457,10 +457,10 @@ public sealed partial class GameServer
             };
             _retainedRaidSeats[s.Selected.Id] = seat;
             raid.DisconnectedAt = AntonNow();
-            // 未扣票先移出共同扣票名單，避免掉線者擋住全團扣票；歸隊時補扣。
+            // 未扣票先移出共同扣票名单，避免掉线者挡住全团扣票；归队时补扣。
             var admission = ActiveAdmission(s);
             if (admission is { Paid: 0 }) admission.RemoveMember(s.Selected.Id, s.Account);
-            // 同小隊剩下的人人數下修，戰鬥不被掉線者卡住。
+            // 同小队剩下的人人数下修，战斗不被掉线者卡住。
             if (s.SpecialRunKind is 8 or 9 or 10 or 12 && s.PartyId != 0)
                 foreach (var mate in _online.Values.Where(p => p != s && p.Anton == raid &&
                              p.PartyId == s.PartyId && p.SpecialRunMembers > 1))
@@ -471,7 +471,7 @@ public sealed partial class GameServer
         await Task.CompletedTask;
     }
 
-    // 斷線清理完成後通知剩下的人：團長順位、名冊、看板、目錄。
+    // 断线清理完成后通知剩下的人：团长顺位、名册、看板、目录。
     private async Task PublishRaidAfterDisconnectAsync(GameSession s)
     {
         try
@@ -490,7 +490,7 @@ public sealed partial class GameServer
         catch (Exception ex) { _log.Write($"DIAG raid-disconnect-publish-error {ex.GetType().Name} {ex.Message}"); }
     }
 
-    // 逾時席位清除（懶清理：進城、團本指令、申請/搜尋時觸發）。
+    // 逾时席位清除（懒清理：进城、团本指令、申请/搜寻时触发）。
     private async Task PurgeExpiredRaidSeatsAsync()
     {
         long now = AntonNow();
@@ -513,7 +513,7 @@ public sealed partial class GameServer
         }
     }
 
-    // 進城後若有保留席，發歸隊提示 N823+N2034（dof RejoinNotices），等 C660。
+    // 进城后若有保留席，发归队提示 N823+N2034（dof RejoinNotices），等 C660。
     private async Task OfferRaidRejoinAsync(GameSession s)
     {
         try
@@ -536,7 +536,7 @@ public sealed partial class GameServer
         catch (Exception ex) { _log.Write($"DIAG raid-rejoin-offer-error {ex.GetType().Name} {ex.Message}"); }
     }
 
-    // C660 歸隊：還原攻堅隊/戰局/小隊，已扣票不重扣，扣票前掉線者補扣。
+    // C660 归队：还原攻坚队/战局/小队，已扣票不重扣，扣票前掉线者补扣。
     private async Task<bool> TryRestoreRaidSeatAsync(GameSession s, uint raidId)
     {
         await PurgeExpiredRaidSeatsAsync();
@@ -558,7 +558,7 @@ public sealed partial class GameServer
             s.SpecialRunKind = seat.RunKind;
             if (!raid.MemberOrder.Contains(s.Selected.Id)) raid.MemberOrder.Add(s.Selected.Id);
             if (seat.Squad != 0) raid.Squads[s.Selected.Id] = seat.Squad;
-            // 回原小隊實體 PartyHub；小隊已空則新建並更新對照表。
+            // 回原小队实体 PartyHub；小队已空则新建并更新对照表。
             if (s.PartyId != 0) { _parties.Leave(s.PartyId, s.Account); s.PartyId = 0; }
             uint partyId = 0;
             if (seat.Squad != 0 && raid.SquadParties.TryGetValue(seat.Squad, out uint known) &&
@@ -577,7 +577,7 @@ public sealed partial class GameServer
                     if (_online.TryGetValue((int)entry.Item2, out var mate) && mate.Anton == raid)
                         mate.SpecialRunMembers = count;
             }
-            // 補扣：全團已扣票而本人不在名單時單獨扣同一張；扣不到就拆席。
+            // 补扣：全团已扣票而本人不在名单时单独扣同一张；扣不到就拆席。
             var admission = ActiveAdmission(s);
             if (admission is { Paid: > 0 } && !admission.HasMember(s.Selected.Id, s.Account))
             {
@@ -585,7 +585,7 @@ public sealed partial class GameServer
                 {
                     _retainedRaidSeats.Remove(s.Selected.Id);
                     await DetachRaidMemberAsync(s, raid, kicked: false);
-                    await ActivityFeedbackAsync(s.Stream, s, "歸隊失敗：入場材料或次數不足，已離開攻堅隊。");
+                    await ActivityFeedbackAsync(s.Stream, s, "归队失败：入场材料或次数不足，已离开攻坚队。");
                     return false;
                 }
                 if (receipt != null) ApplyTicketRow(s, receipt.Rows[0]);
@@ -595,7 +595,7 @@ public sealed partial class GameServer
             raid.DisconnectedAt = 0;
             if (firstBack && raid.CharacterId != s.Selected.Id)
             {
-                // 全員掉線後首位歸隊者接任團長（dof 同規則）。
+                // 全员掉线后首位归队者接任团长（dof 同规则）。
                 raid.CharacterId = s.Selected.Id;
                 raid.MemberOrder.Remove(s.Selected.Id);
                 raid.MemberOrder.Insert(0, s.Selected.Id);
@@ -622,8 +622,8 @@ public sealed partial class GameServer
         finally { _partyGate.Release(); }
     }
 
-    // C825 搜尋招募中的攻堅隊：body[0]=1 關窗不回；body[9]=職業篩選，
-    // 標題 U32 長度在偏移 13（dof ReadRecruitmentSearch）。
+    // C825 搜寻招募中的攻坚队：body[0]=1 关窗不回；body[9]=职业筛选，
+    // 标题 U32 长度在偏移 13（dof ReadRecruitmentSearch）。
     private async Task HandleRaidSearchAsync(GameSession s, byte[] body)
     {
         if (body.Length >= 1 && body[0] == 1) return;
@@ -656,9 +656,9 @@ public sealed partial class GameServer
         _log.Write($"DIAG raid-search char={s.Selected.Id} roles={roles} matches={matches.Length}");
     }
 
-    // C814 申請加入：每行 5B（channel、團號 U16、group、附加），
-    // 尾段 U32+U16+撤回旗標（dof ReadApplication）。團號重組與本版
-    // raid Id 佈局一致：channelId<<24 | group<<16 | charId 低 16 位。
+    // C814 申请加入：每行 5B（channel、团号 U16、group、附加），
+    // 尾段 U32+U16+撤回旗标（dof ReadApplication）。团号重组与本版
+    // raid Id 布局一致：channelId<<24 | group<<16 | charId 低 16 位。
     private async Task HandleRaidApplyAsync(GameSession s, byte[] body)
     {
         async Task Deny() => await SendAsync(s.Stream, s, 1, 814, Packets.Fail(20), "raid-apply-rejected814");

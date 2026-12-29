@@ -33,7 +33,7 @@ public static partial class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    // poemtry 现代团本（4 人 Sirocco/6 人 Ozma 联动）按席位携带小隊与隊内槽位，见 GameServer.RaidLink.cs。
+    // poemtry 现代团本（4 人 Sirocco/6 人 Ozma 联动）按席位携带小队与队内槽位，见 GameServer.RaidLink.cs。
     public readonly record struct Seat(CharRow Row, byte Squad, byte Position);
     private static void Member(List<byte> w, CharRow row, uint raidId, byte squad = 0, byte slot = 0)
     {
@@ -42,7 +42,7 @@ public static partial class AntonPackets
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
         w.Add((byte)CharStore.GetGrowType(row));
-        // 與 dof100service WriteSeat 相同位置：小隊編號、隊內槽位。
+        // 与 dof100service WriteSeat 相同位置：小队编号、队内槽位。
         w.Add(squad);
         w.Add(slot);
         Wire.PutU32(w, (uint)row.Id);
@@ -146,7 +146,7 @@ public static partial class AntonPackets
         }
         else if (kind == 3)
         {
-            // dof100service Members：只更新成員表（小隊編成變化走這條）。
+            // dof100service Members：只更新成员表（小队编成变化走这条）。
             Members(w, raid, members ?? new[] { row });
         }
         return w.ToArray();
@@ -314,8 +314,8 @@ public static partial class AntonPackets
         return data.ToArray();
     }
 
-    // noti 743 RAID_SEARCH_RESULT (C825)：U32 總數 + U32 offset + I32 本頁數，
-    // 每行 Object + U8 成員數 + 5*成員數 個零（dof100service SearchResults）。
+    // noti 743 RAID_SEARCH_RESULT (C825)：U32 总数 + U32 offset + I32 本页数，
+    // 每行 Object + U8 成员数 + 5*成员数 个零（dof100service SearchResults）。
     public static byte[] SearchResults(uint total, uint offset, IReadOnlyList<(AntonRaid Raid, CharRow Leader, int Count)> page)
     {
         List<byte> w = new();
@@ -355,8 +355,8 @@ public static partial class AntonPackets
         return body;
     }
 
-    // noti 571 RAID_DUNGEON_PARTICIPATION_INFO（看板版）：U8 組數 +
-    // 每組 U32 dungeon + U8 operation(0撤下/1加入/2整組/4通關) + U8 人數 + U16 actor*。
+    // noti 571 RAID_DUNGEON_PARTICIPATION_INFO（看板版）：U8 组数 +
+    // 每组 U32 dungeon + U8 operation(0撤下/1加入/2整组/4通关) + U8 人数 + U16 actor*。
     public static byte[] BoardParticipation(IReadOnlyList<(uint Dungeon, byte Operation, int[] Actors)> changes)
     {
         List<byte> w = new() { checked((byte)changes.Count) };
@@ -370,7 +370,7 @@ public static partial class AntonPackets
         return w.ToArray();
     }
 
-    // noti 621 RAID_SQUAD_STATUS：U8 小隊數 + 每隊 U16 squad + U8 人數 +
+    // noti 621 RAID_SQUAD_STATUS：U8 小队数 + 每队 U16 squad + U8 人数 +
     // U16 actor* + U32 coins + U32 0 + U8 0。
     public static byte[] SquadStatus(IReadOnlyList<(byte Squad, uint Dungeon, int[] Actors)> rooms)
     {

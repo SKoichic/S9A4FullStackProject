@@ -8,7 +8,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    // 一次扣除多個契約並延長期限，同一筆存檔。鎖定或位置不符的格子跳過，不影響其他契約。
+    // 一次扣除多个契约并延长期限，同一笔存档。锁定或位置不符的格子跳过，不影响其他契约。
     internal (CharRow? Row, List<(int Slot, long Item, long Left)> Changed) UseBagContracts(CharRow row, bool all)
     {
         var changed = new List<(int Slot, long Item, long Left)>();
@@ -34,7 +34,7 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    // 部分契約在客戶端走 C507（帶動作號）而不是 C44。兩條路徑使用同一筆扣除與期限規則。
+    // 部分契约在客户端走 C507（带动作号）而不是 C44。两条路径使用同一笔扣除与期限规则。
     private async Task<bool> UseContractActionAsync(Stream stream, GameSession s, byte[] body)
     {
         if (body.Length != 19 || s.Selected is not { } before || !CurrentPlayer(s)) return false;
@@ -67,13 +67,13 @@ public sealed partial class GameServer
     private static string ContractSpan(long seconds) =>
         seconds >= 86400 ? $"{seconds / 86400} 天" : $"{Math.Max(1, seconds / 3600)} 小时";
 
-    // 客戶端不肯送出使用請求時的備用入口。「使用契約」各類用 1 個，「全部契約」把背包裡的全部用掉。
+    // 客户端不肯送出使用请求时的备用入口。「使用契约」各类用 1 个，「全部契约」把背包里的全部用掉。
     private async Task<bool> TryContractChatAsync(Stream stream, GameSession s, byte[] body)
     {
         if (body.Length < 17 || body[0] is not (2 or 3) || s.Phase != "Town" || !CurrentPlayer(s)) return false;
         int at = 7;
         if (!NativeSocialText.Read(body, ref at, 8, out string text) || at != body.Length ||
-            text is not ("使用契約" or "使用契约" or "全部契約" or "全部契约")) return false;
+            text is not ("使用契约" or "使用契约" or "全部契约" or "全部契约")) return false;
         var before = s.Selected!;
         var (saved, changed) = _store.UseBagContracts(before, text.StartsWith("全部", StringComparison.Ordinal));
         _log.Write($"DIAG contract-chat char={before.Id} stacks={changed.Count} ok={saved != null}");
@@ -87,8 +87,8 @@ public sealed partial class GameServer
         return true;
     }
 
-    // 原版的單個契約取得後立即生效，只有禮盒會進背包。罐子、任務、郵件等流程仍照常發放，
-    // 在該次請求的回覆全部送出後，於城鎮把背包裡的契約一次轉成帳號期限。上鎖的保留不動。
+    // 原版的单个契约取得后立即生效，只有礼盒会进背包。罐子、任务、邮件等流程仍照常发放，
+    // 在该次请求的回复全部送出后，于城镇把背包里的契约一次转成账号期限。上锁的保留不动。
     private async Task ActivateReceivedContractsAsync(Stream stream, GameSession s)
     {
         if (s.Phase != "Town" || DuelChannel(s) || !CurrentPlayer(s) || s.Selected is not { } row ||

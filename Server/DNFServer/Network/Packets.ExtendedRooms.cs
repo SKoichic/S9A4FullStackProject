@@ -33,12 +33,12 @@ public static partial class Packets {
   LoadNeoRooms(map);
   LoadWeddingRoom(map);
   LoadHeavenTrialRooms(map);
-  // 疑惑之村(53)任務3352電梯房76384與普通入口16408共用電梯召喚器
-  // 1112:PVF召喚行喚出獨眼巨人56716(Lv49,special1/index0),其死亡
-  // 才停穩電梯開出口。衍生房間表只剩布景哥布林(actor423,code1)且
-  // 被算作必殺敵人,獨眼巨人根本沒下發,玩家卡在電梯出不去(110cn
-  // 同款修復)。布景怪保留出生槽但移出Enemies不阻塞清房,獨眼巨人
-  // 以actor424追加為唯一敵人,team100與110cn下發一致。
+  // 疑惑之村(53)任务3352电梯房76384与普通入口16408共用电梯召唤器
+  // 1112:PVF召唤行唤出独眼巨人56716(Lv49,special1/index0),其死亡
+  // 才停稳电梯开出口。衍生房间表只剩布景哥布林(actor423,code1)且
+  // 被算作必杀敌人,独眼巨人根本没下发,玩家卡在电梯出不去(110cn
+  // 同款修复)。布景怪保留出生槽但移出Enemies不阻塞清房,独眼巨人
+  // 以actor424追加为唯一敌人,team100与110cn下发一致。
   if(map.TryGetValue(76384,out var elevator))
    map[76384]=elevator with { Monsters=[..elevator.Monsters,new long[]{424,56716,49,0,1,0}],
     Enemies=[424],Teams=new Dictionary<int,uint>{{424,100}} };

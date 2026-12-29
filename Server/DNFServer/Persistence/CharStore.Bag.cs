@@ -53,7 +53,7 @@ public sealed partial class CharStore
         if (seen.Count==0)return null;
         if (cost > 0) root["gold"] = GetGold(row) - (int)cost;
         // A real repair can change durability even when its price is zero.
-        // 回城自動免費修理不計戰令修理次數（countPass=false）。
+        // 回城自动免费修理不计战令修理次数（countPass=false）。
         string state = root.ToJsonString();
         return countPass
             ? CommitWithPassFact(row,18,1,()=>CommitCharacterState(row,state))
@@ -72,7 +72,7 @@ public sealed partial class CharStore
         // Old purchases do not retain the sale id identifying a 7/30 day
         // name card. Never discard one via the generic potion fallback.
         if (NameTagCard(item) || AvatarExpansionTarget(item)>0 || AvatarDyes.IsMaterial(item)) return null;
-        if (LevelUpTicketRange(item) != null) return null; // 升級券走專用路徑，通用兜底不吞。
+        if (LevelUpTicketRange(item) != null) return null; // 升级券走专用路径，通用兜底不吞。
         // These tools need a chosen avatar or two inputs before consumption.
         if (AvatarCraftCatalog.Tool(item) != null) return null;
         // C25 consumes a drawing and three fragments. Crystals pay only for the drawing.

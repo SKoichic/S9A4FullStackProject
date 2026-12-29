@@ -322,7 +322,7 @@ public sealed partial class GameServer
         foreach (var actor in actors) active[actor.Slot] = party.Members[actor.Slot];
         session.LoadedEliteParty = new EliteParty(group, active);
 #if CN100_SHORTCUTS
-        // C1718 改编也会走到这里。只有真正载入的原精锐接管，拒绝或空组仍保留城镇队伍。
+        // C1718 改编也会走到这里。只有真正加载的原精锐接管，拒绝或空组仍保留城镇队伍。
         if (session.CompanionGroup!=null) await DismissCompanionGroupAsync(session);
 #endif
     }

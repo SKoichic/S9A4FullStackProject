@@ -107,9 +107,9 @@ public sealed class ChannelTable
             text=text.TrimEnd()+"\n\n[dungeon]\n`[dtt]` `帝国竞技场` 320 336\n[/dungeon]\n"+
                 "\n[server]\n118\n1 `帝国竞技场` 39 `[dtt]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.90~100`\n[/server]\n";
         }
-        // 團隊頻道頁按類型找攻堅頻道：漩渦45/普雷50/希洛克67/奧茲瑪76。
-        // 部署腳本只有普通頻道時團隊頁無頻道可進，內存補齊缺失攻堅組
-        // （組號/類型/副本表對照完整 channel_info.etc），不改磁盤腳本。
+        // 团队频道页按类型找攻坚频道：漩涡45/普雷50/希洛克67/奥兹玛76。
+        // 部署脚本只有普通频道时团队页无频道可进，内存补齐缺失攻坚组
+        // （组号/类型/副本表对照完整 channel_info.etc），不改磁盘脚本。
         text = WithRaidChannel(text,115,45,"超时空漩涡","fiendwar",
             Enumerable.Range(291100339,25).Concat(new[]{5346}).Concat(Enumerable.Range(5350,9)).Append(400000016),"Lv.95~100");
         text = WithRaidChannel(text,114,50,"普雷·伊希斯","prey",
@@ -118,13 +118,13 @@ public sealed class ChannelTable
             Enumerable.Range(100000231,42),"Lv.100~100");
         text = WithRaidChannel(text,109,76,"混沌之奥兹玛","ozma",
             Enumerable.Range(100000592,21).Concat(Enumerable.Range(400001551,10)),"Lv.100~100");
-        // 半攻堅/特殊頻道同類缺失：部署腳本只有普通頻道時，洞察之眼63/
-        // 流放者69/冥域71/黑鴉72/希洛克征戰73/啟示74/安徒恩23 在頻道表與
-        // 目錄都沒有端點，客戶端切換查無目標只報「擁擠/無可連接頻道」。
-        // 組號/類型對照服務端判定（IsOculusChannel 103/63、DarkChannel
-        // 104/71、RevelationChannel 106/74、征戰 110/73、安徒恩 112/23；
-        // 流放者105/黑鴉107 取 SpecialTypes 剩餘 69/72），副本表取各玩法
-        // 已登記的入場圖，不改磁盤腳本。
+        // 半攻坚/特殊频道同类缺失：部署脚本只有普通频道时，洞察之眼63/
+        // 流放者69/冥域71/黑鸦72/希洛克征战73/启示74/安徒恩23 在频道表与
+        // 目录都没有端点，客户端切换查无目标只报「拥挤/无可连接频道」。
+        // 组号/类型对照服务端判定（IsOculusChannel 103/63、DarkChannel
+        // 104/71、RevelationChannel 106/74、征战 110/73、安徒恩 112/23；
+        // 流放者105/黑鸦107 取 SpecialTypes 剩余 69/72），副本表取各玩法
+        // 已登记的入场图，不改磁盘脚本。
         text = WithRaidChannel(text,103,63,"洞察之眼","oculus",
             new[]{100000007,100000213,400000389,100002669},"Lv.100~100");
         text = WithRaidChannel(text,104,71,"冥域时空","darkdimension",

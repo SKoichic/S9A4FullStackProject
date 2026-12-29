@@ -22,7 +22,7 @@ public sealed partial class CharStore {
    if(floor==0)planned.Remove(pair.Key);else planned[pair.Key]=(floor,pair.Value.Slot);
   }
   SkillBranches.Grant(planned,grow,expected.Level,expected.Job);
-  // 洗點保留系統自動加滿的二覺主動，客戶端不接受手動變更它。
+  // 洗点保留系统自动加满的二觉主动，客户端不接受手动变更它。
   if(discount)ApplyAutomaticAwakening(planned,expected.Job,grow,expected.Level);
 
   // A complete known-skill reset leaves only free ranks. Remove legacy SP

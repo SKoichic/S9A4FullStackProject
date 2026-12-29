@@ -70,7 +70,7 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             Check(GameServer.LinkedPaidIndex(2,false,false,true)==-1,"linked-slot-taken");
             Check(GameServer.LinkedPaidIndex(-1,false,false,false)==-1,"linked-bad-index-neg");
             Check(GameServer.LinkedPaidIndex(4,false,false,false)==-1,"linked-bad-index-big");
-            // 九項修復斷言：凝視禮盒全放行/294解析、緹娜2514常開、祭壇正常StartMap
+            // 九项修复断言：凝视礼盒全放行/294解析、缇娜2514常开、祭坛正常StartMap
             Check(GuidanceItems.BoxCount==17,"watcher-box-count17");
             Check(GuidanceItems.Charge(490024868)==30000,"watcher-box-30000");
             Check(GuidanceItems.Charge(490709379)==30000 && GuidanceItems.Charge(490710730)==100000,"watcher-box-denominations");
@@ -84,7 +84,7 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             var visible=ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(0,false,[]));
             Check(Array.IndexOf(visible,(ushort)2514)>=0,"tina-2514-always-on");
             Check(Array.IndexOf(visible,(ushort)2637)<0,"closed-activity-hidden");
-            // 緹娜點了沒選單：C707 通用 NPC 限購查詢必須有 ACK707 四組回覆。
+            // 缇娜点了没菜单：C707 通用 NPC 限购查询必须有 ACK707 四组回复。
             var empty707=GameServer.NpcShopCounts707([]);
             Check(empty707.Length==17 && empty707[0]==1 &&
                 empty707.Skip(1).All(x=>x==0),"npc-shop707-empty");
@@ -94,20 +94,20 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 BitConverter.ToUInt32(rows707,13)==490026233u && BitConverter.ToUInt32(rows707,17)==2 &&
                 BitConverter.ToUInt32(rows707,21)==490026240u && BitConverter.ToUInt32(rows707,25)==1 &&
                 BitConverter.ToUInt32(rows707,29)==0,"npc-shop707-account-group");
-            // 世界樹之葉在帳號共用容器45：伽拉德商店持有材料讀此包（44是活動收藏）。
+            // 世界树之叶在账号共用容器45：伽拉德商店持有材料读此包（44是活动收藏）。
             var leaf44=Packets.CommonInventory45(new AradMaterials(0,0,0,0,0,
                 Festival:new FestivalMaterials(219,0,0,0,0,0,0,0,0)));
             Check(leaf44[0]==45 && BitConverter.ToUInt16(leaf44,1)==1 &&
                 BitConverter.ToUInt32(leaf44,5)==490025698u &&
                 BitConverter.ToUInt32(leaf44,9)==219u,"world-tree-leaf-container45");
-            // 世界樹果實在材料表36號位：容器45必須連續槽位下發，否則超容量顯示0。
+            // 世界树果实在材料表36号位：容器45必须连续槽位下发，否则超容量显示0。
             var fruit45=Packets.CommonInventory45(new AradMaterials(0,0,0,0,0,
                 Festival:new FestivalMaterials(0,0,0,0,0,0,0,0,0,WorldTreeFruit:7)));
             Check(fruit45[0]==45 && BitConverter.ToUInt16(fruit45,1)==1 &&
                 BitConverter.ToUInt16(fruit45,3)==0 &&
                 BitConverter.ToUInt32(fruit45,5)==490710872u &&
                 BitConverter.ToUInt32(fruit45,9)==7u,"world-tree-fruit-container45-compact");
-            // 哈林強襲/黎明裂縫 N537 次數：新角色黎明2/強襲3，扣次與加次正確，跨日重置。
+            // 哈林强袭/黎明裂缝 N537 次数：新角色黎明2/强袭3，扣次与加次正确，跨日重置。
             var now=DateTimeOffset.UtcNow;
             string day=CharStore.DungeonCountsDay(now);
             CharRow HarlemRow(string json)=>new(1,"selftest",0,"harlem",100,0,json);
@@ -122,8 +122,8 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 "harlem-day-reset");
             Check(CharStore.AssaultDungeons.Length==7 && CharStore.IsAssault(7327) &&
                 !CharStore.IsAssault(7322) && !CharStore.IsAssault(530),"harlem-assault-set");
-            // 強襲專用包投影：任務圖6張、隱藏輪換週日7326/週五7325、
-            // 計數投影含隱藏已用（N1524/N1533/C1539 數據源）。
+            // 强袭专用包投影：任务图6张、隐藏轮换周日7326/周五7325、
+            // 计数投影含隐藏已用（N1524/N1533/C1539 数据源）。
             Check(CharStore.AssaultMissions.Length==6 &&
                 CharStore.AssaultHiddenByDay.Length==7 &&
                 CharStore.AssaultHiddenByDay[0]==7326 &&
@@ -134,11 +134,11 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 $"{{\"assault_day\":\"{day}\",\"assault_spent\":3,\"assault_hidden_spent\":1," +
                 $"\"daybreak_day\":\"{day}\",\"daybreak_spent\":1,\"daybreak_extra\":1}}"),now)
                 ==(3,0,1,1,1),"harlem-usage-all");
-            // GM 入場次數統整：42 項含亡者峽谷/哈林/攻堅，鍵不重複；
-            // 自帶日期戳過期讀 0，虛擬鍵（悲嘆/遺忘/啟示）寫讀往返。
+            // GM 入场次数统整：42 项含亡者峡谷/哈林/攻坚，键不重复；
+            // 自带日期戳过期读 0，虚拟键（悲叹/遗忘/启示）写读往返。
             Check(CharStore.CountsGm.Length==42 &&
                 CharStore.CountsGm.Select(x=>x.Key).Distinct().Count()==42 &&
-                CharStore.CountsGm.Any(x=>x.Group=="亡者峽谷") &&
+                CharStore.CountsGm.Any(x=>x.Group=="亡者峡谷") &&
                 CharStore.CountsGm.Any(x=>x.Group=="哈林") &&
                 CharStore.CountsGm.Any(x=>x.Key=="ozma_weekly") &&
                 CharStore.CountsGm.Any(x=>x.Key=="hope_weekly"),"gm-counts-list42");
@@ -159,13 +159,13 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 CharStore.WriteGmCount(gmRoot,ve,0,now);
                 Check(CharStore.ReadGmCount(gmRoot,ve,now)==0,"gm-counts-virtual0-"+vk);
             }
-            // 祭壇/悲嘆原生結算包：208排名六u32、209獎勵列表、1255耗時/層/獎勵。
+            // 祭坛/悲叹原生结算包：208排名六u32、209奖励列表、1255耗时/层/奖励。
             var rank208=BloodAltar.Ranking208(12345,15,15);
             Check(rank208.Length==24 && BitConverter.ToUInt32(rank208,0)==12345 &&
                 BitConverter.ToUInt32(rank208,4)==15 && BitConverter.ToUInt32(rank208,8)==12345 &&
                 BitConverter.ToUInt32(rank208,12)==15 && BitConverter.ToUInt32(rank208,16)==15 &&
                 BitConverter.ToUInt32(rank208,20)==0,"altar-ranking208");
-            // 209：完成輪數、總輪數、自己那組獎勵（物品0=金幣）；自己那組不能是空的，否則停在黑幕。
+            // 209：完成轮数、总轮数、自己那组奖励（物品0=金币）；自己那组不能是空的，否则停在黑幕。
             var altar209=BloodAltar.Reward209(15,15,[(0u,4200u),(10010001u,1u)]);
             Check(altar209.Length==2+1+16+3 && altar209[0]==15 && altar209[1]==15 && altar209[2]==2 &&
                 BitConverter.ToUInt32(altar209,3)==0 && BitConverter.ToUInt32(altar209,7)==4200 &&
@@ -174,7 +174,7 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             var altarEmpty209=BloodAltar.Reward209(7,7,[]);
             Check(altarEmpty209[2]==1 && BitConverter.ToUInt32(altarEmpty209,3)==0 &&
                 BitConverter.ToUInt32(altarEmpty209,7)>=1,"altar-reward209-never-empty");
-            // 210 末尾 u16：只有本房間最後一波為 0（客戶端清空後才開門），其餘波次非 0。
+            // 210 末尾 u16：只有本房间最后一波为 0（客户端清空后才开门），其余波次非 0。
             Check(!BloodAltar.LastWaveOfRoom(11006,0) && BloodAltar.LastWaveOfRoom(11006,4) &&
                 !BloodAltar.LastWaveOfRoom(11006,5) && BloodAltar.LastWaveOfRoom(11006,14) &&
                 !BloodAltar.LastWaveOfRoom(11007,5) && BloodAltar.LastWaveOfRoom(11007,6),"altar-door-last-wave");
@@ -195,13 +195,13 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 new GriefTowerCN.State("d",1,1,false).SelectorFloor==2 &&
                 new GriefTowerCN.State("d",100,1,true).SelectorFloor==100 &&
                 new GriefTowerCN.State("d",0,0,false).SelectorFloor==1,"grief-selector-next-floor");
-            // 結算階段推進0排名->1獎勵->2經驗收尾；專用頁後不送261，
-            // 客戶端原生選單C72回城（261緊跟專用頁會暗屏卡死）。
+            // 结算阶段推进0排名->1奖励->2经验收尾；专用页后不送261，
+            // 客户端原生菜单C72回城（261紧跟专用页会暗屏卡死）。
             var altarStage=new BloodAltar(1,11006);
             Check(altarStage.ResultStage==0,"altar-result-stage0");
             altarStage.ResultStage=1; Check(altarStage.ResultStage==1,"altar-result-stage1");
             altarStage.ResultStage=2; Check(altarStage.ResultStage==2,"altar-result-stage2");
-            // 專用頁後無C72選單：結算播完排自動回城，run身分守衛。
+            // 专用页后无C72菜单：结算播完排自动回城，run身分守卫。
             var autoReturn=new GameSession();
             Check(autoReturn.SettlementAutoReturnDue==default &&
                 autoReturn.SettlementAutoReturnRun==null,"settlement-auto-return-unset");

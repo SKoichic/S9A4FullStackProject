@@ -153,7 +153,7 @@ public sealed partial class CharStore
         }
         foreach(var c in CountsGm)
         {
-            // 每日項跟 daily/all、每周項跟 week/all；攻堅四組已由 raids 分組處理。
+            // 每日项跟 daily/all、每周项跟 week/all；攻坚四组已由 raids 分组处理。
             if(c.Key.EndsWith("_daily",StringComparison.Ordinal)||c.Key.StartsWith("blackcrow_daily_",StringComparison.Ordinal)
                ||c.Stamp.StartsWith("day:",StringComparison.Ordinal)||c.Key is "grief_tower_tries" or "lost_land_used" or "revelation_daily")
             { if(daily)WriteGmCount(root,c,0,DateTimeOffset.UtcNow); }

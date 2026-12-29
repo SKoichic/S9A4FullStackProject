@@ -106,14 +106,14 @@ internal sealed partial class RaidAdmission
     // Payment needs the original live roster. Later selections only need
     // the participating subgroup. An unrelated disconnected group cannot
     // keep a paid group from advancing to the next room.
-    // 成員在扣票前退團/被踢/斷線逾時：移出共同扣票名單，剩下的人照常扣票進圖。
+    // 成员在扣票前退团/被踢/断线逾时：移出共同扣票名单，剩下的人照常扣票进图。
     internal void RemoveMember(int id,string owner)
     {
         if (Paid!=0) return;
         Members=Members.Where(m=>m!=(id,owner)).ToArray();
     }
     internal bool HasMember(int id,string owner)=>Members.Contains((id,owner));
-    // 斷線歸隊時若全團已扣票而本人不在名單（扣票前掉線被移出），單獨補扣同一張票。
+    // 断线归队时若全团已扣票而本人不在名单（扣票前掉线被移出），单独补扣同一张票。
     internal bool ChargeLate(CharStore store,CharRow row,DateTimeOffset now,out Receipt? receipt)
     {
         receipt=null;

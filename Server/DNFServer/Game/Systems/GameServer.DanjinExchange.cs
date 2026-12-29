@@ -88,11 +88,11 @@ public sealed partial class GameServer
 
     // 土罐的笔记本是 [randombox]：右键走 C1122 批量开盒（15B：
     // [U8 mode0][U16 sourceSlot][U32 sourceId][U16 keySlot][U32 keyId]
-    // [U16 count]，2026-12-25 實測 unknown opcode 無回覆），單開亦可走
-    // C208（[U8 mode0][U16 sourceSlot][U16 keySlot]，與縫紉機共用）。
-    // 此前只有 C27/C44 入口，右鍵永遠無反應。ACK1122：
+    // [U16 count]，2026-12-25 实测 unknown opcode 无回复），单开亦可走
+    // C208（[U8 mode0][U16 sourceSlot][U16 keySlot]，与缝纫机共用）。
+    // 此前只有 C27/C44 入口，右键永远无反应。ACK1122：
     // [1][0][0][U16 opened][U16 source][U16 key][U16 rewardCount]
-    // [153B row][U16 0][U16 0]；ACK208 同縫紉機：
+    // [153B row][U16 0][U16 0]；ACK208 同缝纫机：
     // [1][0][0][U16 source][U16 key][U16 1][153B row]。
     internal static bool TryParseDanjinRandomBox1122(byte[] body,out ushort sourceSlot,
         out uint sourceId,out ushort keySlot,out uint keyId,out ushort count)
@@ -158,7 +158,7 @@ public sealed partial class GameServer
             ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());
             await SendAsync(stream,s,1,208,ack.ToArray(),"danjin-randombox208");
         }
-        // ACK 已扣材料；再下發絕對數量行校正源/鑰匙/獎勵格（同格時獎勵最後）。
+        // ACK 已扣材料；再下发绝对数量行校正源/钥匙/奖励格（同格时奖励最后）。
         foreach(int slot in new[]{sourceSlot,keySlot,result.Slot}.Distinct()
             .OrderBy(slot=>slot==result.Slot ? 1 : 0))
         {
@@ -212,8 +212,8 @@ public sealed partial class GameServer
             CapsuleActionBody(65,action:139),out _);
         bool exp=CharStore.TotalExpForLevel(95)>CharStore.TotalExpForLevel(85)
             && CharStore.TotalExpForLevel(95)<CharStore.TotalExpForLevel(100);
-        // 租賃裝備 Lv97 主套給 Lv95 穿（網吧 408000084、優享主套件），
-        // 非租賃 Lv97 無契約仍拒、有 type22 契約放行，增益套 Lv95 放行。
+        // 租赁装备 Lv97 主套给 Lv95 穿（网吧 408000084、优享主套件），
+        // 非租赁 Lv97 无契约仍拒、有 type22 契约放行，增益套 Lv95 放行。
         long privilegeMain=PrivilegeRentals.Find(0,0,false)![0].Item;
         long privilegeBuff=PrivilegeRentals.Find(0,0,true)![0].Item;
         bool rentalWear=CharStore.LevelAllowsWear(408000084,95,97,false)
@@ -222,7 +222,7 @@ public sealed partial class GameServer
             && !CharStore.LevelAllowsWear(100180699,95,97,false)
             && CharStore.LevelAllowsWear(100180699,95,97,true)
             && !CharStore.LevelAllowsWear(100180699,80,97,true);
-        // 背包契約物品使用：霸王 30 延長 type22 一天、成長 43 延長 type27。
+        // 背包契约物品使用：霸王 30 延长 type22 一天、成长 43 延长 type27。
         var extended=PremiumContracts.Extend(
             new Dictionary<byte,long>{{22,1000}},
             [new GiftCatalog.Reward(30,1,"premium"),new GiftCatalog.Reward(43,1,"premium")],2000);
@@ -231,13 +231,13 @@ public sealed partial class GameServer
                 [new GiftCatalog.Reward(30,1,"premium")],2000)[22]==100000+86400
             && PremiumContracts.Rules.ContainsKey(44)
             && PremiumContracts.Rules.ContainsKey(2660703);
-        // Lv券等級正確：Lv100 券需滿級，覺醒/槽位券等級不變。
+        // Lv券等级正确：Lv100 券需满级，觉醒/槽位券等级不变。
         bool ticketLevels=CompletionTickets.Active[490025838].Level==100
             && CompletionTickets.Active[490025821].Level==50
             && CompletionTickets.Active[490025826].Level==75
             && CompletionTickets.Active[490025829].Level==90;
-        // 租賃件 +56 投影剩餘秒（網咖鮮紅血紋件/優享件），非租賃限時
-        // 裝維持 Unix；已過期租賃投影 0 不溢出。
+        // 租赁件 +56 投影剩余秒（网咖鲜红血纹件/优享件），非租赁限时
+        // 装维持 Unix；已过期租赁投影 0 不溢出。
         long until=1798236000;
         bool rentalExpiry=Packets.ExpiryProjection(400090157,
                 new CharStore.CraftState(400090157,GrowthUntil:until),until-3600)==3600

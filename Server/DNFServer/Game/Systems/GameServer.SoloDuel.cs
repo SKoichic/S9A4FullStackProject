@@ -76,8 +76,8 @@ public sealed partial class CharStore
     internal static bool DrillWon(CharRow row,uint id) => row!=null &&
         JsonNode.Parse(row.StateJson)?["solo_duel_drills"]?[id.ToString()]?.GetValue<bool>()==true;
 
-    // 風雲兒系列第一段條件「道場打開技能欄點擊自動加點」。自動加點是
-    // C483(action=1) 重置後緊跟 C29 批量加點，兩步都成功才登記。
+    // 风云儿系列第一段条件「道场打开技能栏点击自动加点」。自动加点是
+    // C483(action=1) 重置后紧跟 C29 批量加点，两步都成功才登记。
     internal static bool AutoAllocated(CharRow row,uint id) => row!=null &&
         JsonNode.Parse(row.StateJson)?["solo_duel_autoadd"]?[id.ToString()]?.GetValue<bool>()==true;
 
@@ -92,8 +92,8 @@ public sealed partial class CharStore
         return CommitCharacterState(row,root.ToJsonString());
     }
 
-    // 風雲兒連續技/壓制兩段在決鬥房內由C33回調分別登記;
-    // 單人對練全勝(DrillWon)仍同時滿足兩段, 見QuestRemaining。
+    // 风云儿连续技/压制两段在决斗房内由C33回调分别登记;
+    // 单人对练全胜(DrillWon)仍同时满足两段, 见QuestRemaining。
     internal static bool TrainingStageDone(CharRow row,uint id,int stage) => row!=null &&
         JsonNode.Parse(row.StateJson)?[stage==1?"solo_duel_combo":"solo_duel_suppress"]?[id.ToString()]?.GetValue<bool>()==true;
 
@@ -109,7 +109,7 @@ public sealed partial class CharStore
         return CommitCharacterState(row,root.ToJsonString());
     }
 
-    // AI決鬥勇士級全勝記風卷流雲2679通關(與愛莎單人對練共用DrillWon旗標)。
+    // AI决斗勇士级全胜记风卷流云2679通关(与爱莎单人对练共用DrillWon旗标)。
     internal CharRow StoreArcadeClear(CharRow row,uint id)
     {
         if (row==null || id!=2679 || DrillWon(row,id) ||
@@ -181,28 +181,28 @@ public sealed partial class GameServer
     private static bool BesideAisha(GameSession s) => s.Phase=="Town" && s.Town==39 && s.Area==0 &&
         Math.Abs((long)s.X-1934)<=160 && Math.Abs((long)s.Y-162)<=110;
 
-    // 決鬥鏈會面任務目的地: 4740->159(愛莎)、4741/2670->157 都在
-    // 赫頓瑪爾廣場(39,0); 4743->158(鷹吉)、2671/2675->323 在本版
-    // PVF 城鎮地圖無 NPC 錨點(決鬥大廳 town10 亦無), 客戶端看不到
-    // 人、點不到, 任務文本又寫廣場。會面改走聊天指令: 廣場全區或
-    // 決鬥大廳普通聊天輸入「决斗请教/鷹吉請教」等即可, 不改 PVF。
-    // 已接未會面時在廣場/決鬥大廳給一次明確引導(每會話每任務一次)。
+    // 决斗链会面任务目的地: 4740->159(爱莎)、4741/2670->157 都在
+    // 赫顿玛尔广场(39,0); 4743->158(鹰吉)、2671/2675->323 在本版
+    // PVF 城镇地图无 NPC 锚点(决斗大厅 town10 亦无), 客户端看不到
+    // 人、点不到, 任务文本又写广场。会面改走聊天指令: 广场全区或
+    // 决斗大厅普通聊天输入「决斗请教/鹰吉请教」等即可, 不改 PVF。
+    // 已接未会面时在广场/决斗大厅给一次明确引导(每会话每任务一次)。
     internal static bool LessonMeetPlace(bool duelChannel,uint town,uint area,string phase) =>
         phase=="Town" && ((town==39 && area==0) || (duelChannel && town==10));
     private bool LessonMeetPlace(GameSession s) =>
         LessonMeetPlace(DuelChannel(s),s.Town,s.Area,s.Phase);
 
-    // 繁簡都認: 決鬥請教/修煉請教/進階請教/鷹吉請教與簡體等價。
+    // 繁简都认: 繁体输入按字符映射到简体；映射键用 Unicode 转义保留，避免源码混入繁体字。
     internal static string NormalizeLessonPhrase(string phrase) => phrase==null ? "" :
         new string(phrase.Select(c=>c switch
         {
-            '決'=>'决','鬥'=>'斗','請'=>'请','戰'=>'战','愛'=>'爱','煉'=>'炼',
-            '進'=>'进','階'=>'阶','獨'=>'独','勝'=>'胜','雙'=>'双','單'=>'单',
-            '臺'=>'台','個'=>'个','鷹'=>'鹰','俠'=>'侠','稱'=>'称','號'=>'号',
+            '\u6C7A'=>'\u51B3','\u9B25'=>'\u6597','\u8ACB'=>'\u8BF7','\u6230'=>'\u6218','\u611B'=>'\u7231','\u7149'=>'\u70BC',
+            '\u9032'=>'\u8FDB','\u968E'=>'\u9636','\u7368'=>'\u72EC','\u52DD'=>'\u80DC','\u96D9'=>'\u53CC','\u55AE'=>'\u5355',
+            '\u81FA'=>'\u53F0','\u500B'=>'\u4E2A','\u9DF9'=>'\u9E70','\u4FE0'=>'\u4FA0','\u7A31'=>'\u79F0','\u865F'=>'\u53F7',
             _=>c
         }).ToArray());
 
-    // 請教優先已接的會面任務: 已接4743但前置未全完成時不能誤選4740。
+    // 请教优先已接的会面任务: 已接4743但前置未全完成时不能误选4740。
     internal static ushort PickLessonQuest(CharRow row,ushort first,ushort last,string action,
         IReadOnlyCollection<uint> done)
     {
