@@ -48,9 +48,9 @@ internal sealed partial class LauncherWindow
             var wide=WideScreenPreference.Read(game.WideScreenFile);
             var keys=ShortcutPreferences.Load(game.ShortcutFile);
             Row("游戏设置",(wide.Valid?(wide.Enabled?"真宽屏开启":"真宽屏关闭"):"真宽屏配置异常")+
-                (keys.Revision=="default"?" · 快捷助手使用默认键位":" · 快捷助手配置可读"),wide.Valid?"通过":"注意");
+                (keys.Revision=="default"?" · 典藏内辅使用默认键位":" · 典藏内辅配置可读"),wide.Valid?"通过":"注意");
         }
-        catch(Exception){Row("游戏设置","请核对真宽屏、快捷助手和按键配置，已保留原文件。","注意");}
+        catch(Exception){Row("游戏设置","请核对真宽屏、典藏内辅和按键配置，已保留原文件。","注意");}
         if(game.Mods.HasPending)
             Row("MOD 资源","上次应用中断，请到 MOD 管理恢复。","异常");
         else

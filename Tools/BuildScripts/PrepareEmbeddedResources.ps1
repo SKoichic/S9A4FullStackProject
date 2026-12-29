@@ -1,4 +1,4 @@
-﻿#requires -Version 7.2
+#requires -Version 7.2
 param([Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -38,6 +38,18 @@ function Test-SameRepairZip([string]$Path,[string]$Reference){
         return ($count -eq $map.Count)
     }finally{$a.Dispose();$b.Dispose()}
 }
+# 只读取两条固定路径；即使中间目录已有上次输出，源包缺件也必须拒绝构建。
+$wide=[IO.Compression.ZipFile]::OpenRead((Join-Path $root 'ClientPatchs\Mods\WideRoomBorders.zip'))
+try{
+    foreach($name in 'wide_side.ani','wide_side_40.ani'){
+        $entries=@($wide.Entries | Where-Object FullName -CEQ "pvf/map/common/seria_room/$name")
+        if($entries.Count -ne 1 -or !$entries[0].Length){throw "真宽屏侧图缺失、重复或为空：$name"}
+        $file=Join-Path $dest $name
+        if(!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file).Hash -ne (Get-InputStreamHash $entries[0].Open())){
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],$file,$true)
+        }
+    }
+}finally{$wide.Dispose()}
 Copy-BuildResource 'CN100.Items.gz'
 Copy-BuildResource 'CN100.ModRuntime.zip'
 $zip='CN100.Repairs.zip'

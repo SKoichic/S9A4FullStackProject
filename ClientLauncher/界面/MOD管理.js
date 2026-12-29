@@ -31,7 +31,7 @@ function mountModPanel(confirmDialog) {
   const selection = () => entries.find(item => item.id === selectedId);
   const priority = item => Number.isInteger(item.priority) ? item.priority : 100;
   const media = item => [[item.npkCount,"NPK"],[item.spriteCount,"散图"],
-    [item.audioCount,"音效登记"],[item.videoCount,"视频"]].filter(([n]) => n > 0);
+    [item.audioCount,"音效登记"],[item.videoCount,"视频"],[item.replayCount,"技能/建角回放"]].filter(([n]) => n > 0);
   const kind = item => [...media(item).map(([,name])=>name), ...(item.hasPvf ? ["PVF"] : [])].join(" + ") || "作品";
   const statusText = item => item.removeOnPlay ? "待移除" : item.changed ?
     (item.enabled ? "待启用" : "待停用") : item.applied ? "已启用" : "已停用";
@@ -138,7 +138,7 @@ function mountModPanel(confirmDialog) {
     heading.append(make("div","print-bg mod-scenery"),copy);
     const content = make("div","work-info mod-guide");
     content.append(make("h3","","NPK 或作品包"),
-      make("p","","可直接添加 NPK。散图、音效登记、视频、PVF 脚本和合并表可用作品目录或 ZIP 一起添加。"),
+      make("p","","可直接添加 NPK。散图、音效登记、视频、技能/建角回放、PVF 脚本和合并表可用作品目录或 ZIP 一起添加。"),
       make("h3","","选择生效的作品"),
       make("p","","拓展默认停用，勾选后可立即应用或等下次开始游戏。停用全部拓展也会保留原版修复。"),
       make("p","","优先级默认是 100。两件作品修改同一处且无法合并时，采用数字较大的作品。"));

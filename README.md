@@ -1,6 +1,6 @@
 # S9A4FullStackProject
 
-DNF 全栈项目统一工作仓库：集中管理客户端登录器、客户端补丁、客户端辅助工具、服务端、插件与依赖运行库，以及项目全部文档。所有目录与文件名均为英文。
+DNF 全栈项目统一工作仓库：集中管理客户端登录器、客户端补丁、客户端辅助工具、服务端、插件与依赖运行库，以及项目全部文档。
 
 > **当前状态**：已完成 `DNF100CN-Perfect`（100CN 典藏单机版 1.0 修复源码）的 5 个阶段迁移与整理，主程序（服务端 + 启动器 + 启动入口）编译通过。原项目保留未动。详细路径映射、英文化对照与构建说明见 [迁移与构建说明](Docs/Build/MigrationAndBuildGuide.md)。
 
@@ -15,7 +15,9 @@ pwsh -NoProfile -File .\build.ps1
 - 统一解决方案入口：`Server/S9A4.slnx`（服务端 + 启动器）；服务端独立入口：`Server/DNFServer/DNFServer.slnx`
 - 分目标构建：`build.ps1 -项目 服务端 | 启动器 | 入口 | 客户端组件 | 全部`
 - 离线 NuGet 源：`Tools/NuGetOfflinePackages/`；内嵌构建资源：`Tools/EmbeddedResources/`
-- 编译输出：`artifacts/程序/服务端/`（`核心`、`Launcher`、`LaunchSingle.exe`，已被 `.gitignore` 忽略）
+- 编译输出：`artifacts/程序/服务端/`（`核心`、`100CN典藏启动器`、`LaunchSingle.exe`，已被 `.gitignore` 忽略）
+- 编译入口与启动器后，可运行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestLauncherLayout.ps1` 检查发布布局、资源和入口交接，不启动游戏。
+- 编译启动器后，可运行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestLauncherMods.ps1` 检查内置修复模板、物品索引和回放格式校验。
 - 服务端运行需自备程序旁 `Data/Pvf/Script.pvf` 等私有资源，仓库不包含客户端与 PVF
 
 ## 目录总览
@@ -26,12 +28,9 @@ S9A4FullStackProject/
 │   ├── Program.cs                    # 项目入口
 │   ├── Client100Launcher.csproj      # 构建入口（AssemblyName 保持 100CN启动器）
 │   ├── Launcher.ico / ActivityPeriods.json
-│   ├── Entry/                        # 窗口、浏览器宿主、启动兼容、退出与可移植性检查
-│   ├── Solo/                         # 单机启动、本地游戏、账号配置与运行状态
-│   ├── Launcher/                     # 工具、MOD、快捷键、宽屏、日志、备份与活动日历
-│   ├── GmPanel/                      # 启动器内置 GM 面板逻辑（与 UI/GmPanel.* 配合）
-│   ├── ModManagement/                # 直接编入启动器的通用 MOD 管理源码（15 个）
-│   ├── UI/                           # 启动器 / GM / MOD 页面（运行期按相对路径读取）
+│   ├── *.cs                          # 窗口、单机启动、GM、存档、工具与热键
+│   ├── ModManagement/                # 直接编入启动器的通用 MOD 管理源码
+│   ├── 界面/                         # 启动器 / GM / MOD 页面（运行期按相对路径读取）
 │   └── StartupEntry/                 # 独立 .NET Framework 启动入口（单独编译，不参与启动器）
 ├── ClientPatchs/                     # 客户端补丁源码与数据
 │   ├── README.md                     # 补丁组织与构建期打包说明
@@ -80,7 +79,7 @@ S9A4FullStackProject/
 
 | 目录 | 职责 | 放置内容 | 边界说明 |
 | --- | --- | --- | --- |
-| `ClientLauncher` | 客户端登录器本体源码 | 项目入口、构建入口、窗口/单机/工具/GM 面板/MOD 管理/界面等模块 | 根目录只保留 `Program.cs` 与构建入口文件；周边辅助工具放 `ClientTools`，补丁放 `ClientPatchs` |
+| `ClientLauncher` | 客户端登录器本体源码 | 项目入口、构建入口、窗口/单机/工具/GM 面板/MOD 管理/界面等模块 | 周边辅助工具放 `ClientTools`，补丁放 `ClientPatchs` |
 | `ClientPatchs` | 客户端补丁源码与数据 | 每个补丁一个独立子目录，含源码、资源、说明 | 补丁之间互不引用、互不干扰，不直接改动登录器或客户端本体；沿用现有目录名 |
 | `ClientTools` | 客户端周边工具与制作期辅助工程 | C++ 客户端组件、PVF 合并器、物品索引等 | 与登录器本体解耦；构建/运行期外部依赖放 `Tools` |
 | `Docs` | 项目全部文档 | 项目说明、构建说明、发行对照、修复总结、开发日志等 | 根目录 `README.md` 为总入口，其余文档按主题归入子目录 |
@@ -93,18 +92,15 @@ S9A4FullStackProject/
 | 模块 | 职责 |
 | --- | --- |
 | 根目录 | `Program.cs`（项目入口）、`Client100Launcher.csproj`（构建入口）、`Launcher.ico`、`ActivityPeriods.json` |
-| `Entry/` | 启动器主窗口、WebView2 宿主、启动兼容、会话退出、启动报告、可移植性检查 |
-| `Solo/` | 单机安装与配置、账号档案、本地游戏运行、游戏窗口状态 |
-| `Launcher/` | 启动器工具页、MOD 管理页与选择器、快捷键、宽屏、日志、备份、活动日历、摆放 |
-| `GmPanel/` | 启动器内置 GM 面板逻辑（界面资源在 `UI/GmPanel.html`、`UI/GmPanel.js` 等） |
+| 根目录 `*.cs` | WebView2 宿主、单机启动、账号档案、存档、内置 GM 面板、热键、宽屏和日志 |
 | `ModManagement/` | 直接编入启动器的通用 MOD 管理代码 |
-| `UI/` | 启动器、GM 与 MOD 页面资源（运行期按相对路径读取） |
+| `界面/` | 启动器、GM 与 MOD 页面资源（运行期按相对路径读取） |
 | `StartupEntry/` | 独立 .NET Framework 启动入口 `LaunchSingle.cs`（由 `build.ps1` 单独编译） |
 
 ## 关键边界与放置约定
 
-1. **GM 归属**：GM 能力保留在启动器（`ClientLauncher/GmPanel/` 与 `ClientLauncher/UI/`）和服务端（`Server/DNFServer/GmWeb/`），不单独迁出为独立 GM 工具。
-2. **命名规范**：所有目录与文件名统一使用英文；历史资料中对原项目中文路径的描述保留在文档正文内，不代表当前项目路径。
+1. **GM 归属**：GM 能力保留在启动器（`ClientLauncher/LauncherGm.cs` 与 `ClientLauncher/界面/`）和服务端（`Server/DNFServer/GmWeb/`），不单独迁出为独立 GM 工具。
+2. **命名规范**：源码目录优先英文；启动器界面和发行目录沿用运行时要求的中文名。
 3. **登录器 vs 客户端工具**：`ClientLauncher` 只放登录器本体；周边工具、C++ 组件、制作期辅助工程放 `ClientTools`。
 4. **补丁隔离**：`ClientPatchs/Mods/` 下每个补丁独立打包；`BuiltInRepairs.zip` 为内置修复集，`WideRoomBorders.zip` 为宽屏补边动画，均由启动器构建期内嵌。
 5. **Plugins vs Tools**：参与业务扩展的插件源码放 `Plugins`；SDK、运行库、第三方程序放 `Tools`。
@@ -116,4 +112,3 @@ S9A4FullStackProject/
 - **不入库内容**：`Script.pvf`、`sk.dat`、`DNF.exe`、完整客户端与运行库、`*.db` / `*.sqlite`、日志与抓包、构建与运行产物（`bin/`、`obj/`、`artifacts/`、`runtime/`、`Work/`）、外部二进制（`*.exe`、`*.dll`、`*.pdb`）、压缩包与密钥文件，具体以 `.gitignore` 为准。
 - **PVF 约定**：本地运行布局固定为服务端程序旁 `Data/Pvf/Script.pvf`，详见 `Server/DNFServer/Data/Pvf/README.md`。
 - **数据库约定**：原服务端使用 PostgreSQL（Npgsql 9.0.3）。
-

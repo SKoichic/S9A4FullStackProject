@@ -15,6 +15,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)ResourceMerge.cs" Link="ModBuild/ResourceMerge.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RuleCompiler.cs" Link="ModBuild/RuleCompiler.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ModRules.cs" Link="ModBuild/ModRules.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\SanctuaryRelease.cs" Link="ModBuild/SanctuaryRelease.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\ClientLauncher\ModManagement\SanctuaryRelease.cs" Link="ModBuild/SanctuaryRelease.cs" />
   </ItemGroup>
 </Project>

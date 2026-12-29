@@ -24,7 +24,7 @@
   const targetId=()=>globalScope()?0:role?.characterId;
   const canSearchItems=()=>!!role&&["mail","batch","control"].includes(tab);
   let serial=0,buildReview=null;
-  let questOptions={awaken:false,faction:0},questDraft=null,lastBatch=null;
+  let questOptions={awaken:false,faction:0},questDraft=null,lastBatch=null,batchNotices=null;
   const attrs=["强化","增幅 · 体力","增幅 · 精神","增幅 · 力量","增幅 · 智力"];
   const attrChoices=attrs.map((s,i)=>[i,s]);
   function editWarning(){
@@ -144,6 +144,7 @@
       if(typeof result?.message!=="string"||!result.message.trim())throw Error("未收到有效的操作回执。");
       notice=owner+"　"+result.message;
       if(result.batch)lastBatch=result.batch;
+      if(command.op==="full-mail")batchNotices={batch:result.batch,rows:new Map((result.notices||[]).map(x=>[x.characterId,x]))};
       if(command.op==="quest-level")questOptions={awaken:false,faction:0};
       if(tab==="quest")questDraft=null;
       await load(notice,result.eventRevision,result.refreshInterrupted===true||result.partial===true);
@@ -261,7 +262,7 @@
     const choice=snapshot?.people.find(c=>c.characterId===id);
     if(task||writing||globalScope()||!choice)return;
     selectedKey=roleKey(choice);
-    selected=id;reselect=false;mode=directMode();questOptions={awaken:false,faction:0};questDraft=null;lastBatch=null;void load();
+    selected=id;reselect=false;mode=directMode();questOptions={awaken:false,faction:0};questDraft=null;lastBatch=null;batchNotices=null;void load();
   };
   by("reloadGm").onclick=()=>{
     if(task||writing)return;
@@ -345,17 +346,17 @@
     if(firstText.trim())void search();
   }
   const itemLimit=o=>o?.maxCount??(o?.canEdit?1:max);
-  const itemHint=o=>o?.unavailable?"租赁装备或临时属性不能发放。":
-    itemLimit(o)<max?"每封限 "+fmt(itemLimit(o))+" 件。":"";
+  const itemHint=o=>o?.unavailable?"租赁、临时或已停用装备不能发放。":
+    itemLimit(o)<max?"每项限 "+fmt(itemLimit(o))+" 件。":"";
   function mail(){
     let chosen=null,options=null;
-    screen("物品邮件","按名称搜索并选取物品，也可以直接填写编号。",
+    screen("单件入包","搜索物品或填写编号。角色在城镇时直接刷新，离线时下次进入角色可见。",
       '<div class="gm-lookup"><input class="control" type="search" id="mailQuery" maxlength="60" autocomplete="off" aria-label="物品名称" placeholder="名称、首字母或编号，含已启用的 MOD 物品">'+btn("searchItem","查找物品")+'</div>'+
       '<div id="mailPicked" role="status" hidden></div>'+
       pair(field("itemId","物品编号"),field("count","数量",1))+
-      pair(field("mailGold","随信金币",0,0),'<label>邮件标题<input type="text" id="subject" class="control" maxlength="40" placeholder="GM发放"></label>')+
-      '<button class="textlink" id="inbox" type="button">'+glyph("mail")+'收件箱<span>共 '+data.total+' 封 · '+data.unread+' 封未读</span>'+glyph("next")+'</button>'+
-      '<div class="gc-links"><a class="gc-link" href="#batch">批量邮件</a><a class="gc-link" href="#control/send">多件赠礼</a><a class="gc-link" href="#control/post">邮件管理</a></div>');
+      field("mailGold","附带金币",0,0)+
+      '<button class="textlink" id="inbox" type="button">'+glyph("mail")+'查看历史收件箱'+glyph("next")+'</button>'+
+      '<div class="gc-links"><a class="gc-link" href="#batch">批量入包</a><a class="gc-link" href="#control/send">多件入包</a><a class="gc-link" href="#control/post">邮件管理</a></div>');
     const inspectItem=(id,focus=false)=>{
       if(!valid(id))return;
       void inspect("item-options",{itemId:id},o=>{
@@ -376,7 +377,7 @@
     by("mailQuery").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();by("searchItem").click();}};
     by("itemId").oninput=()=>{chosen=options=null;by("count").max=max;by("mailPicked").hidden=true;};
     by("itemId").onchange=()=>inspectItem(num("itemId"));
-    by("inbox").onclick=()=>{
+    by("inbox").onclick=()=>inspect("inbox",{},data=>{
       const html=data.mails.map(m=>{
         const state=m.claimed?"已领取":m.expired?"已过期":m.read?"已读":"未读";
         const items=m.items.map(i=>"物品 #"+i.itemId+" × "+fmt(i.count)+(i.claimed?"（已领取）":""));
@@ -387,14 +388,14 @@
           '<p>'+esc(m.sender)+' · '+esc(time(m.createdAt*1000))+'</p><p>'+esc(m.body)+'</p><b>'+esc(items.join("　"))+'</b></details>';
       }).join("");
       dialog("收件箱 · "+role.name,'<p>共 '+data.total+' 封，最多显示最近 200 封。</p><div class="gm-scroll">'+(html||"<p>还没有邮件。</p>")+"</div>");
-    };
+    });
     buildReview=()=>{
-      const itemId=num("itemId"),count=num("count"),gold=num("mailGold"),text=val("subject").trim();
-      const warning=!valid(itemId)?"请查找物品或填写编号。":options?.unavailable?itemHint(options):
-        !valid(count,1,itemLimit(options))?"数量必须是正整数。"+itemHint(options):!valid(gold,0)?"请填写有效的随信金币。":"";
-      preview({op:"mail",args:{itemId,count,gold,text,...(chosen?{selection:chosen}:{})},action:"发送邮件",warning,
-        rows:[...(chosen?[["已选名称",chosen.name]]:[]),["物品",valid(itemId)?"#"+itemId+" × "+(valid(count)?fmt(count):"—"):"待填写"],["随信金币",valid(gold,0)?fmt(gold):"—"],["标题",text||"GM发放"]],
-        info:itemHint(options)+"请核对当前版本的物品编号。只发普通物品，装备无强化和增幅。"});
+      const itemId=num("itemId"),count=num("count"),gold=num("mailGold");
+      const warning=editWarning()||(!valid(itemId)?"请查找物品或填写编号。":options?.unavailable?itemHint(options):
+        !valid(count,1,itemLimit(options))?"数量必须是正整数。"+itemHint(options):!valid(gold,0)?"请填写有效的附带金币。":"");
+      preview({op:"mail",args:{itemId,count,gold,...(chosen?{selection:chosen}:{})},action:"直接入包",warning,
+        rows:[...(chosen?[["已选名称",chosen.name]]:[]),["物品",valid(itemId)?"#"+itemId+" × "+(valid(count)?fmt(count):"—"):"待填写"],["附带金币",valid(gold,0)?fmt(gold):"—"]],
+        info:itemHint(options)+"装备无强化或增幅。物品和金币一起入账，空间不足或余额超限时整单不发。发放后不能撤销。"});
     };
   }
   function walletWarning(){
@@ -669,7 +670,7 @@
   function undo(){
     const names={gold:"角色金币",cera:"账号点券",equipment_craft:"装备打造",equipment:"已穿戴装备",medal_inventory:"勋章栏",level:"等级",exp:"经验",fatigue:"疲劳",
       completed_quests:"已完成任务",accepted_quests:"接取任务",faction_choice:"阵营",grow_type:"职业阶段",skills:"技能"};
-    if(!data.items.length){full("快照撤销","此角色还没有可撤销的记录。邮件、全服活动和调试操作不支持撤销。");return;}
+    if(!data.items.length){full("快照撤销","此角色还没有可撤销的记录。物品发放、邮件、全服活动和调试操作不支持撤销。");return;}
     screen("快照撤销","只还原该次改动的内容。最多保留 30 条，后续已变化的项目不能覆盖。",
       choice("undoId","操作记录",data.items.map(x=>[x.id,x.time+" · "+x.label+(x.conflict?"（有冲突）":"")]))+
       '<div id="undoChanges" class="gm-change-list"></div>');
@@ -695,7 +696,7 @@
     };
   }
   async function inspect(op,args,receive){
-    if(task||writing||!snapshot?.ticket||!(tab==="batch"||tab==="mail"&&op==="item-options"))return;
+    if(task||writing||!snapshot?.ticket||!(tab==="batch"||tab==="mail"&&(op==="item-options"||op==="inbox")))return;
     const ticket=snapshot.ticket,view=tab;
     lock(true);showInfo("");
     try{
@@ -709,7 +710,7 @@
     const selectedBatch=batches.find(x=>x.batch===lastBatch);
     const options=[["","新建清单"],...batches.map(x=>[x.batch,time(x.at*1000)+" · #"+x.itemId+" · "+x.delivered+"/"+x.total+" 人 · "+x.batch.slice(-6)])];
     if(lastBatch&&!selectedBatch)options.splice(1,0,[lastBatch,"上次请求未查到清单 · "+lastBatch.slice(-6)]);
-    screen("批量邮件","先保存收件清单，确认后再发送。补发时选择原批次，每人每批只发一次。",
+    screen("批量入包","先保存发放清单，核对后直接入包。补发时选择原批次，每人每批只发一次。",
       choice("batchId","发放批次",options,lastBatch||"")+'<div class="gm-batch" id="batchFields"></div>');
     const refresh=()=>{
       const plan=batches.find(x=>x.batch===val("batchId"));
@@ -729,9 +730,9 @@
     let selection=null,options=null;
     by("batchFields").innerHTML=
       '<div class="gm-lookup"><input class="control" type="search" id="batchQuery" maxlength="60" autocomplete="off" aria-label="物品名称" placeholder="按名称、首字母或编号搜索">'+btn("searchItem","查找物品")+'</div>'+
-      pair(field("itemId","物品编号"),pair(field("count","每人数量",1),field("mailGold","随信金币",0,0)))+
-      '<div class="gm-lookup"><input class="control" type="text" id="subject" maxlength="40" aria-label="邮件标题" placeholder="邮件标题 · GM发放">'+btn("getOptions","查询装备选项")+'</div>'+
-      '<div id="gearOptions" hidden></div><div class="gm-targets"><b>同账号收件人</b>'+snapshot.people.filter(c=>c.accountId===role.accountId).map(c=>
+      pair(field("itemId","物品编号"),pair(field("count","每人数量",1),field("mailGold","附带金币",0,0)))+
+      '<div class="gm-lookup"><input class="control" type="text" id="subject" maxlength="40" aria-label="批次备注" placeholder="批次备注 · GM发放">'+btn("getOptions","查询装备选项")+'</div>'+
+      '<div id="gearOptions" hidden></div><div class="gm-targets"><b>同账号目标角色</b>'+snapshot.people.filter(c=>c.accountId===role.accountId).map(c=>
         '<label class="gm-check"><input type="checkbox" name="target" value="'+c.characterId+'" '+(c.characterId===selected?"checked":"")+'>'+esc(c.name)+' · #'+c.characterId+'</label>').join("")+'</div>';
     const reset=()=>{options=null;selection=null;by("count").max=max;by("gearOptions").hidden=true;by("gearOptions").replaceChildren();};
     by("itemId").oninput=reset;
@@ -766,11 +767,11 @@
       const whoNames=snapshot.people.filter(c=>targets.includes(c.characterId)).map(c=>c.name+" · #"+c.characterId).join("、");
       const warning=!valid(itemId)?"请先指定物品。":options?.unavailable?itemHint(options):
         !valid(count,1,itemLimit(options))?"数量须为正整数。"+itemHint(options):
-        !valid(gold,0)?"请核对金币。":!valid(level,0,options?.maxLevel||31)?"请核对打造等级。":!valid(targets.length,1,128)?"请勾选 1 至 128 名收件人。":"";
-      preview({op:"full-prepare",args:{itemId,count,gold,text,level,attribute,targets,...(selection?{selection}:{})},action:"保存收件清单",warning,
-        rows:[["收件人",targets.length+" 人 · "+whoNames],["每人",valid(itemId)?(selection?.name||"")+" #"+itemId+" × "+count:"待选择"],
-          ["随信金币",valid(gold,0)?fmt(gold):"—"],["标题",text||"GM发放"],...(canEdit?[["属性",options.remodel?"改造 +"+level:enhancement(level,attribute)]]:[])],
-        info:"这一步只保存清单。已有清单可从上方选择并继续发送。"});
+        !valid(gold,0)?"请核对金币。":!valid(level,0,options?.maxLevel||31)?"请核对打造等级。":!valid(targets.length,1,128)?"请勾选 1 至 128 名目标角色。":"";
+      preview({op:"full-prepare",args:{itemId,count,gold,text,level,attribute,targets,...(selection?{selection}:{})},action:"保存发放清单",warning,
+        rows:[["目标角色",targets.length+" 人 · "+whoNames],["每人",valid(itemId)?(selection?.name||"")+" #"+itemId+" × "+count:"待选择"],
+          ["每人金币",valid(gold,0)?fmt(gold):"—"],["备注",text||"GM发放"],...(canEdit?[["属性",options.remodel?"改造 +"+level:enhancement(level,attribute)]]:[])],
+        info:"这一步只保存清单。之后选中原批次，核对目标再直接入包。"});
     };
   }
   function batchReceipts(plan){
@@ -778,15 +779,21 @@
     const people=new Map(snapshot.people.map(c=>[c.characterId,c]));
     const eligible=x=>{
       const c=people.get(x.characterId),created=c?.Created??c?.created;
-      return x.suitable!==false&&!!c&&c.accountId===role.accountId&&c.name===x.name&&
+      return x.suitable!==false&&!!c&&(!c.online||c.inTown)&&c.accountId===role.accountId&&c.name===x.name&&
         (x.created==null||created==null||x.created===created);
     };
-    const unsent=plan.targets.filter(x=>x.mailId==="0");
+    const unsent=plan.targets.filter(x=>!x.delivered);
     const pending=unsent.filter(eligible),unavailable=unsent.filter(x=>!eligible(x));
     const names=list=>list.map(x=>x.name+" · #"+x.characterId).join("、");
-    const status=x=>x.mailId!=="0"?"已送达 · 邮件 #"+x.mailId:eligible(x)?"待发送":"未送达 · 身份已变或装扮职业不符";
+    const status=x=>{
+      const last=batchNotices?.batch===plan.batch?batchNotices.rows.get(x.characterId):null;
+      if(x.direct)return last?.refreshInterrupted?"已入包 · 请重新进入角色核对":"已直接入包";
+      if(x.mailId!=="0")return "历史邮件 #"+x.mailId+" 已送达";
+      if(!eligible(x))return "暂不可发 · "+(x.reason||"请核对角色状态");
+      return last?.reason?"上次未发 · "+last.reason:"待入包";
+    };
     by("batchFields").innerHTML='<p class="gm-summary">每人 #'+plan.itemId+' × '+plan.count+' · 金币 '+fmt(plan.gold)+
-      ' · 标题 '+esc(plan.text)+'</p><div class="gm-change-list" id="receipts">'+plan.targets.map(x=>
+      ' · 备注 '+esc(plan.text)+'</p><div class="gm-change-list" id="receipts">'+plan.targets.map(x=>
       '<button class="gm-receipt" type="button" data-target="'+x.characterId+'" title="查看个人回执">'+esc(x.name)+' · #'+x.characterId+'<b>'+esc(status(x))+'</b></button>').join("")+'</div>';
     const receipts=by("receipts");
     receipts.onclick=e=>{
@@ -795,10 +802,10 @@
       void inspect("receipt",{batch:plan.batch,target},x=>{
         const r=x.targets[0],previous=plan.targets.find(t=>t.characterId===target);
         if(x.batch!==plan.batch||r?.characterId!==target||!previous)throw Error("个人回执与当前批次不符，请刷新。");
-        const changed=x.total!==plan.total||x.delivered!==plan.delivered||r.mailId!==previous.mailId||
+        const changed=x.total!==plan.total||x.delivered!==plan.delivered||r.mailId!==previous.mailId||r.direct!==previous.direct||r.reason!==previous.reason||
           (r.suitable===false)!==(previous.suitable===false);
-        dialog("个人回执",table([["批次",x.batch],["收件人",r.name+" · #"+r.characterId],["状态",status(r)],["附件","#"+x.itemId+" × "+x.count],["金币",fmt(x.gold)]])+
-          (changed?'<p class="amber">投递记录已有变化，关闭后将重新读取整批回执。</p>':""));
+        dialog("个人回执",table([["批次",x.batch],["目标角色",r.name+" · #"+r.characterId],["状态",status(r)],["物品","#"+x.itemId+" × "+x.count],["金币",fmt(x.gold)]])+
+          (changed?'<p class="amber">发放记录已有变化，关闭后将重新读取整批回执。</p>':""));
         if(changed){
           by("applyGm").disabled=true;
           by("pop").addEventListener("close",()=>{
@@ -807,12 +814,12 @@
         }
       });
     };
-    buildReview=()=>preview({op:"full-mail",args:{batch:plan.batch},action:plan.delivered?"补发未送达项":"发送本批邮件",
-      rows:[["批次",plan.batch.slice(-6)],["标题",plan.text],["本批送达",plan.delivered+" / "+plan.total],["当前可发",names(pending)||"无人待发"],
-        ...(unavailable.length?[["身份已变或装扮职业不符",names(unavailable)]]:[]),
+    buildReview=()=>preview({op:"full-mail",args:{batch:plan.batch},action:plan.delivered?"补发未到账项":"批量入包",
+      rows:[["批次",plan.batch.slice(-6)],["备注",plan.text],["本批送达",plan.delivered+" / "+plan.total],["当前可发",names(pending)||"无人待发"],
+        ...(unavailable.length?[["暂不可发",names(unavailable)]]:[]),
         ["每人","#"+plan.itemId+" × "+plan.count],["金币",fmt(plan.gold)],...(plan.level||plan.attribute?[["属性",plan.remodel?"改造 +"+plan.level:enhancement(plan.level,plan.attribute)]]:[])],
-      warning:pending.length?"":unavailable.length?"其余收件人身份已变或装扮职业不符，请核对后刷新。":"已全部送达。点收件人可查个人回执。",
-      info:(unavailable.length?"发信时会重新核对所有未送达项，跳过身份已变或装扮职业不符的收件人。":"")+"送达后不能撤销。回执记录投递结果，取件请到游戏内邮箱。"});
+      warning:pending.length?"":unavailable.length?"请按各角色的提示处理后刷新。":"已全部送达。点击角色可查个人回执。",
+      info:"按角色分别入包，每人的物品与金币一起保存。空间不足或角色状态变化时跳过该角色。已送达项不会重发，发放后不能撤销。"});
   }
   function clearEventPanel(){
     eventPanel?.dispose();eventPanel=null;by("eventEdit")?.remove();

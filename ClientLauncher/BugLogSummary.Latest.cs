@@ -119,10 +119,10 @@ internal static partial class BugLogSummary
             "gm-count-set"=>Error("[G21] 管理 · 次数修改未完成"),
             "gm-gear-set"=>Error("[G22] 管理 · 装备修改未完成"),
             "gm-undo"=>Error("[G23] 管理 · 撤销未完成"),
-            "inbox" or "item-options" or "receipt" or "full-receipt"=>Error("[G24] 管理 · 邮件查询未完成"),
-            "mail"=>Error("[G25] 管理 · 邮件操作未完成"),
+            "inbox" or "item-options" or "receipt" or "full-receipt"=>Error("[G24] 管理 · 收件箱或发放查询未完成"),
+            "mail"=>Error("[G25] 管理 · 单件入包未完成"),
             "full-prepare"=>Error("[G26] 管理 · 批量准备未完成"),
-            "full-mail"=>Error("[G27] 管理 · 批量发送未完成"),
+            "full-mail"=>Error("[G27] 管理 · 批量入包未完成"),
             "test-clear-room-now"=>Error("[G28] 管理 · 调试操作未完成"),
             _=>null
         };
@@ -154,7 +154,7 @@ internal static partial class BugLogSummary
         ("DIAG relay-closed peer=",Step("本机服务 · 中继连接已关闭")),
         ("存档写入失败，保留上次存档。",Error("[S42] 服务端 · 持久化失败，已保留上次记录")),
         ("GM 副本设置无法加载，保留原文件并使用默认规则。",Error("[G29] 管理 · 副本设置加载失败，使用默认规则")),
-        ("DIAG gm-mail-enhance-rejected char=",Refusal("[G30] 管理 · 邮件强化条件未通过")),
+        ("DIAG gm-mail-enhance-rejected char=",Refusal("[G30] 管理 · 单件入包不支持打造")),
         ("DIAG story progress pending dungeon=",Error("[Q01] 剧情 · 通关进度待提交")),
         ("Past quests kept unchanged char=",Refusal("[Q02] 任务 · 过去任务未变更")),
         ("DIAG soul-tournament reward not committed quest=",Error("[Q03] 任务 · 奖励未提交")),

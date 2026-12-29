@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO;
 using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using PvfCode;
 
@@ -13,6 +14,56 @@ internal sealed class ItemCatalog(PvfGroup pvf)
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly Dictionary<int, string> tables = new();
     private readonly Dictionary<int, Dictionary<string, string>> loaded = new();
+
+    // -2 是纯文字参考，不是脚本路径候补。只记入修复清单实际引用且
+    // 在本版原文字表中找到的值，不从物品编号推导键或自造名称。
+    private readonly Dictionary<(int Id, string Path, string Key), string> repairNames = new();
+    private static readonly Regex RepairName = new(
+        @"^(?:\{\s*(?:8|9|10)\s*=\s*)?\x60([^\x60\r\n]+)\x60\s*\}?\s*(?://.*)?$", RegexOptions.CultureInvariant);
+
+    private void ReadRepairName(string dir, int id, string path)
+    {
+        if (id <= 0 || !path.StartsWith("equipment/", StringComparison.Ordinal) ||
+            !path.EndsWith(".equ", StringComparison.Ordinal) || path.Contains(':') ||
+            (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return;
+        string root = Path.GetFullPath(Path.Combine(dir, "pvf"));
+        if (!Directory.Exists(root) || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return;
+        string file = root;
+        foreach (string piece in path.Split('/'))
+        {
+            if (piece.Length == 0 || piece.EndsWith('.') || piece.EndsWith(' ')) return;
+            file = Path.Combine(file, piece);
+            if (!Path.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+        }
+        if (!File.Exists(file) || !Path.GetFullPath(file).StartsWith(root + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase)) return;
+
+        string? label = null, name = null;
+        foreach (var raw in File.ReadLines(file, new System.Text.UTF8Encoding(false, true)))
+        {
+            string field = raw.TrimStart();
+            if (field.Length == 0 || field.StartsWith("//", StringComparison.Ordinal)) continue;
+            if (label == null)
+            {
+                if (field.StartsWith("[name]", StringComparison.Ordinal)) label = "[name]";
+                else if (field.StartsWith("[set name]", StringComparison.Ordinal)) label = "[set name]";
+                else continue;
+                field = field[label.Length..].TrimStart();
+                if (field.Length == 0 || field.StartsWith("//", StringComparison.Ordinal)) continue;
+            }
+            var match = RepairName.Match(field);
+            if (!match.Success) return;
+            if (label == "[name]") { name = match.Groups[1].Value.Trim(); break; }
+            name ??= match.Groups[1].Value.Trim();
+            label = null;
+        }
+        if (name != null && PvfGroup.TryParseNkpiPoolStringRef(name, out int table, out string token))
+        {
+            string? value = Translation(table, token);
+            if (!string.IsNullOrWhiteSpace(value))
+                repairNames.TryAdd((id, path, $"{table}::{token}"), value);
+        }
+    }
 
     // 有些内置修复只把原有脚本补登记到 .lst。未登记前仅做路径参考，不能出现在原版搜索结果中。
     private IEnumerable<(int Id,string Path)> IndexLinks(PvfFile list, string category, string repairs)
@@ -30,9 +81,14 @@ internal sealed class ItemCatalog(PvfGroup pvf)
             foreach (var raw in File.ReadLines(patch))
             {
                 var fields = raw.Split((char)96);
-                if (fields.Length < 3 || !int.TryParse(fields[0], out _)) continue;
+                if (fields.Length < 3 || !int.TryParse(fields[0], out int id)) continue;
                 string path = Normalize(fields[1]);
-                if (paths.Add(path) && pvf.FileAny(path)) yield return (-1, path);
+                if (!pvf.FileAny(path))
+                {
+                    if (category == "equipment" && !Path.IsPathRooted(fields[1])) ReadRepairName(dir, id, path);
+                    continue;
+                }
+                if (paths.Add(path)) yield return (-1, path);
             }
         }
     }
@@ -61,20 +117,33 @@ internal sealed class ItemCatalog(PvfGroup pvf)
                 var file = pvf.GetFile(path);
                 if (file == null) { skipped++; continue; }
                 string? name;
-                string icon="";int frame=-1;
+                string icon="", equipmentType="";int frame=-1;
                 string key = "";
                 try
                 {
                     name = Caption(file, category == "equipment");
                     if(file.NewPvfRawData is {} buf)
                     {
-                        for(int i=0;i+15<=buf.Length;i+=5)
+                        // 只取紧随 [equipment type] 标签的值。[hide equipment] 里
+                        // 也会出现装扮部位，目录和图标同样不能作为装备类型。
+                        bool needIcon=true, needType=category=="equipment";
+                        for(int i=0;i+10<=buf.Length && (needIcon || needType);i+=5)
                         {
-                            if(buf[i]!=3||pvf.GetNkpiPoolString(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+1)))!="[icon]")continue;
-                            if(buf[i+5] is not(6 or 8 or 9 or 10))break;
-                            icon=Normalize(pvf.GetNkpiPoolString(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+6)))??"");
-                            frame=BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+11));
-                            break;
+                            if(buf[i]!=3)continue;
+                            string? tag=pvf.GetNkpiPoolString(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+1)));
+                            if(needType && tag=="[equipment type]")
+                            {
+                                needType=false;
+                                if(buf[i+5] is 6 or 8 or 9 or 10)
+                                    equipmentType=pvf.GetNkpiPoolString(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+6)))?.Trim()??"";
+                            }
+                            else if(needIcon && tag=="[icon]")
+                            {
+                                needIcon=false;
+                                if(i+15>buf.Length || buf[i+5] is not(6 or 8 or 9 or 10))continue;
+                                icon=Normalize(pvf.GetNkpiPoolString(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+6)))??"");
+                                frame=BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(i+11));
+                            }
                         }
                     }
                     if (name != null && PvfGroup.TryParseNkpiPoolStringRef(name, out int table, out string token))
@@ -89,12 +158,18 @@ internal sealed class ItemCatalog(PvfGroup pvf)
                     file.InitPlainFile(Array.Empty<byte>(), 0, isUpdated: false);
                 }
                 if (string.IsNullOrWhiteSpace(name)) { skipped++; continue; }
-                writer.WriteLine(JsonSerializer.Serialize(new { id, name, kind, path, key, icon, frame }, Json));
+                writer.WriteLine(JsonSerializer.Serialize(new { id, name, kind, path, key, icon, frame, equipmentType }, Json));
                 if (id < 0) extra++; else written++;
             }
             if (written == start && category is "equipment" or "stackable")
                 throw new InvalidDataException($"{kind}清单没有读出可用名称。");
         }
+        foreach (var (item, name) in repairNames)
+            writer.WriteLine(JsonSerializer.Serialize(new
+            {
+                id = -2, name, kind = "装备", path = item.Path, key = item.Key, captionFor = item.Id
+            }, Json));
+        Console.Error.WriteLine($"另核对 {repairNames.Count} 个仅供文字查找的修复脚本引用。");
         Console.Error.WriteLine($"已读出 {written} 个名称、{extra} 个候补脚本，跳过 {skipped} 个缺少脚本或名称的条目。");
     }
 

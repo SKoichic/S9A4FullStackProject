@@ -54,20 +54,8 @@ try{
         & dotnet.exe build $server @common '-p:CN100Shortcuts=true' -o "$stage\核心"
         Confirm-CompileExit '服务端'
     }
-    if($main -or $项目 -eq '启动器'){
-        Write-Host '正在编译启动器和通用 MOD 管理代码'
-        & dotnet.exe publish $launcher @common '--self-contained' 'false' '-p:AppHostRelativeDotNet=..\运行库' '-p:AppHostDotNetSearch=AppRelative' "-p:ModBuildRoot=$art\内置" -o "$stage\Launcher"
-        Confirm-CompileExit '启动器'
-    }
-    if($main -or $项目 -eq '入口'){
-        Write-Host '正在编译启动单机入口'
-        $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-        if(!(Test-Path -LiteralPath $csc -PathType Leaf)){throw '缺少 Windows 的 .NET Framework 4.x x64 编译器。'}
-        & $csc /nologo /target:winexe /codepage:65001 /platform:x64 /optimize+ "/out:$stage\LaunchSingle.exe" "/win32icon:$icon" "$entry"
-        Confirm-CompileExit '入口'
-    }
     if($项目 -in '客户端组件','全部'){
-        Write-Host '正在编译两个可选客户端组件'
+        Write-Host '正在编译通用插件宿主和典藏内辅'
         [void][IO.Directory]::CreateDirectory("$art\客户端组件")
         [void][IO.Directory]::CreateDirectory("$out\客户端组件")
         Push-Location -LiteralPath "$art\客户端组件"
@@ -78,6 +66,21 @@ try{
                 [IO.File]::Copy("$art\客户端组件\$n","$out\客户端组件\$n",$true)
             }
         }finally{Pop-Location}
+    }
+    if($main -or $项目 -eq '启动器'){
+        Write-Host '正在编译启动器和通用 MOD 管理代码'
+        $menu=Join-Path $out '客户端组件\us100_shortcuts.dll'
+        $stamp=if(Test-Path -LiteralPath $menu -PathType Leaf){ (Get-FileHash -LiteralPath $menu).Hash }else{ '' }
+        # 独立入口、Program.Workspace 与服务端 SoloLogin 共用固定的发行目录。
+        & dotnet.exe publish $launcher @common "-p:CN100MenuBuild=$stamp" '--self-contained' 'false' '-p:AppHostRelativeDotNet=..\运行库' '-p:AppHostDotNetSearch=AppRelative' "-p:ModBuildRoot=$art\内置" -o "$stage\100CN典藏启动器"
+        Confirm-CompileExit '启动器'
+    }
+    if($main -or $项目 -eq '入口'){
+        Write-Host '正在编译启动单机入口'
+        $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        if(!(Test-Path -LiteralPath $csc -PathType Leaf)){throw '缺少 Windows 的 .NET Framework 4.x x64 编译器。'}
+        & $csc /nologo /target:winexe /codepage:65001 /platform:x64 /optimize+ "/out:$stage\LaunchSingle.exe" "/win32icon:$icon" "$entry"
+        Confirm-CompileExit '入口'
     }
     Write-Host "编译完成，结果保存在 $out 。"
 }finally{Pop-Location}

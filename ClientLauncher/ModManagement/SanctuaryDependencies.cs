@@ -77,7 +77,7 @@ internal sealed partial class ModManager
         try
         {
             if(SanctuaryDependency(Path.Combine(serviceDir,"state")) is {} position)
-                throw new IOException($"「{position}」中还有圣域史诗装备，已保留原组合。请保留「圣域史诗装备」启用，确认游戏内不再持有相关装备后才能移除。");
+                throw new IOException($"「{position}」中还有圣域史诗装备，已保留原组合。请保留提供这些装备的作品，确认游戏内不再持有相关装备后才能移除。");
         }
         catch(Exception ex) when(ex is JsonException or InvalidOperationException or FormatException or ArgumentException)
         {

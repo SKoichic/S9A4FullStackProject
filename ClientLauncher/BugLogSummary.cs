@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -227,7 +227,8 @@ internal static partial class BugLogSummary
         ("界面消息暂不可用。", Error("[L25] 启动器 · 界面消息失败")),
         ("读取 MOD 选择失败。", Error("[L26] 启动器 · 读取 MOD 选择失败")),
         ("读取 MOD 恢复状态失败。", Error("[L27] 启动器 · 读取 MOD 恢复状态失败")),
-        ("快捷助手设置未完成。", Error("[L28] 启动器 · 快捷助手设置失败"))
+        ("快捷助手设置未完成。", Error("[L28] 启动器 · 快捷助手设置失败")),
+        ("典藏内辅设置未完成。", Error("[L28] 启动器 · 典藏内辅设置失败"))
     ];
 
     private static readonly Regex Protocol = Pattern(

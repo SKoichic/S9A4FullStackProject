@@ -25,7 +25,21 @@ internal sealed partial class ModManager
         return rows.ToDictionary(x=>x.id,x=>new{x.name,icon=icons.GetValueOrDefault((x.icon,x.frame))});
     }
 
-    // 发件和装扮管理共用当前已提交的物品目录，一次校验整单。
+    // 手填编号、执行已保存的批次都要确认实装目录仍有实物，避免失效编号直接进入背包。
+    internal IDisposable HoldGmNumber(int id)
+    {
+        if(id<=0||IsJewelAttribute(id))throw new InvalidDataException("该编号不能作为实物发放。");
+        var (file,digest)=LockPvf();
+        try
+        {
+            if(!IndexFor(digest).Items.Any(item=>item.id==id))
+                throw new InvalidDataException($"实装物品目录中没有 #{id}，请核对物品编号和已启用的作品。");
+            return file;
+        }
+        catch {file.Dispose();throw;}
+    }
+
+    // 多件入包和装扮管理共用当前已提交的物品目录，一次校验整单。
     internal IDisposable HoldPanelItems(JsonElement items)
     {
         if(items.GetArrayLength() is < 1 or > 9)throw new InvalidDataException("请选 1 至 9 件物品。");
@@ -49,9 +63,9 @@ internal sealed partial class ModManager
                 if(p.TryGetProperty("kind",out var kind)&&(kind.ValueKind!=JsonValueKind.String||kind.GetString()!=match.kind))
                     throw new InvalidDataException("物品类别已变化，请重新选择。");
                 if(match.kind!="道具" && count!=1 && !(match.kind=="装备"&&count<=9))throw new InvalidDataException("装备每项最多 9 件，宠物和皮肤每项限一件。");
-                int letters=match.kind=="装备"?count:1;
-                if(letters>remaining)throw new InvalidDataException("每批最多 9 封邮件。");
-                remaining-=letters;
+                int units=match.kind=="装备"?count:1;
+                if(units>remaining)throw new InvalidDataException("每批最多 9 项，装备逐件计数。");
+                remaining-=units;
             }
             return file;
         }

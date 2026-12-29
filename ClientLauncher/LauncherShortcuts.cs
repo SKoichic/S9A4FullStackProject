@@ -77,6 +77,12 @@ internal sealed class ShortcutPreferences
     private const string WideSequenceBinary="B36F1CD99ADDFC7DC22CD6DF9EEC6D5563A8EFA03A106FBF5F55B17302990FCC";
     private const string WideActionBinary="9E82D9A1F3893C11EEA1844F847D9BF9BC2DCF12D8094B1E3C06FFC9836012BF";
     private const string MenuBuffBinary="F6C70095A2EAB9135A1CD87D477EDA13258CD84AF8DC69CA0193E012E9950955";
+    private static readonly string? LocalMenuBuild = typeof(ShortcutPreferences).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+        .OfType<System.Reflection.AssemblyMetadataAttribute>()
+        .FirstOrDefault(x => x.Key == "CN100MenuBuild")?.Value;
+    private static bool HasMenu(string build) => build == LocalMenuBuild ||
+        build is MenuBuffBinary or NativePanelBinary or QualityPanelBinary or IconPanelBinary or SoloPanelBinary or CompanionWindowBinary or NativeTeamBinary or LocalTeamBinary;
     private const string LocalTeamBinary="FF37CF18560130F5BE3E72325AC109367EDCD1A3968C1E021E7B7E9CA1B11B4A";
     private const string NativeTeamBinary="98B0284B28D620C26FCEC3DC1CC0DF442AA9E7C887B5EF734EDFE115EDA8E338";
     private const string CompanionWindowBinary="15632EB1A3C617B0737FFE84921D4566322A550F1C3ED1EB097A9D9727E3ADF3";
@@ -85,7 +91,7 @@ internal sealed class ShortcutPreferences
     private const string QualityPanelBinary="0A3114A19E587087D14DF290E7F696846A46C2C5C70C8D01A862C6B72DEC4580";
     private const string NativePanelBinary="0A04938FA9ED4FDC1A8339554B87894154A8ECFB22344E93315A8E9AFA317988";
     private bool menuEntry;
-    private static bool HasRoomClear(string build) => build is RoomClearBinary or GrowthChoiceBinary or GrowthRosterBinary or WideSceneBinary or WideSnowBinary or WideStableBinary or WideLiveBinary or WideLayoutBinary or WideNativeBinary or WideEffectsBinary or WideSequenceBinary or WideActionBinary or MenuBuffBinary or NativePanelBinary or QualityPanelBinary or IconPanelBinary or SoloPanelBinary or CompanionWindowBinary or NativeTeamBinary or LocalTeamBinary;
+    private static bool HasRoomClear(string build) => build is RoomClearBinary or GrowthChoiceBinary or GrowthRosterBinary or WideSceneBinary or WideSnowBinary or WideStableBinary or WideLiveBinary or WideLayoutBinary or WideNativeBinary or WideEffectsBinary or WideSequenceBinary or WideActionBinary || HasMenu(build);
     private static bool HasDisjointDefaults(string build) => build is V3Binary or NativeMessageBinary or PickupMessageBinary or WideScreenBinary or WideRenderBinary or WideTownBinary or WideAllMapsBinary or WideTransitionBinary || HasRoomClear(build);
     private const string V2Binary="2FA65EE4AA8A4F832D49D3ED1331D0BD4C6D4B72CE93C66F2325F17E0B813285";
     private int Format=>keys.Length switch {9=>4,8=>3,_=>2};
@@ -154,7 +160,7 @@ internal sealed class ShortcutPreferences
         if (!File.Exists(dll)) throw new InvalidDataException("快捷助手已停用或组件缺失。请检查 us100_shortcuts.dll。");
         string build;
         using(var stream=File.OpenRead(dll))build=Convert.ToHexString(SHA256.HashData(stream));
-        var settings = new ShortcutPreferences { menuEntry = build is MenuBuffBinary or NativePanelBinary or QualityPanelBinary or IconPanelBinary or SoloPanelBinary or CompanionWindowBinary or NativeTeamBinary or LocalTeamBinary };
+        var settings = new ShortcutPreferences { menuEntry = HasMenu(build) };
         byte[] bytes;
         try
         {

@@ -111,13 +111,13 @@ internal sealed partial class LauncherWindow
             r.TryGetProperty("visit",out var visit)?visit.GetString():null)).ToArray();
     }
 
-    // 凭据来自启动器内存，不经网页往返。邮件绑定收件人，城镇编辑还绑定预览时的在线状态和选角。
+    // 凭据来自启动器内存，不经网页往返。写角色前还要核对预览时的在线状态和选角。
     private async Task<JsonElement> GmTargetAsync(int pid,GmRole role,string operation,object payload)
     {
         if(role.RoleToken==null)return await game.GmCallAsync(pid,operation,payload);
         var fields=JsonSerializer.SerializeToNode(payload)!.AsObject();
         fields["expectedRole"]=role.RoleToken;
-        if(operation is not ("mail" or "inbox" or "full-prepare" or "full-mail" or "full-receipt" or "receipt"))
+        if(operation is not ("inbox" or "full-prepare" or "full-receipt" or "receipt"))
             fields["expectedVisit"]=role.Visit??throw new InvalidDataException("本次选角信息不完整，请刷新。");
         var reply=await game.GmCallAsync(pid,operation,fields);
         if(reply.ValueKind!=JsonValueKind.Object||reply.GetProperty("characterId").GetInt32()!=role.characterId||
@@ -155,6 +155,10 @@ internal sealed partial class LauncherWindow
             return new {ticket=globalTicket,people=Array.Empty<GmRole>(),selected=0,data=rates,backend="本机全服设置"};
         }
         var stateInfo=await game.GmCallAsync(pid,"status",new {});
+        // 新页面不能把直发请求交给仍会寄信的服务。
+        if((tab is "mail" or "batch" || tab=="control" && request.GetProperty("panel").GetString() is ("send" or "closet" or "jade")) &&
+           (!stateInfo.TryGetProperty("directGifts",out var direct) || direct.ValueKind!=JsonValueKind.True))
+            throw new InvalidOperationException("本机服务尚未支持直接入包，请更新并重启本机服务。");
         var people=await GmCharactersAsync(pid);
         // 已选角色消失时保持未选，禁止把另一人的数据自动填入原来的操作。
         var role=wanted!=0 ? people.FirstOrDefault(p=>p.characterId==wanted)
@@ -165,9 +169,6 @@ internal sealed partial class LauncherWindow
         {
             switch(tab)
             {
-                case "mail":
-                    data=(await GmTargetAsync(pid,role,"inbox",args)).GetProperty("inbox");
-                    break;
                 case "money":
                     var gold=await GmTargetAsync(pid,role,"gold-status",args);
                     var points=await GmTargetAsync(pid,role,"cera-status",args);
@@ -215,7 +216,7 @@ internal sealed partial class LauncherWindow
         var applied=await Task.Run(game.Mods.AppliedEventRepairs);
         var saved=await game.GmCallAsync(pid,"events-status",new {});
         var view=JsonNode.Parse(saved.GetRawText())!.AsObject();
-        view["events"]=JsonSerializer.SerializeToNode(saved.GetProperty("events").EnumerateArray().Where(x=>x.GetProperty("id").GetInt32() is not (2646 or 295)));
+        view["events"]=JsonSerializer.SerializeToNode(saved.GetProperty("events").EnumerateArray().Where(x=>x.GetProperty("id").GetInt32()!=295));
         view["builtInEvents"]=JsonSerializer.SerializeToNode(ActivitySettings.Value.BuiltIn);
         view["applied"]=JsonSerializer.SerializeToNode(applied.Applied);
         view["repairPending"]=applied.Pending;
@@ -251,7 +252,6 @@ internal sealed partial class LauncherWindow
             if(selected==312)throw new InvalidDataException("流浪之旅的普通任务由 #389 统一控制。");
             if(selected==4179)throw new InvalidDataException("精灵宝戒手工坊由 #4181 统一控制。");
             if(selected==295)throw new InvalidDataException("旧计数窗口已停用。");
-            if(selected==2646)throw new InvalidDataException("此活动已关闭，不可更改。");
             if(selected is 414 or 462 or 482 or 2449)
                 throw new InvalidDataException("常驻团本入口不受活动开关控制。");
             if((selected is 368 or 851)&&entries.Any(e=>e.id==2107))
@@ -285,7 +285,7 @@ internal sealed partial class LauncherWindow
     private Task<object> SearchGmAsync(JsonElement request)
     {
         if(gmSnapshot is not {Tab:"mail" or "batch" or "control"} session||request.GetProperty("ticket").GetString()!=session.Ticket)
-            throw new InvalidOperationException("请先刷新物品邮件页面。");
+            throw new InvalidOperationException("请先刷新物品发放页面。");
         var query=request.GetProperty("query").GetString()??"";
         var category=request.GetProperty("category").GetString()??"";
         var offset=GmNumber(request,"offset",0);
@@ -296,11 +296,13 @@ internal sealed partial class LauncherWindow
     {
         var s=gmSnapshot;
         if(s==null||s.Tab is not ("mail" or "batch")||s.Role==null||request.GetProperty("ticket").GetString()!=s.Ticket)
-            throw new InvalidOperationException("请刷新邮件页面。");
+            throw new InvalidOperationException("请刷新入包页面。");
         string? op=request.GetProperty("op").GetString();
+        if(s.Tab=="mail"&&op=="inbox")
+            return (await GmTargetAsync(s.Pid,s.Role,"inbox",new{s.Role.characterId})).GetProperty("inbox");
         if(op=="item-options")
             return await game.GmCallAsync(s.Pid,"item-options",new{itemId=GmNumber(request,"itemId"),singleMail=s.Tab=="mail"});
-        if(s.Tab!="batch"||op!="receipt")throw new InvalidOperationException("请在批量邮件中查询回执。");
+        if(s.Tab!="batch"||op!="receipt")throw new InvalidOperationException("请在批量入包中查询回执。");
         var batch=request.GetProperty("batch").GetString();
         if(!s.Data.GetProperty("batches").EnumerateArray().Any(b=>b.GetProperty("batch").GetString()==batch))
             throw new InvalidDataException("没有找到发放批次。");
@@ -351,10 +353,10 @@ internal sealed partial class LauncherWindow
             if(role==null||role.name!=snapshot.Role.name||role.job!=snapshot.Role.job||role.accountId!=snapshot.Role.accountId||
                role.Created!=snapshot.Role.Created||role.RoleToken!=snapshot.Role.RoleToken)
                 throw new InvalidOperationException("角色已变化，请刷新后重新确认。");
-            if(op is not ("mail" or "full-prepare" or "full-mail") &&
+            if(op!="full-prepare" &&
                 (role.online!=snapshot.Role.online||role.Visit!=snapshot.Role.Visit))
                 throw new InvalidOperationException("角色已重新登录、切换或离线，请刷新后重新确认。");
-            if(role.online && !role.inTown && op is not ("mail" or "full-prepare" or "full-mail" or "test-clear-room-now"))
+            if(role.online && !role.inTown && op is not ("full-prepare" or "full-mail" or "test-clear-room-now"))
                 throw new InvalidOperationException("请结束副本或攻坚，回到城镇后刷新。");
             who=$"{role.name} · #{characterId}";
             switch(op)
@@ -373,8 +375,8 @@ internal sealed partial class LauncherWindow
                                 throw new InvalidDataException("临时属性无法发放。");
                         holdItem=()=>game.Mods.HoldPanelItems(items);
                     }
-                    payload=new{characterId,panel,token=snapshot.Data.GetProperty("token").GetString(),edit=args};
-                    description="控制台 · "+GmPanelTitle(panel)+" / "+action;
+                    payload=new{characterId,panel,token=snapshot.Data.GetProperty("token").GetString(),edit=args,requestId=snapshot.Ticket};
+                    description="控制台 · "+GmPanelTitle(panel)+" / "+(action=="deliver"?"直接入包":action);
                     break;
                 }
                 case "quest-dungeons" when snapshot.Tab=="quest":
@@ -437,10 +439,11 @@ internal sealed partial class LauncherWindow
                         level=GmNumber(args,"level",0,31),attribute=GmNumber(args,"attribute",0,4);
                     if(ModManager.IsJewelAttribute(itemId))throw new InvalidOperationException("临时属性无法发放。");
                     int[] targets=args.GetProperty("targets").EnumerateArray().Select(x=>x.GetInt32()).Distinct().ToArray();
-                    if(targets.Length is <1 or >128||targets.Any(t=>t<=0))throw new InvalidDataException("请核对收件人。");
+                    if(targets.Length is <1 or >128||targets.Any(t=>t<=0))throw new InvalidDataException("请核对目标角色。");
                     string text=args.GetProperty("text").GetString()?.Trim()??"";
                     if(args.TryGetProperty("selection",out var item)&&item.ValueKind==JsonValueKind.Object)
                         holdItem=()=>game.Mods.HoldSelectedItem(item.GetProperty("hash").GetString()!,itemId,item.GetProperty("name").GetString()!,item.GetProperty("path").GetString()!);
+                    else holdItem=()=>game.Mods.HoldGmNumber(itemId);
                     var expectedTargets=new Dictionary<int,string>();
                     foreach(var id in targets)
                     {
@@ -448,7 +451,7 @@ internal sealed partial class LauncherWindow
                         var current=people.FirstOrDefault(c=>c.characterId==id);
                         if(preview==null||current==null||preview.accountId!=role.accountId||current.accountId!=preview.accountId||
                            current.name!=preview.name||current.job!=preview.job||current.Created!=preview.Created||current.RoleToken!=preview.RoleToken)
-                            throw new InvalidDataException("收件人已变化，请刷新后重新确认清单。");
+                            throw new InvalidDataException("目标角色已变化，请刷新后重新确认清单。");
                         if(preview.RoleToken!=null)expectedTargets.Add(id,preview.RoleToken);
                     }
                     payload=new{characterId,batch=snapshot.Ticket,itemId,count,gold,text,targets,level,attribute,expectedTargets};
@@ -458,19 +461,31 @@ internal sealed partial class LauncherWindow
                 case "full-mail" when snapshot.Tab=="batch":
                 {
                     var batch=args.GetProperty("batch").GetString();
-                    if(!snapshot.Data.GetProperty("batches").EnumerateArray().Any(b=>b.GetProperty("batch").GetString()==batch))
-                        throw new InvalidDataException("批次已变化，请刷新。");
-                    payload=new{characterId,batch};
-                    description="发送未送达邮件 · "+batch;
+                    var plan=snapshot.Data.GetProperty("batches").EnumerateArray().SingleOrDefault(b=>b.GetProperty("batch").GetString()==batch);
+                    if(plan.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("批次已变化，请刷新。");
+                    int itemId=GmNumber(plan,"itemId");
+                    holdItem=()=>game.Mods.HoldGmNumber(itemId);
+                    var expectedTargets=new Dictionary<int,object>();
+                    foreach(var entry in plan.GetProperty("targets").EnumerateArray())
+                    {
+                        if(entry.GetProperty("delivered").GetBoolean()||!entry.GetProperty("suitable").GetBoolean())continue;
+                        int id=entry.GetProperty("characterId").GetInt32();
+                        var preview=snapshot.People?.SingleOrDefault(c=>c.characterId==id);
+                        if(preview?.RoleToken==null||preview.Visit==null||preview.accountId!=role.accountId||
+                           preview.name!=entry.GetProperty("name").GetString()||preview.Created!=entry.GetProperty("created").GetInt64()||
+                           preview.online&&!preview.inTown)continue;
+                        expectedTargets.Add(id,new{expectedRole=preview.RoleToken,expectedVisit=preview.Visit});
+                    }
+                    if(expectedTargets.Count==0)throw new InvalidDataException("没有可发放的目标，请刷新核对。");
+                    payload=new{characterId,batch,expectedTargets};
+                    description="批量入包 · "+batch;
                     break;
                 }
                 case "mail" when snapshot.Tab=="mail":
                 {
                     int itemId=GmNumber(args,"itemId"),count=GmNumber(args,"count"),gold=GmNumber(args,"gold",0);
-                    if(ModManager.IsJewelAttribute(itemId))throw new InvalidOperationException("精灵宝戒临时属性无法邮寄。");
-                    string text=(args.GetProperty("text").GetString()??"").Trim();
-                    if(text.Length>40||text.Any(char.IsControl))throw new InvalidDataException("邮件标题限 40 字，不能包含换行。");
-                    payload=new {characterId,role.accountId,itemId,count,gold,text};
+                    if(ModManager.IsJewelAttribute(itemId))throw new InvalidOperationException("精灵宝戒临时属性无法发放。");
+                    payload=new {characterId,role.accountId,itemId,count,gold,requestId=snapshot.Ticket};
                     string label="物品";
                     if(args.TryGetProperty("selection",out var selectedItem))
                     {
@@ -479,7 +494,8 @@ internal sealed partial class LauncherWindow
                         label=selectedItem.GetProperty("name").GetString()??"";
                         holdItem=()=>game.Mods.HoldSelectedItem(digest,itemId,label,path);
                     }
-                    description=$"邮件 · {label} #{itemId} × {count}"+(gold>0?$" · 金币 {gold}":"");
+                    else holdItem=()=>game.Mods.HoldGmNumber(itemId);
+                    description=$"直接入包 · {label} #{itemId} × {count}"+(gold>0?$" · 金币 {gold}":"");
                     break;
                 }
                 case "gold" or "cera" when snapshot.Tab=="money":
@@ -542,6 +558,18 @@ internal sealed partial class LauncherWindow
             var result=snapshot.Role is {} target
                 ? await GmTargetAsync(pid,target,op,payload)
                 : await game.GmCallAsync(pid,op,payload);
+            bool grant=op=="mail"||op=="gm-panel-edit"&&snapshot.Data.GetProperty("panel").GetString() is ("send" or "closet" or "jade");
+            if(grant)
+            {
+                if(result.GetProperty("requestId").GetString()!=snapshot.Ticket ||
+                   result.GetProperty("characterId").GetInt32()!=characterId ||
+                   result.GetProperty("accountId").GetString()!=snapshot.Role!.accountId)
+                    throw new IOException("入包回执与本次确认不符。");
+                if(op=="mail" && (result.GetProperty("gold").GetInt32()!=args.GetProperty("gold").GetInt32() ||
+                   result.GetProperty("counts").EnumerateArray().Single().GetInt32()!=args.GetProperty("count").GetInt32() ||
+                   result.GetProperty("items").EnumerateArray().Single().GetInt64()!=args.GetProperty("itemId").GetInt32()))
+                    throw new IOException("物品或金币回执与本次确认不符。");
+            }
             if(op is "full-prepare" or "full-mail")
             {
                 string? expectedBatch=op=="full-prepare"?snapshot.Ticket:args.GetProperty("batch").GetString();
@@ -552,7 +580,8 @@ internal sealed partial class LauncherWindow
                 var reported=result.GetProperty("targets").EnumerateArray().ToArray();
                 if(result.GetProperty("batch").GetString()!=expectedBatch||
                    result.GetProperty("total").GetInt32()!=reported.Length||
-                   result.GetProperty("delivered").GetInt32()!=reported.Count(t=>t.GetProperty("mailId").GetString()!="0")||
+                   result.GetProperty("delivered").GetInt32()!=reported.Count(t=>t.GetProperty("delivered").GetBoolean())||
+                   reported.Any(t=>t.GetProperty("delivered").GetBoolean()!=(t.GetProperty("direct").GetBoolean()||t.GetProperty("mailId").GetString()!="0"))||
                    !recipients.Order().SequenceEqual(reported.Select(t=>t.GetProperty("characterId").GetInt32()).Order()))
                     throw new IOException("回执与发放批次不一致。");
             }
@@ -573,11 +602,9 @@ internal sealed partial class LauncherWindow
             string message=op switch {
                 "gm-panel-edit" or "quest-level" or "quest-dungeons" or "gm-count-set" or "gm-gear-set" or "gm-undo"=>result.GetProperty("message").GetString()!,
                 "test-clear-room-now"=>$"已处理房间 {result.GetProperty("mapId")} 中的 {result.GetProperty("killed")} 个目标。",
-                "full-prepare"=>$"已保存 {result.GetProperty("total")} 人的清单。核对后点击发送。",
-                "full-mail" when result.TryGetProperty("unavailable",out var missing)&&missing.GetInt32()>0
-                    =>$"已送达 {result.GetProperty("delivered")} / {result.GetProperty("total")} 人，{missing} 名收件人身份已变或装扮职业不符，未向其发放。请核对原清单。",
-                "full-mail"=>$"已送达 {result.GetProperty("delivered")} / {result.GetProperty("total")} 人，重复请求不会补发已送达项。",
-                "mail"=>$"邮件 #{result.GetProperty("mailId")} 已发送，请在游戏邮箱领取。",
+                "full-prepare"=>$"已保存 {result.GetProperty("total")} 人的清单。核对后点击批量入包。",
+                "full-mail"=>GmBatchMessage(result),
+                "mail"=>result.GetProperty("message").GetString()!,
                 "gold"=>$"金币余额已更新为 {result.GetProperty("after").GetInt32():N0}。",
                 "cera"=>$"点券余额已更新为 {result.GetProperty("afterCera").GetInt32():N0}。",
                 "fatigue"=>$"实际恢复 {result.GetProperty("recovered")} 点疲劳。",
@@ -587,7 +614,10 @@ internal sealed partial class LauncherWindow
                 _=>throw new InvalidOperationException("未识别的操作回执。")
             };
             RecordGm(who,description,message);
-            return new {message,partial=op=="full-mail"&&result.TryGetProperty("unavailable",out var skipped)&&skipped.GetInt32()>0,
+            return new {message,partial=op=="full-mail"&&result.GetProperty("targets").EnumerateArray().Any(t=>
+                    !t.GetProperty("delivered").GetBoolean()||t.GetProperty("refreshInterrupted").GetBoolean()),
+                notices=op=="full-mail"?result.GetProperty("targets").EnumerateArray().Where(t=>
+                    !t.GetProperty("delivered").GetBoolean()||t.GetProperty("refreshInterrupted").GetBoolean()).ToArray():null,
                 batch=op is "full-prepare" or "full-mail"?result.GetProperty("batch").GetString():null};
         }
         catch(InvalidDataException ex){RecordGm(who,description,"服务端提示　"+ex.Message);throw;}
@@ -597,6 +627,23 @@ internal sealed partial class LauncherWindow
             RecordGm(who,description,uncertain);
             throw new IOException(uncertain);
         }
+    }
+
+    private static string GmBatchMessage(JsonElement result)
+    {
+        var rows=result.GetProperty("targets").EnumerateArray().ToArray();
+        int direct=rows.Count(t=>t.GetProperty("direct").GetBoolean());
+        int old=rows.Count(t=>t.GetProperty("mailId").GetString()!="0");
+        string message=$"本批共 {rows.Length} 人，已直接入包 {direct} 人"+(old==0?"。":$"，历史邮件已送达 {old} 人。");
+        var refused=rows.Where(t=>!t.GetProperty("delivered").GetBoolean()).ToArray();
+        if(refused.Length>0)
+        {
+            message+=$"待发 {refused.Length} 人。"+string.Join(" ",refused.Take(3).Select(t=>
+                $"{t.GetProperty("name")}（#{t.GetProperty("characterId")}）{t.GetProperty("reason")}"))+" 请核对后在原批次补发。";
+        }
+        if(rows.Any(t=>t.GetProperty("refreshInterrupted").GetBoolean()))
+            message+="城镇刷新中断，请重新进入角色核对，勿重复提交。";
+        return message;
     }
 
     private static string GmPanelTitle(string panel)=>panel switch

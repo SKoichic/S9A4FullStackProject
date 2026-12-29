@@ -32,6 +32,21 @@ internal sealed partial class ModManager
         bool Enabled(ushort id)=>calendar.MasterEnabled && (entries.Any(e=>e.Id==id && e.Enabled) ||
             id==2403 && entries.Length<256 && !entries.Any(e=>e.Id==2403));
 
+        // 8734 和周地下城共用 400001083。单开 2615 时只保留委托菜单，
+        // 不能连带开放 2514 的区域移动和商店。双开时原人物已带两种菜单。
+        if (Enabled(2615))
+        {
+            void AddWeeklyGuide(string part)
+            {
+                string path="elf-room-guide-v1/pvf/"+part;
+                if (!files.TryGetValue("_variants/"+path,out var data))
+                    throw new InvalidDataException("每周任务缺少黛娜的入口资料。"+part);
+                files.Add(path,data);
+            }
+            AddWeeklyGuide("n_quest/gcontents/200813_weekmissionsystem/weekmissionsystem_01.qst");
+            if (!Enabled(2514)) AddWeeklyGuide("npc/chn_weekdungeon_seriaroom_cat.npc");
+        }
+
         // 原始资源仍在本版 PVF。仅补停用后从登记表中移走的四组编号。
         if (Enabled(2631))
         {

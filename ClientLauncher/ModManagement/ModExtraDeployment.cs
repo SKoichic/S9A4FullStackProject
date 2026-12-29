@@ -9,6 +9,11 @@ internal sealed partial class ModManager
     private static bool ValidExtraTarget(string? target)
     {
         if(target==SpriteTarget || target=="audio.xml")return true;
+        if(target!=null && ModSkillReplay.IsTarget(target))
+        {
+            ModImport.ValidatePath(target.ToLowerInvariant(),"replay");
+            return true;
+        }
         if(target==null || !target.StartsWith("Video/",StringComparison.Ordinal))return false;
         ModImport.ValidatePath("video/"+target[6..],"video");
         return true;
@@ -47,17 +52,21 @@ internal sealed partial class ModManager
         Dictionary<string,int> npkOwners)
     {
         var prior=(before.Extra??[]).ToDictionary(x=>x.Target,Names);
+        // 单独补装回放及音效时，保留已有视频和散图，不动无关资源。
+        bool replayOnly=before.TextLayout==CurrentTextLayout && before.ResourceLayout==CurrentResourceLayout && !before.Packs.Any(Changed) &&
+            before.Packs.Select(p=>p.Id).SequenceEqual(next.Packs.Select(p=>p.Id)) && NeedsReplayRefresh(before);
         var installed=new List<InstalledExtra>();
         var audio=new List<(string Owner,string Path,string File)>();
         var sprite=new List<(string Owner,string Path,string File)>();
-        var videos=new Dictionary<string,(string Owner,string Source)>(Names);
+        var media=new Dictionary<string,(string Owner,string Source,bool Replay)>(Names);
         var used=new HashSet<string>(Names);
         int rank=-1,skipped=0;
         foreach(var p in Ordered(next.Packs).Reverse())
         {
             ++rank;
-            foreach(var f in p.Files.Where(f=>f.Kind is "audio" or "sprite" or "video"))
+            foreach(var f in p.Files.Where(f=>f.Kind is "audio" or "sprite" or "video" or "replay"))
             {
+                if(replayOnly&&f.Kind is not ("replay" or "audio"))continue;
                 string source=Source(p,f);
                 RequireHash(source,f.Hash);
                 string owner=$"{p.Name} [{p.Id[..8]}]";
@@ -70,8 +79,9 @@ internal sealed partial class ModManager
                 }
                 else
                 {
-                    string path="Video/"+f.Path[6..];
-                    if(!videos.TryAdd(path,(owner,source)))log($"视频 {path} 采用「{videos[path].Owner}」，跳过「{owner}」。");
+                    bool replay=f.Kind=="replay";
+                    string path=replay?ModSkillReplay.Target(f.Path):"Video/"+f.Path[6..];
+                    if(!media.TryAdd(path,(owner,source,replay)))log($"媒体 {path} 采用「{media[path].Owner}」，跳过「{owner}」。");
                 }
             }
         }
@@ -119,10 +129,20 @@ internal sealed partial class ModManager
             if(source==null)throw new InvalidDataException("缺少本版 audio.xml，保留原组合。");
             File.WriteAllBytes(staged,ModAudioMerge.Build(File.ReadAllBytes(source),audio,log));
         });
-        foreach(var (target,video) in videos)
-            Stage(target,(_,staged)=>{ File.Copy(video.Source,staged);ValidateAvi(staged); });
+        foreach(var (target,file) in media)
+            Stage(target,(_,staged)=>
+            {
+                File.Copy(file.Source,staged);
+                if(file.Replay)ModSkillReplay.Validate(staged);
+                else ValidateAvi(staged);
+            });
         foreach(var item in prior.Values)
         {
+            if(replayOnly&&item.Target!="audio.xml"&&!ModSkillReplay.IsTarget(item.Target))
+            {
+                installed.Add(item);
+                continue;
+            }
             if(used.Contains(item.Target))continue;
             RequireHash(Path.Combine(client,item.Target),item.Hash);
             if(item.Baseline==item.Hash)continue;

@@ -2,10 +2,12 @@
 // Private to shortcuts.cpp. Use only the existing, SHA-256 checked V1 host.
 // No executable changes, auxiliary threads or file I/O on the frame thread.
 #include "wide_town.h"
+#include "wide_cinematic_custom.h"
 #include "wide_effects.h"
 namespace WideClient {
 using namespace WideView;
 WideTown::Framing framing;
+WideCinematic::Tracker cinematic;
 
 Option ReadOption(HMODULE owner) {
     wchar_t path[MAX_PATH]{};
@@ -116,6 +118,7 @@ template<class Engine> struct Graphics {
         v.roomW = Engine::Width(image,v.room);
         v.camera = camera;
         v.layout = At<uintptr_t>(v.room,0x2B88);
+        cinematic.Observe(image,index,Read<BYTE>(manager + 0x30)!=0,v,GetTickCount64());
         if (v.scripted) return v.Supported() && v.roomW>0 && v.layout;
         v.place = framing.Detect<Engine>(image,v);
         // Measure only as a transition diagnostic. Never couple character
@@ -128,6 +131,8 @@ template<class Engine> struct Graphics {
     }
     WideTown::Change Align(const View& sample, const Controller& controller,Result result) const {
         framing.Observe(sample);
+        if (sample.scripted) return cinematic.Release<Engine>(image,framing,Display(),sample,controller,result);
+        if (cinematic.localPan) return {};
         if (sample.place==Place::Other) return {};
         if (sample.aspect==0) return framing.Native<Engine>(image,sample);
         if (sample.nativeZoom && result==Result::None && sample.Current()==sample.Desired())
@@ -149,7 +154,7 @@ template<class Engine> struct Graphics {
             live.nativeZoom=true;
             return framing.Native<Engine>(image,live);
         }
-        if (live.rule<0 || framing.Stable(live)) return {};
+        if (cinematic.localPan || live.scripted || live.rule<0 || framing.Stable(live)) return {};
         if (live.roomW>=live.uiW && WideTown::rules[live.rule].action==WideTown::FitTop) return {};
         if (!Ready(live)) return {};
         return framing.Apply<Engine>(image,live);
@@ -338,14 +343,14 @@ void Update() {
     // owned by a script. Only retain our last confirmed dungeon width.
     const int key=(!state.disabled && !v.nativeZoom)?WideTown::Framing::Key(graphics.image,v):0;
     const auto sampledAt=GetTickCount64();
-    if (WideEffects::Motion::Keep(graphics.image,v,state,key,objects.charId,job.actionZoom,sampledAt)) {
+    if (!cinematic.HasStoryCamera() && WideEffects::Motion::Keep(graphics.image,v,state,key,objects.charId,job.actionZoom,sampledAt)) {
         job.to=v.Current();job.effectWidth=v.sceneW;
         job.delay=12;job.waiting=nullptr;
         WideEffects::Mark(WideEffects::PatchedMotion);
         return;
     }
     job.result = state.Advance(graphics, v, objects.frameIndex, sampledAt);
-    if (job.result==Result::None && v.scripted)
+    if (job.result==Result::None && v.scripted && !cinematic.HasStoryCamera())
         job.actionGap=WideEffects::Motion::Gap(graphics.image,v,state,key,objects.charId,sampledAt);
     const bool inTown=v.rule>=0 && WideTown::rules[v.rule].key<0;
     job.delay=state.SampleDelay(v,inTown);

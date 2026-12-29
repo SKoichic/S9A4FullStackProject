@@ -1,12 +1,21 @@
+#requires -Version 7.2
 param(
     [Parameter(Mandatory)][string]$Intermediate,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [string]$Tool
 )
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='false'
 $ErrorActionPreference='Stop'
-$workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-$tool=Join-Path $workspace '07-工作区工具\制作工具\工具集\PVF-Utility-60-115-重建版'
+if(!$Tool){
+    $workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    $Tool=Join-Path $workspace '07-工作区工具\制作工具\工具集\PVF-Utility-60-115-重建版'
+}
+$Tool=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Tool)
 $original=Join-Path $tool '后台源码\PvfCode.Services\PvfCode\Services\PvfNkpi\NewNkpiArchive.cs'
-$null=New-Item -ItemType Directory -Path $Intermediate -Force
+if(!(Test-Path -LiteralPath $original -PathType Leaf)){throw '缺少外部 PVF-Utility 后台源码，请通过 -Tool 指定工具目录。'}
+# 编译副本及临时文件只写入调用者指定的中间目录。
+$Intermediate=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Intermediate)).FullName
+$env:TEMP=$env:TMP=[IO.Directory]::CreateDirectory((Join-Path $Intermediate '临时')).FullName
 $copy=Join-Path $Intermediate 'NewNkpiArchive.cs'
 $text=[IO.File]::ReadAllText($original)
 # 只改启动器编译副本。保留原包的名称查找记录。与文字表同组的改动另存新组，
@@ -33,6 +42,10 @@ foreach($hook in $hooks.GetEnumerator()){
     if($at -lt 0 -or $text.LastIndexOf($hook.Key,[StringComparison]::Ordinal) -ne $at){throw '原工具的目录或分组写入接口已改变，请核对。'}
     $text=$text.Replace($hook.Key,$hook.Value)
 }
+# 容量不足时只对原工具允许回收的普通数据组择短压缩。保留原校验和容量拒绝。
+$compression='byte[] array3 = NewNkpiDecryptor.ZlibCompress115(array2);'
+if(([regex]::Matches($text,[regex]::Escape($compression))).Count -ne 2){throw '原工具的串行或并行压缩分支已改变，请核对。'}
+$text=$text.Replace($compression,'byte[] array3 = global::PvfCode.ModArchiveAdapter.CompactGroup(array2, NewNkpiDecryptor.ZlibCompress115(array2), array.Length);')
 # 在启动器专用副本中，禁止输出任何需要更换客户端配套材料的版本。保留所有原有校验。
 $match='if (lastSections115 <= openedSections && lastSections115 == num5)'
 if($text.IndexOf($match) -lt 0 -or $text.IndexOf($match) -ne $text.LastIndexOf($match)){throw 'PVF 工具版本已改变，请核对保存接口。'}
@@ -69,7 +82,7 @@ $poolReader=@'
 '@
 $poolText=$poolText.Replace($marker,$marker+[Environment]::NewLine+$poolReader)
 [IO.File]::WriteAllText($poolCopy,$poolText,[Text.UTF8Encoding]::new($false))
-& dotnet.exe publish (Join-Path $PSScriptRoot 'PvfMerge.csproj') -c Release --no-self-contained --nologo -m:1 -p:BuildInParallel=false --artifacts-path (Join-Path $Intermediate '编译') --source (Join-Path $tool '后台依赖') -p:DebugType=None -p:DebugSymbols=false -p:UseSharedCompilation=false -p:NuGetAudit=false "-p:PvfModArchiveSource=$copy" "-p:PvfModStringPoolSource=$poolCopy" -o $Output
+& dotnet.exe publish (Join-Path $PSScriptRoot 'PvfMerge.csproj') -c Release --no-self-contained --nologo -m:1 -p:BuildInParallel=false --artifacts-path (Join-Path $Intermediate '编译') --source (Join-Path $tool '后台依赖') -p:DebugType=None -p:DebugSymbols=false -p:UseSharedCompilation=false -p:NuGetAudit=false "-p:Tool=$Tool" "-p:PvfModArchiveSource=$copy" "-p:PvfModStringPoolSource=$poolCopy" -o $Output
 if($LASTEXITCODE -ne 0){throw '构建 PVF 合并器失败。'}
 # 工程引用的本地程序集有一部分不传递给上层项目，只带构建依赖的二进制文件。
 foreach($assembly in Get-ChildItem -LiteralPath (Join-Path $tool '后台依赖') -Filter '*.dll' -File){

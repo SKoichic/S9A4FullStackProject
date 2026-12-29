@@ -689,14 +689,13 @@ function bag(){
    view((outfit?title("当前穿戴")+rows(d.worn.map(x=>kv(part(x.slot),itemName(x.itemId))))+
       text("装扮栏剩余 "+d.room+" 格。每个部位限一件，不改变当前穿戴。"):"")+
       '<div class="gc-tools">'+btn("gcPick",outfit?"选择装扮":"选择物品")+btn("gcClear","清空清单")+'</div>'+
-      '<div id="gcGifts"></div>'+(outfit?select("gcDirect","发放方式",[[1,"装扮栏"],[0,"游戏邮箱"]]):text("最多九封邮件，装备、称号、勋章和装扮每件一封。称号、勋章和装扮不能附加普通强化、增幅或锻造。道具按填写数量发出。")),()=>{
+      '<div id="gcGifts"></div>'+(outfit?"":text("最多 9 项，装备逐件计数。称号、勋章和装扮不能附加普通强化、增幅或锻造。道具按填写数量入包。")),()=>{
          const items=picked.map(({item,hash},i)=>({itemId:item.id,kind:item.kind,count:outfit?1:num("cQty"+i),level:by("cLv"+i)?num("cLv"+i):0,
           attribute:by("cType"+i)?asNum("cType"+i):0,forge:by("cForge"+i)?num("cForge"+i):0,name:item.name,path:item.path,hash}));
          const total=picked.reduce((n,e,i)=>n+(e.item.kind==="道具"?1:items[i].count),0);
-         const direct=outfit&&!!asNum("gcDirect");
-         propose({action:"deliver",items,direct},direct?"发到装扮栏":"寄送物品",
+         propose({action:"deliver",items},outfit?"放入装扮栏":"整单入包",
           items.map(i=>[i.name+" #"+i.itemId,"× "+i.count+(i.level||i.attribute?" · "+attr[i.attribute][1]+" +"+i.level:"")+(i.forge?" · 锻 "+i.forge:"")]),
-          (direct?"共 "+total+" 件。":"共 "+total+" 封邮件。")+"发放后不能通过快照撤销。",!items.length?"请先选择物品。":total>9?"每批最多 9 封邮件。":direct&&total>d.room?"装扮栏剩余空间不足，请减少物品或改用邮件。":"");
+          "共 "+total+" 项，空间不足时整单不发。发放后不能通过快照撤销。",!items.length?"请先选择物品。":total>9?"每批最多 9 项，装备逐件计数。":outfit&&total>d.room?"装扮栏剩余空间不足，请减少物品。":"");
       });
    function refresh(){
      by("gcGifts").innerHTML=picked.map(({item:x},i)=>'<section class="gc-piece"><div class="gc-row">'+icon(x)+'<span>'+esc(x.name)+small(x.kind+" · #"+x.id)+'</span><button type="button" data-remove="'+i+'" class="textlink">移除</button></div>'+
@@ -725,7 +724,7 @@ function jade(){
        const name=x=>ticket?(x.party?"组队":"单人")+(x.special?" · 特殊":"")+(x.damaged?" · 破损":"")+(x.trade?" · 可交易":"")+" · "+itemName(x.itemId):x.name+" · "+itemName(x.itemId);
        if(!list.length){sub(text("该阶暂时没有可发放的票型。"));info("请切换来源阶。");return;}
        sub(select("gcJade","物品",list.map(x=>[x.itemId,name(x)]))+'<div id="gcRoll"></div>'+
-         pair(select("gcDirect","发放方式",[[0,"发到邮箱"],[1,"放入专用栏"]]),field("gcQty","发放数量",1,1,9))+
+         field("gcQty","直接放入专用栏的数量",1,1,9)+
          text("每份独立生成，专用栏已满时整批退回。当前未央物品共 "+d.owned.length+" 件。"));
        function draw(){
           const item=asNum("gcJade"),x=list.find(v=>v.itemId===item);
@@ -746,11 +745,11 @@ function jade(){
                by("gcMax").onclick=()=>{pools.forEach((_,i)=>limits(i));update();};
             }
             update=()=>{
-               let args={action:"deliver",item,floor,quantity:num("gcQty"),direct:!!asNum("gcDirect"),seal:!ticket&&!!asNum("gcSeal")};
+               let args={action:"deliver",item,floor,quantity:num("gcQty"),seal:!ticket&&!!asNum("gcSeal")};
                if(custom)args.lines=pools.map((_,i)=>({id:asNum("gcId"+i),value:num("gcN"+i)}));
                const duplicate=custom&&!x.real&&new Set(args.lines.map(l=>l.id)).size!==args.lines.length;
-               propose(args,"发放"+selectedText("gcMode"),[["物品",selectedText("gcJade")],["阶数",floor],["词条",custom?args.lines.map(l=>"#"+l.id+" × "+l.value).join("，"):"随机"],
-                 ...(!ticket?[["封装",selectedText("gcSeal")]]:[]),["去向",selectedText("gcDirect")],["数量",args.quantity]],"发放后不能通过快照撤销。",duplicate?"同一件玉荣不能重复选择同一词条。":"");
+               propose(args,"放入"+selectedText("gcMode")+"栏",[["物品",selectedText("gcJade")],["阶数",floor],["词条",custom?args.lines.map(l=>"#"+l.id+" × "+l.value).join("，"):"随机"],
+                 ...(!ticket?[["封装",selectedText("gcSeal")]]:[]),["去向","未央专用栏"],["数量",args.quantity]],"发放后不能通过快照撤销。",duplicate?"同一件玉荣不能重复选择同一词条。":"");
             };
             update();
           }

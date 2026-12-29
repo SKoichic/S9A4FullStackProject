@@ -25,9 +25,9 @@ internal static partial class BugLogSummary
 
             "[shortcuts] invalid key file, sale, disassembly and room clear disabled" =>
                 Error("[N16] 组件 · 快捷键配置无效，出售、分解和清房已停用"),
-            "[shortcuts] v1 loaded" => Step("组件 · 快捷助手已加载"),
+            "[shortcuts] v1 loaded" => Step("组件 · 典藏内辅已加载"),
             "[shortcuts] optional DLL missing or incompatible" =>
-                Error("[N05] 组件 · 快捷助手缺失或不兼容"),
+                Error("[N05] 组件 · 典藏内辅缺失或不兼容"),
             "[helper-menu] layout unavailable" => Error("[N06] 组件 · 助手菜单布局不可用"),
             "[helper-menu] incompatible native controls" => Error("[N17] 组件 · 典藏内辅原生控件不兼容"),
             "[companions] local member check failed, link suspended for this process" =>

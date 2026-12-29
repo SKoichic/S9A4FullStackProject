@@ -1,0 +1,94 @@
+#shortcutSettings {
+  --edge: clamp(16px, 2.2vw, 30px);
+  width: min(630px, 92vw);
+  max-height: min(92dvh, 760px);
+  border: 1px solid #897b67;
+  background: #131b2c;
+  border-radius: 3px;
+  overflow: hidden;
+  color: #fff1da;
+}
+#shortcutSettings[open] { display: flex; flex-direction: column; }
+#shortcutSettings::backdrop { background: #060817bb; }
+#shortcutSettings header,
+#shortcutSettings footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 15px var(--edge);
+  background: #101728;
+}
+#shortcutSettings header { border-bottom: 1px solid #8c765855; }
+#shortcutSettings h2 { font: 600 22px/1.35 var(--serif); letter-spacing: 1px; }
+#shortcutSettings header span { font-size: 14px; color: var(--gold); }
+#shortcutSettings .shortcut-close {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  margin: 0 -7px 0 auto;
+}
+#shortcutSettings .shortcut-close svg { width: 20px; stroke: currentColor; stroke-width: 1.6; }
+#shortcutSettings .shortcut-body {
+  padding: 0 var(--edge);
+  overflow: auto;
+  min-height: 0;
+  scrollbar-color: #71664f #101728;
+}
+#shortcutSettings .shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(140px, 1fr) 54px;
+  align-items: center;
+  min-height: clamp(42px, 6.6vh, 52px);
+  gap: 8px;
+  border-bottom: 1px solid #8492b033;
+}
+#shortcutSettings kbd { font: 14px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #cbd7ed; }
+#shortcutSettings .shortcut-fixed { color: var(--gold); text-align: center; font-size: 14px; }
+#shortcutSettings [role="switch"] {
+  position: relative;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  width: 50px;
+  padding: 8px 3px;
+}
+#shortcutSettings [role="switch"]::before {
+  content: "";
+  width: 44px;
+  height: 24px;
+  background: #485770;
+  border-radius: 12px;
+  transition: background-color .16s;
+}
+#shortcutSettings [role="switch"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #e8edf4;
+  transform: translateX(3px);
+  transition: transform .16s ease-out;
+}
+#shortcutSettings [aria-checked="true"]::before { background: #e6c38d; }
+#shortcutSettings [aria-checked="true"]::after { background: #382817; transform: translateX(23px); }
+#shortcutSettings [role="switch"]:enabled:hover::before { outline: 1px solid #ffebc9; }
+#shortcutSettings .shortcut-notes { padding: 14px 0 16px; }
+#shortcutSettings .shortcut-notes p { font-size: 14px; line-height: 1.65; }
+#shortcutSettings .shortcut-notes p+p { margin-top: 4px; color: #efc798; }
+#shortcutSettings footer { border-top: 1px solid #8c765855; }
+#shortcutSettings .shortcut-feedback { flex: 1; color: #c5cfde; font-size: 14px; overflow-wrap: anywhere; }
+#shortcutSettings .warning { color: #ffbd9e; }
+#shortcutSettings .shortcut-secondary { padding: 10px 14px; white-space: nowrap; }
+#shortcutSettings .shortcut-save { padding: 8px 20px; }
+@media (max-height: 570px) {
+  #shortcutSettings header, #shortcutSettings footer { padding-block: 7px; }
+  #shortcutSettings .shortcut-row { min-height: 38px; }
+  #shortcutSettings .shortcut-notes { padding: 8px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #shortcutSettings [role="switch"]::before, #shortcutSettings [role="switch"]::after { transition: none; }
+}

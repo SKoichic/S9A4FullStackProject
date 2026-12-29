@@ -440,3 +440,33 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - **基础功能复核**：逐项对照 DNF100CN-Perfect 的背包/仓库（`CharStore.Bag*`、`PersonalCargo`、`AccountCargoItems`、`InventorySort`）、掉落（`DungeonRewards`、`StoryDrops`、`AutoPickup`、`PickupBroadcast`）、装备（`EquipmentCraft`、`CharStore.BagReceipts`、`AttendanceStone`）、时装（`AvatarOptionRules`、`CharStore.AvatarMoves`、`GiftCatalog`）与任务（`QuestRewards`、`QuestCompletion`、`QuestObjects`、`StorySettlement`、`SirocoQuestChain`）。上游 1.2 之后的认证修复（如 `07cf6bdc` 商城跨格堆叠、`22d08b92` 掉落接线、`0bfc4fa6` 主线结算防护、`f65849fd` 阿尔伯特碎片、`18524a32` 账号仓库自由材料/金币存取）已在 B 的 1.2 基线与兼容层中；其余差异为 B 独有的锁/排序/共享快照/跨日校验等增强，不反向覆盖。
 - **验证**：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` → **0 警告 0 错误**；`audit_opcodes.py` → A 313 / B 406 / common 272、**MISSING 0**，因移除 A 仍保留的旧 `GameServer.PotFragments.cs`，A-only `.cs` 由 58 变为 **59**（opcode-audit.json/.txt 已同步）；`auto-pickup-selftest`、`premium-selftest`、`growth-selftest`、`save-selftest`、`cash-basket-selftest` 全部 PASS。
 - **部署与未做**：`dist/服务端/核心/FreshRoot.dll` 与验收运行目录的 `服务端/核心/FreshRoot.dll` 已更新为本次 Release 构建，未提交 Git；副本普通拾取与罐子拾取的实机验收由用户执行。
+
+### 100CN 1.1–1.3 客户端与 1.3 公开版服务端（2026-12-29，阶段进展）
+
+- `develop` 基线 `010b625`；[迁移计划与分批验收](CN100MigrationPlan.md)。本次重新纳入启动器、MOD 管理、独立入口、原生组件和内置修复；先补齐启动链与资源，再合服务端增量。**C1–C3 已完成代码迁移与离线验证；S1–S4 尚未开始**，不得将客户端已迁能力视为服务端已具备。
+- 当前启动器顶层源码、界面和原生组件已有 1.2 基础；发布目录、入口接管事件、宽屏侧图资源及内嵌运行库仍需配套。1.3 公开包不含典藏专属职业和智能组队扩展，不以其缺少的 12 个原生文件和 31 个服务端文件为删除依据。
+- 同一脚本复核：poemtry **313 / B 406 / common 272 / 41 项守卫覆盖 / MISSING 0**；独立指定 1.2 为源 **342 / 406 / 340 / MISSING 2**（48、408）；1.3 公开版 **364 / 406 / 346 / MISSING 18**（含上述 2 项）。此前 318/318 为历史时点；三套口径分开记录。另有 7 个相对 1.2 新增、B 已有同号的入口须逐项核验语义。
+
+#### C1 独立运行入口和启动器发布布局（已完成代码验证）
+
+- `LaunchSingle.exe` 接入 1.3 目录冲突检查和 `CN100_CHECK_AND_SHOW` 事件，独立 `--check` 不进入窗口流程。发布路径统一为 `服务端/100CN典藏启动器`，未修改服务端登录校验。构建准备脚本从 `WideRoomBorders.zip` 校验并提取两张固定侧图，分别按 `CN100.WideRoom.<文件名>` 嵌入。
+- 入口与启动器分目标构建通过；[隔离测试](../../Tools/BuildScripts/TestLauncherLayout.ps1) 已验证资源摘要、界面检查、缺件、双布局拒绝、只检查、接管和旧版回退。接管和回退使用测试探针；未打开实际窗口或游戏。默认 opcode 对账保持 MISSING 0。
+
+#### C2 MOD、修复资源、检索和启动器界面（已完成代码验证）
+
+- `ClientLauncher/ModManagement/` 16 个顶层源文件迁移到 1.3；新增回放格式校验、待部署媒体事务、修复模板和物品索引能力。`ClientLauncher/界面/MOD管理.js` 在 1.3 基础上补入 `replayCount` 展示，避免纯回放作品无类别计数。启动器业务、界面与日志更新保留本项目 AI/职业相关文案、日志映射和回放扩展。
+- `ClientPatchs/Mods/BuiltInRepairs.zip`、`Tools/EmbeddedResources/CN100.Repairs.zip`、`CN100.Items.gz`、`CN100.ModRuntime.zip` 对齐 1.3 公开版（16,144 条修复、35 个变体目录、945 条变体文件、295,324 条物品索引）；`PrepareEmbeddedResources.ps1` 只从固定侧图条目读取。制作期 `PvfMerge`/`ItemCatalog` 增加 `GmMergedItemFields`、纯文字引用、回放等适配，但外部 PVF-Utility 未在本机执行，未读取私有 PVF。
+- 跨端边界：GM 页面现在要求 `status.directGifts=true`，旧服务端会被拒绝而非静默寄信；`ExtraRosterSlots` 校验与活动 2646 开关需要 S2/S4 的存档和活动模型配套，现阶段只完成客户端/启动器侧。
+- 验证：`pwsh -NoProfile -File .\build.ps1 -项目 启动器`、`-项目 全部` 通过；[MOD 测试](../../Tools/BuildScripts/TestLauncherMods.ps1) 通过（84 个修复分组、295,324 条物品目录、合成 1.4 REP 的路径、CRC、越界拒绝、每周任务变体）；更新 JS 执行 `node --check`，PowerShell 脚本经解析检查。
+
+#### C3 原生插件宿主、镜头修复与版本识别（已完成代码验证）
+
+- 新增 `us100_plugin_api.h`、`plugin_host.h`、`plugin_native_notice.h`、`wide_cinematic_custom.h`、原生 `build.cmd`。`client_runtime.cpp` 接入 `ThirdPartyTick`、帧回调渲染、插件停止与 `DllMain` 清理；`wide_client.h` 接入 `WideCinematic::Tracker` 的剧情镜头观察和释放逻辑；`build_shortcuts.cmd` 支持客户端/插件单独构建及 `/Brepro`。
+- `build.ps1` 先编译原生组件，再将 `artifacts/客户端组件/us100_shortcuts.dll` 的 SHA-256 通过 `CN100MenuBuild` 写入启动器程序集；`LauncherShortcuts.cs` 识别本次摘要并保留本项目已有旧组件摘要。
+- 保留 12 个 AI/队友原生头文件和 B 版菜单/设置/快捷键代码（1.3 公开版对这些文件的差异是移除典藏扩展或改称内辅，不是新增功能）。`client_runtime.cpp` 仍使用本项目已支持的 `convenience-shortcut current`；1.3 服务端 `client-current` 的切换归入 S2/S3。
+- 验证：`pwsh -NoProfile -File .\build.ps1 -项目 客户端组件` 与 `-项目 全部` 成功，两个 DLL 为 x64；受控样例验证 ABI 不匹配和重复 ID 被跳过，加载、三次 tick、一帧、卸载顺序正确；启动器元数据与本次内辅摘要一致。未打开真实客户端窗口。
+
+#### 本阶段未做与交接
+
+- 未修改 `dist/`、运行中启动器/服务端，也未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键和插件加载由用户在同版成套发行环境验证。
+- S1–S4 仍按计划第 3 节执行；在 S2/S3 完成前，不应使用新启动器的 GM 直接入包、活动 2646 或角色栏扩容操作搭配旧服务端，也不应据此发布。默认 opcode 对账本轮保持 `MISSING 0`，1.2/1.3 的未迁服务端缺口不变。

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -9,6 +9,22 @@ using System.Text.Json;
 internal static class SoloTransferCheck
 {
     private const int RosterCapacity = 50; // FreshRoot.AppConfig.RosterCapacity
+    private const int NativeRosterLimit = 100; // FreshRoot.CharStore.RosterExpansion, 32 + 68
+
+    // A slot grant belongs to its account, including an account with no remaining characters.
+    private static Dictionary<string,int> RosterGrants(JsonElement root,HashSet<string> accounts)
+    {
+        var extra = new Dictionary<string,int>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("ExtraRosterSlots", out var grants) || grants.ValueKind == JsonValueKind.Null)
+            return extra;
+        foreach (var pair in Object(grants).EnumerateObject())
+        {
+            int value = pair.Value.GetInt32();
+            if (!accounts.Contains(pair.Name) || value < 0 || value > NativeRosterLimit - RosterCapacity ||
+                !extra.TryAdd(pair.Name, value)) throw Invalid();
+        }
+        return extra;
+    }
 
     // 离线编辑要求主档以及单独编码的 StateJson 内均无重复属性。
     // 换机包必须在切换本机原档前满足同一条件，不能只查几个外层对象。
@@ -41,6 +57,7 @@ internal static class SoloTransferCheck
             if (!MatchesCredential(profile, passwordHash))
                 throw Invalid();
 
+            var extra = RosterGrants(root, accounts);
             var roles = new HashSet<int>();
             var active = new HashSet<string>(StringComparer.Ordinal);
             var slots = new HashSet<(string, int)>();
@@ -53,7 +70,8 @@ internal static class SoloTransferCheck
                 int id = Int(row, "Id"), slot = Int(row, "Slot");
                 int level = Int(row, "Level"), job = Int(row, "Job");
                 if (!accounts.Contains(account) || id is < 1 or > ushort.MaxValue ||
-                    slot is < 0 or >= RosterCapacity || level is < 1 or > 100 || job is < 0 or > 15 ||
+                    slot < 0 || slot >= RosterCapacity + extra.GetValueOrDefault(account) ||
+                    level is < 1 or > 100 || job is < 0 or > 15 ||
                     !roles.Add(id) || !slots.Add((account, slot)) || !names.Add(Text(row, "Name")))
                     throw Invalid();
                 using var state = JsonDocument.Parse(Text(row, "StateJson"), Strict);
@@ -73,7 +91,7 @@ internal static class SoloTransferCheck
             if (root.TryGetProperty("LatestAuctionChange", out var change)) _ = change.GetGuid();
             CheckLedgers(root, active);
             CheckStoreTables(root);
-            CheckOrders(root);
+            CheckOrders(root, extra);
             return count; // 合法的空账号保留 0，绝不改选其他账号。
         }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or
@@ -158,7 +176,7 @@ internal static class SoloTransferCheck
         }
     }
 
-    private static void CheckOrders(JsonElement root)
+    private static void CheckOrders(JsonElement root, Dictionary<string,int> extra)
     {
         if (!root.TryGetProperty("RosterOrders", out var orders) || orders.ValueKind == JsonValueKind.Null)
             return;
@@ -166,6 +184,7 @@ internal static class SoloTransferCheck
         {
             if (pair.Value.ValueKind == JsonValueKind.Null) continue;
             var order = Object(pair.Value);
+            int capacity = RosterCapacity + extra.GetValueOrDefault(pair.Name);
             // DisplayRoster 忽略旧排序中的失效编号，允许新角色暂未排入列表。
             // 只拦会让普通排序或有效收藏位置 ToDictionary 失败的重复值。
             var used = new HashSet<int>();
@@ -177,7 +196,7 @@ internal static class SoloTransferCheck
                 int id = item.Value.GetInt32();
                 if (!int.TryParse(item.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot))
                     throw Invalid();
-                if (slot is >= 1 and <= RosterCapacity && !used.Add(id)) throw Invalid();
+                if (slot >= 1 && slot <= capacity && !used.Add(id)) throw Invalid();
             }
         }
     }

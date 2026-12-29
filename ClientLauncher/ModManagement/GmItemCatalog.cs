@@ -5,8 +5,12 @@ using System.Text.Json;
 
 internal sealed partial class ModManager
 {
-    private sealed record CatalogItem(int id,string name,string kind,string path,string key,string mod="",string icon="",int frame=-1);
-    private sealed record CatalogIndex(string Hash,string Origin,List<CatalogItem> Items);
+    private sealed record CatalogItem(int id,string name,string kind,string path,string key,string mod="",string icon="",int frame=-1,
+        string equipmentType="",int captionFor=0);
+    // 与物品检索/ItemCatalog.cs 配对。-1 为原包真实路径，-2 绝不提供物品脚本。
+    private const int CaptionReference = -2;
+    private sealed record CatalogIndex(string Hash,string Origin,List<CatalogItem> Items,
+        string? ManifestHash=null, HashSet<(int Id, string Kind)>? Conflicts=null);
     private volatile CatalogIndex? itemIndex;
     private readonly object catalogBuild = new(), warmGate = new();
     private CancellationTokenSource? warmStop;
@@ -44,14 +48,20 @@ internal sealed partial class ModManager
 
     private Task warmTask = Task.CompletedTask;
 
+    // 同一 PVF 也可能更换了作品来源、规则或更新状态。清单变了就按已应用组合重新核对。
+    private bool IsCurrentIndex(CatalogIndex index, string digest) =>
+        index.Hash == digest && (digest == BasePvf || (File.Exists(catalog) && Hash(catalog) == index.ManifestHash));
+
     // 两个 GM 入口和启动预读共用一次构建。只发布完整、已校验且过滤过的同版结果。
     private CatalogIndex IndexFor(string digest, CancellationToken stop = default)
     {
-        if (itemIndex is { } ready && ready.Hash == digest) return ready;
+        var ready = itemIndex;
+        if (ready != null && IsCurrentIndex(ready, digest)) return ready;
         lock (catalogBuild)
         {
             YieldToLaunch(stop);
-            if (itemIndex is { } current && current.Hash == digest) return current;
+            if (itemIndex is { } current && !ReferenceEquals(ready, current) && IsCurrentIndex(current, digest)) return current;
+            itemIndex = null;
             var loaded = ReadCatalog(digest, stop);
             loaded.Items.RemoveAll(row => row.id < 0 || IsJewelAttribute(row.id));
             YieldToLaunch(stop);
@@ -198,7 +208,7 @@ internal sealed partial class ModManager
         try
         {
             var index=itemIndex;
-            if(actual!=digest||index?.Hash!=actual||
+            if(actual!=digest||index==null||!IsCurrentIndex(index,actual)||
                !index.Items.Any(x=>x.id==id && x.name==name && x.path==path))
                 throw new InvalidOperationException("客户端物品已变化，请刷新并重新选择物品。");
             return file;
@@ -305,7 +315,35 @@ internal sealed partial class ModManager
             .Select(x=>x.Item).ToArray();
         var icons=ModSpriteMerge.PreviewIcons(Path.Combine(client,"ImagePacks2"),page.Select(x=>(x.icon,x.frame)),log);
         var items=page.Select(x=>new{x.id,x.name,x.kind,x.path,x.mod,x.frame,icon=icons.GetValueOrDefault((x.icon,x.frame))}).ToArray();
-        return new {items,total=hits.Count,offset,pageSize=PageSize,hash=digest,origin=index.Origin,size=index.Items.Count};
+        string origin=index.Origin;
+        if(number && int.TryParse(digits,out int requested) &&
+           index.Conflicts?.Any(x=>x.Id==requested && (category=="" || x.Kind==category))==true)
+            origin=$"编号 {requested} 有无法确认名称或图标的条目，已排除，请核对合并明细";
+        return new {items,total=hits.Count,offset,pageSize=PageSize,hash=digest,origin,size=index.Items.Count};
+    }
+
+    // 原表存在“键>键”的占位。只比较这个脚本实际引用的词条，
+    // 不用编号推键。多个装扮可能共用同一个键，部位必须取本条脚本。
+    private static bool CatalogSelfReference(string key,string text)
+    {
+        int sep=key.IndexOf("::",StringComparison.Ordinal);
+        return sep>0 && text.Length>0 && key.AsSpan(sep+2).SequenceEqual(text.AsSpan());
+    }
+
+    private static string NumberedCaption(string kind,string equipmentType,int id)
+    {
+        string part = kind=="装备" ? equipmentType switch
+        {
+            "[hat avatar]"=>"帽子装扮","[hair avatar]"=>"头发装扮","[face avatar]"=>"脸部装扮",
+            "[breast avatar]"=>"胸部装扮","[coat avatar]"=>"上衣装扮","[pants avatar]"=>"下装装扮",
+            "[waist avatar]"=>"腰部装扮","[shoes avatar]"=>"鞋子装扮","[skin avatar]"=>"皮肤装扮",
+            "[weapon avatar]"=>"武器装扮","[aurora avatar]"=>"光环装扮","[aura skin avatar]"=>"光环皮肤",
+            "[weapon]"=>"武器","[title name]"=>"称号","[coat]"=>"上衣","[pants]"=>"下装",
+            "[shoulder]"=>"头肩","[waist]"=>"腰带","[shoes]"=>"鞋","[amulet]"=>"项链",
+            "[wrist]"=>"手镯","[ring]"=>"戒指","[support]"=>"辅助装备",
+            "[magic stone]"=>"魔法石","[earring]"=>"耳环",_=>""
+        } : "";
+        return part.Length==0 ? $"未命名{kind}（编号 {id}）" : $"未命名{kind}（{part}，编号 {id}）";
     }
 
     private CatalogIndex ReadCatalog(string digest, CancellationToken stop)
@@ -329,10 +367,18 @@ internal sealed partial class ModManager
             if(row==null || string.IsNullOrWhiteSpace(row.name) || string.IsNullOrWhiteSpace(row.path)
                 || row.key==null || row.kind is not ("装备" or "道具" or "皮肤" or "宠物"))
                 throw new InvalidDataException(error);
+            if(row.id==CaptionReference)
+            {
+                if(row.captionFor<=0 || row.kind!="装备" || row.key.Length==0)throw new InvalidDataException(error);
+                if(digest==BasePvf)continue;
+            }
+            // 合包先交给 OverlayItems 处理原始词条，后生效的真实译名仍可替换占位。
+            if(digest==BasePvf && row.id>=0 && CatalogSelfReference(row.key,row.name))
+                row=row with { name=NumberedCaption(row.kind,row.equipmentType,row.id) };
             rows.Add(row);
         }
         if(!reader.EndOfStream || rows.Count==0)throw new InvalidDataException(error);
         if(digest==BasePvf)return new CatalogIndex(digest,"本版原包 · 内置物品索引",rows);
-        return new CatalogIndex(digest,"已核对内置修复和启用的拓展",OverlayItems(rows,digest,stop));
+        return OverlayItems(rows,digest,stop);
     }
 }

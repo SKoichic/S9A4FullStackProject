@@ -128,6 +128,8 @@ internal sealed partial class ModManager
                 if(file==null || !ValidHash(file.Hash) || file.Size<=0 || !paths.Add(file.Path))
                     throw new InvalidDataException(error);
                 ModImport.ValidatePath(file.Path,file.Kind);
+                if(file.PendingInstall && (file.Kind is not ("image" or "sound")||pack.RepairKey!=null||!pack.Enabled))
+                    throw new InvalidDataException(error);
                 if(file.ItemSpriteFolder is { } folder && (!IsIconPack(file)||!IconFolder.IsMatch(folder)))
                     throw new InvalidDataException(error);
             }
@@ -182,6 +184,7 @@ internal sealed partial class ModManager
             hasPvf=HasScript(p),priority=p.Priority,npkCount=p.Files.Count(f=>f.Kind is "image" or "sound"),
             spriteCount=p.Files.Count(f=>f.Kind=="sprite"&&!f.Path.EndsWith("frames.json",StringComparison.OrdinalIgnoreCase)),
             audioCount=p.Files.Count(f=>f.Kind=="audio"),videoCount=p.Files.Count(f=>f.Kind=="video"),
+            replayCount=p.Files.Count(f=>f.Kind=="replay"),
             dstrCount=p.Files.Count(f=>f.Kind=="dstr"),
             pvfCount=p.Files.Count(f=>f.Kind=="pvf"),mergeCount=p.Files.Count(f=>f.Kind=="merge"),
             size=Size(p.Files.Sum(f=>f.Size)),files=p.Files.Select(f=>f.Path),issue=Issue(p,data)
@@ -212,7 +215,31 @@ internal sealed partial class ModManager
         data.AppliedPvfHash!=null && (data.TextLayout<4 || (data.TextLayout<CurrentTextLayout && data.Packs.Any(p=>p.Enabled && p.RepairKey==null && p.Files.Any(f=>f.Path=="merge/etc/(r)cerashop.etc"))));
 
     private static bool NeedsResourceRefresh(Catalog data) =>
-        data.ResourceLayout<CurrentResourceLayout && data.Packs.Any(p=>p.Enabled&&p.Files.Any(f=>!IsScript(f)));
+        (data.ResourceLayout<CurrentResourceLayout && data.Packs.Any(p=>p.Enabled&&p.Files.Any(f=>!IsScript(f)))) ||
+        data.Packs.Any(p=>p.Files.Any(f=>f.PendingInstall)) || NeedsReplayRefresh(data);
+
+    // 外层资源更新可只投放作品副本，将新增图包和声音包交给常规 NPK 事务。
+    // 候选清单随事务成功提交，若中断则原清单仍记录待安装。
+    private static ModPack ForDeployment(ModPack p)
+    {
+        var ready=p with {Enabled=Selected(p),RequestedEnabled=null};
+        return p.Files.Any(f=>f.PendingInstall)
+            ? ready with {Files=p.Files.Select(f=>f.PendingInstall?f with {PendingInstall=false}:f).ToArray()}
+            : ready;
+    }
+
+    // 资源补丁可先更新作品副本。下次启动自动使用现有的媒体事务部署，无需重选作品。
+    private static bool NeedsReplayRefresh(Catalog data)
+    {
+        var wanted=new Dictionary<string,string>(Names);
+        foreach(var pack in Ordered(data.Packs))
+            foreach(var file in pack.Files)
+                if(file.Kind=="replay")wanted[ModSkillReplay.Target(file.Path)]=file.Hash;
+        foreach(var item in data.Extra??[])
+            if(ModSkillReplay.IsTarget(item.Target)&&
+                (!wanted.Remove(item.Target,out var hash)||hash!=item.Hash))return true;
+        return wanted.Count!=0;
+    }
     private static LaunchPlan Plan(Catalog data,Repair[] repairs) => new(data.Revision,
         data.Packs.Count(p=>Expansion(p)&&Changed(p)),
         NeedsRepairs(data,repairs)||NeedsTextRefresh(data)||data.Packs.Any(p=>Changed(p)&&HasScript(p)),
@@ -294,7 +321,7 @@ internal sealed partial class ModManager
             // 旧修复副本只在成功提交后退出清单，保留源文件。旧排名仍用于恢复图包。
             var removed=before.Packs.Where(p=>Expansion(p)&&p.RemoveOnPlay).ToArray();
             var packs=before.Packs.Where(p=>!p.RemoveOnPlay&&!LegacyRepair(p))
-                .Select(p=>p with {Enabled=Selected(p),RequestedEnabled=null}).ToArray();
+                .Select(ForDeployment).ToArray();
             var next=before with {Revision=NewId(),Packs=packs};
             if(NeedsTextRefresh(before))log($"准备资源，更新旧组合的文字与商城分类，清单 {before.Revision}。");
             if(plan.Count>0)log($"准备资源，统一应用 {plan.Count} 项 MOD 改动，清单 {before.Revision}。");

@@ -34,7 +34,8 @@ internal sealed partial class ModManager
                 string target=data.ResourceLayout!=0 ? $"{dir}/!ext100CN_{rank:D4}_{pack.Id}_{index:D5}.npk" :
                     f.ItemSpriteFolder is { } folder ? $"ImagePacks2/sprite_item_{folder}.NPK" :
                     $"{dir}/000_100CN_{pack.Id}_{index:D4}.npk";
-                yield return new Npk(pack,f,target);
+                // 首次部署前保留其编号，但不把待安装的包计为已在用的文件。
+                if(!f.PendingInstall)yield return new Npk(pack,f,target);
                 index++;
             }
         }
@@ -243,7 +244,7 @@ internal sealed partial class ModManager
         long images=Npks(next with {ResourceLayout=CurrentResourceLayout})
             .Where(x=>!existing.Contains(x.Target)).Sum(x=>x.File.Size);
         long inputs=Ordered(next.Packs).SelectMany(p=>p.Files)
-            .Where(f=>pvf && IsScript(f) || f.Kind is "video" or "audio" or "sprite").Sum(f=>f.Size);
+            .Where(f=>pvf && IsScript(f) || f.Kind is "video" or "replay" or "audio" or "sprite").Sum(f=>f.Size);
         long template=pvf?new FileInfo(Path.Combine(client,Script)).Length:0;
         // 原版副本、候选及组件回读的临时文件，另留清单和合并组件的空间。
         return checked(images+inputs+3*template+(pvf?128L:8L)*1024*1024);
@@ -292,7 +293,8 @@ internal sealed partial class ModManager
             foreach(var step in changes)
             {
                 var live=Path.Combine(client,step.Target);
-                if(step.Target.StartsWith("Video/",StringComparison.Ordinal)&&ValidExtraTarget(step.Target))
+                if((step.Target.StartsWith("Video/",StringComparison.Ordinal)||
+                    ModSkillReplay.IsTarget(step.Target))&&ValidExtraTarget(step.Target))
                 {
                     ModImport.CheckParents(live);
                     Directory.CreateDirectory(Path.GetDirectoryName(live)!);

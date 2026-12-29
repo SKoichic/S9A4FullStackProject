@@ -50,6 +50,7 @@ internal sealed partial class ModManager
         "outlaw-short-sword-v1" => "真·无法者短剑属性说明",
         "jewel-crow-effect-v1" => "黑鸦之境追随者效果",
         "jewel-crow-monster-v1" => "黑鸦之境追随者怪物",
+        "quest-faces-v1" => "任务列表人物头像",
         "quest-text-v1" => "任务文字",
         "ruby-chests-v1" => "红玉的诅咒宝箱",
         "sanctuary-box-490026540-v1" => "圣域礼盒",

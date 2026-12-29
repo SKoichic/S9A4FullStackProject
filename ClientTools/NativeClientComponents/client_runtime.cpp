@@ -20,6 +20,8 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include "us100_client_api.h"
+#include "plugin_host.h"
+#include "plugin_native_notice.h"
 #if defined(CN100_SHORTCUTS)
 #include "shortcut_host.h"
 #endif
@@ -54,7 +56,7 @@ static volatile LONG g_shutdown   = 0;
 
 // character snapshot (module: character)
 static uintptr_t g_charObj = 0;
-static uint32_t  g_charId  = 0;
+static volatile uint32_t g_charId = 0;
 static DWORD     g_lastScan = 0;
 
 // framework self-test state machine (module: convenience) -- proves draft/confirmed/pending/reply
@@ -63,6 +65,21 @@ static int   g_confirmed = 0;   // what the server last confirmed
 static int   g_phase     = US100_SET_IDLE;
 static DWORD g_pendingAt = 0;
 static char  g_message[96] = "";
+
+static HWND GameWindow(void);
+static US100PluginStateV1 PluginState()
+{
+    US100PluginStateV1 state{};
+    state.size=sizeof(state);
+    state.frameIndex=static_cast<uint32_t>(g_frames);
+    state.tickMs=GetTickCount64();
+    state.character=g_charId;
+    state.foreground=GameWindow();
+    if (g_hooked && g_initState==2 && !g_shutdown) state.flags|=US100_PLUGIN_FRAME_READY;
+    if (state.foreground) state.flags|=US100_PLUGIN_FOREGROUND;
+    if (state.character) state.flags|=US100_PLUGIN_CHARACTER;
+    return state;
+}
 
 // ---------------------------------------------------------------- log
 
@@ -147,6 +164,11 @@ extern "C" void __cdecl Us100OnFrame(void* frameThis)
     g_frameThis = (uintptr_t)frameThis;
     InterlockedIncrement(&g_frames);
     if (g_taskCount > 0) DrainTasks();
+    if (!g_shutdown && g_initState==2) {
+        const auto state=PluginState();
+        PluginHost::Frame(state);
+        PluginNative::Render(state.character);
+    }
 }
 
 // ---------------------------------------------------------------- hook
@@ -981,6 +1003,31 @@ static void ModulesTick(void)
 
 static LONG g_lastBeat = 0;
 
+// Generic DLLs are independent of collection/author/character availability.
+// Start and every tick are on this same worker; the registry is published once.
+static void ThirdPartyTick()
+{
+    static bool started=false;
+    if (!started) {
+        started=true;
+        wchar_t directory[MAX_PATH]{};
+        const DWORD n=GetModuleFileNameW(g_base,directory,MAX_PATH);
+        auto slash=n && n<MAX_PATH ? wcsrchr(directory,L'\\') : nullptr;
+        if (!slash || slash-directory+13>=MAX_PATH) {
+            LogRaw("[plugins] cannot locate 100Plugins directory");
+            return;
+        }
+        wcscpy_s(slash+1,MAX_PATH-(slash-directory)-1,L"100Plugins");
+        const PluginHost::Services services{LogRaw,GmCall,PluginNative::Post};
+        const auto count=PluginHost::Start(directory,services);
+        if (count && g_hooked) {
+            LogRaw(PluginNative::Initialize() ? "[plugins] native messages ready" :
+                "[plugins] native messages unavailable for this client image");
+        }
+    }
+    if (!g_shutdown) PluginHost::Tick(PluginState());
+}
+
 static DWORD WINAPI HeartbeatThread(LPVOID)
 {
     for (;;)
@@ -993,6 +1040,7 @@ static DWORD WINAPI HeartbeatThread(LPVOID)
         if (g_shutdown) break;
 
         ModulesTick();
+        if (!g_shutdown) ThirdPartyTick();
 #if !defined(CN100_SHORTCUTS)
         FlushNetSamples();
 
@@ -1020,6 +1068,8 @@ static DWORD WINAPI HeartbeatThread(LPVOID)
             g_lastBeat = f;
         }
     }
+    PluginNative::Stop();
+    PluginHost::Stop();
 #if defined(CN100_SHORTCUTS)
     if (g_shortcuts) g_shortcuts(nullptr);
 #endif
@@ -1103,7 +1153,7 @@ static int32_t __cdecl Api_Enqueue(Us100TaskFn fn, void* ctx) { return EnqueueTa
 static uint32_t __cdecl Api_QueueDepth(void) { return (uint32_t)g_taskCount; }
 static void* __cdecl Api_ModuleBase(void) { return g_base; }
 static int32_t __cdecl Api_HookCount(void) { return g_hooked ? 1 : 0; }
-static int32_t __cdecl Api_Shutdown(void) { InterlockedExchange(&g_shutdown, 1); ModulesStop(); RemoveNetTap(); RemoveFrameHook(); return US100_OK; }
+static int32_t __cdecl Api_Shutdown(void) { InterlockedExchange(&g_shutdown, 1); PluginHost::RequestStop(); PluginNative::Stop(); ModulesStop(); RemoveNetTap(); RemoveFrameHook(); return US100_OK; }
 static int32_t __cdecl Api_Reserved(void) { return 0; }
 
 static const Us100ClientApi g_api = {
@@ -1133,6 +1183,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
     }
     case DLL_PROCESS_DETACH:
         InterlockedExchange(&g_shutdown, 1);
+        PluginHost::RequestStop();
+        PluginNative::Stop();
         RemoveNetTap();
         RemoveFrameHook();
         break;

@@ -20,7 +20,16 @@ internal static class SessionExit
         while(true)
         {
             var state=read();
-            if(state.Playing||state.Phase is "legacy" or "offline"||state.Pid>0&&!owns(state.Pid))return;
+            if(state.Phase is "legacy" or "offline"||state.Pid>0&&!owns(state.Pid))return;
+            if(state.Playing)
+            {
+                // 高权限客户端可能没有可认领的句柄。退出尾声短等一次，
+                // 只处理本次启动器管理的服务，其他客户端仍在时保留服务。
+                long remaining=Math.Min(2500,timeoutMs)-clock.ElapsedMilliseconds;
+                if(state.Pid<=0||remaining<=0)return;
+                await Task.Delay((int)Math.Min(interval,remaining));
+                continue;
+            }
             if(state.CanStop&&await saved(state.Pid))
             {
                 var check=read();

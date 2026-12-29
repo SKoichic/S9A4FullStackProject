@@ -9,7 +9,9 @@ using System.Text.Json;
 
 internal sealed record ModFile(string Path, string Kind, long Size, string Hash,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? ItemSpriteFolder=null);
+    string? ItemSpriteFolder=null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool PendingInstall=false);
 internal sealed record ModPack(string Id, string Name, string Author, string Version, string Description,
     ModFile[] Files, bool Enabled, bool? RequestedEnabled=null, bool RemoveOnPlay=false, int Priority=100,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -20,13 +22,15 @@ internal sealed record ModPack(string Id, string Name, string Author, string Ver
 // 仅在外层为本次导入分配的空目录中创建资源文件。失败时由调用方回收整个暂存目录。
 internal static class ModImport
 {
-    internal const int MaxEntries = 40_960;
+    // Scripts for separate action frames and attack variants are individual entries.
+    // The same count limit applies to folders, archives and the installed catalog.
+    internal const int MaxEntries = 65_535;
     // 典藏装扮与多职业图包合为一个 ZIP。保留每个图包和文本的原有上限。
     private const long MaxTotal = 4L * 1024 * 1024 * 1024;
     private const int MaxText = 64 * 1024 * 1024;
     private const int MaxManifest = 256 * 1024;
     private static readonly HashSet<string> Roots = new(StringComparer.OrdinalIgnoreCase)
-        { "npk", "pvf", "merge", "sprite", "frames", "audio", "dstr", "video" };
+        { "npk", "pvf", "merge", "sprite", "frames", "audio", "dstr", "video", "replay" };
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly UnicodeEncoding Utf16LE = new(false, true, true);
@@ -251,12 +255,13 @@ internal static class ModImport
                        path.StartsWith("merge/", StringComparison.Ordinal) && extension is ".lst" or ".str",
             "sprite" => IsSpritePath(path),
             "audio" => path.StartsWith("audio/", StringComparison.Ordinal) && extension == ".xml",
+            "replay" => ModSkillReplay.IsSource(path),
             "video" => path.StartsWith("video/", StringComparison.Ordinal) && extension == ".avi",
             "dstr" when path.StartsWith("dstr/", StringComparison.Ordinal) && extension == ".txt" =>
                 throw new InvalidDataException($"暂不支持提示文字「{path}」。为避免漏装，整件作品未导入。请选用不含 dstr/ 的版本。"),
             _ => false
         };
-        if (!valid) throw new InvalidDataException($"资源「{path}」格式或目录不正确。请检查 npk/image、npk/sound、sprite、frames、pvf、merge、audio、video 目录。");
+        if (!valid) throw new InvalidDataException($"资源「{path}」格式或目录不正确。请检查 npk/image、npk/sound、sprite、frames、pvf、merge、audio、video、replay/skillreplay、replay/intro 目录。");
     }
 
     private static ModPack Import(IEnumerable<SourceItem> source, string target, string id, string name)
@@ -338,16 +343,17 @@ internal static class ModImport
                 _ when lower.StartsWith("merge/", StringComparison.Ordinal) => "merge",
                 _ when lower.StartsWith("sprite/", StringComparison.Ordinal) || lower.StartsWith("frames/", StringComparison.Ordinal) => "sprite",
                 _ when lower.StartsWith("audio/", StringComparison.Ordinal) => "audio",
+                _ when lower.StartsWith("replay/", StringComparison.Ordinal) => "replay",
                 _ when lower.StartsWith("video/", StringComparison.Ordinal) => "video",
                 _ when lower.StartsWith("dstr/", StringComparison.Ordinal) => "dstr",
-                _ => throw new InvalidDataException($"无法识别「{part}」。请整理到 npk/image、npk/sound、sprite、frames、pvf、merge、audio 或 video 目录。")
+                _ => throw new InvalidDataException($"无法识别「{part}」。请整理到 npk/image、npk/sound、sprite、frames、pvf、merge、audio、video 或 replay/skillreplay、replay/intro 目录。")
             };
             bool npk = kind is "image" or "sound";
             string relative = npk ? $"npk/{kind}/" + part[10..] : lower;
             ValidatePath(relative, kind);
             bool frameInfo = kind == "sprite" && relative.EndsWith("/frames.json", StringComparison.Ordinal);
             bool textResource = kind is "pvf" or "merge" or "audio" || frameInfo;
-            int limit = kind == "audio" ? 16 * 1024 * 1024 : frameInfo ? 1024 * 1024 : textResource ? MaxText : int.MaxValue;
+            int limit = kind == "replay" ? ModSkillReplay.MaxBytes : kind == "audio" ? 16 * 1024 * 1024 : frameInfo ? 1024 * 1024 : textResource ? MaxText : int.MaxValue;
             if (item.Length <= 0 || item.Length > limit)
                 throw new InvalidDataException($"资源「{part}」为空或超过单文件上限 {limit / 1024 / 1024} MB。");
             string dest = Path.GetFullPath(Path.Combine(target, relative));
@@ -363,6 +369,7 @@ internal static class ModImport
                 string actual = NpkIndex.Read(dest).Kind;
                 if (actual != kind) throw new InvalidDataException($"「{part}」应放入 npk/{actual}/。");
             }
+            else if (kind == "replay") ModSkillReplay.Validate(dest);
             else if (textResource)
             {
                 string text = DecodeText(File.ReadAllBytes(dest), part);

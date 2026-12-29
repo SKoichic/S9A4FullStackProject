@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,62 @@ namespace PvfCode;
 // 仅编入启动器专属的离线合并程序。使用中文 PVF 工具原有的原版模板读写与脚本编译 API。
 public static partial class ModArchiveAdapter
 {
+
+    // The supplied 7-Zip codec can optimize the same DEFLATE payload as
+    // the regular writer. Keep the normal compressed bytes unless a smaller
+    // zlib stream demonstrably reproduces every original byte. Only used
+    // for large healthy groups in the writer's existing size-recovery pass.
+    private static readonly Lazy<bool> GroupEncoder=new(() =>
+    {
+        string dll=Path.Combine(AppContext.BaseDirectory,"7z64.dll");
+        if(!File.Exists(dll))return false;
+        SevenZip.SevenZipBase.SetLibraryPath(dll);
+        return true;
+    });
+    internal static byte[] CompactGroup(byte[] raw, byte[] primary, int oldLength)
+    {
+        if(oldLength<8192 || raw.Length<1024 || raw.Length>4194304 ||
+           primary.Length<8 || primary[0]!=0x78 || !GroupEncoder.Value)return primary;
+        using var input=new MemoryStream(raw,writable:false);
+        using var output=new MemoryStream(primary.Length);
+        var codec=new SevenZip.SevenZipCompressor {
+            ArchiveFormat=SevenZip.OutArchiveFormat.GZip,
+            CompressionLevel=SevenZip.CompressionLevel.Normal
+        };
+        codec.CompressStream(input,output,string.Empty);
+        byte[] gzip=output.ToArray();
+        if(gzip.Length<19 || gzip[0]!=31 || gzip[1]!=139 || gzip[2]!=8 ||
+           gzip[3] is not (0 or 8) || BinaryPrimitives.ReadUInt32LittleEndian(gzip.AsSpan(gzip.Length-4))!=raw.Length)
+            return primary;
+        int start=10, end=gzip.Length-8;
+        if(gzip[3]==8) {
+            int terminator=Array.IndexOf(gzip,(byte)0,10,end-10);
+            if(terminator<0)return primary;
+            start=terminator+1;
+        }
+        int n=end-start;
+        if(n<=0 || n+6>=primary.Length || n+6>=oldLength)return primary;
+        // Both wrappers carry standard raw DEFLATE. Preserve the writer's
+        // zlib header and its checksum of the original uncompressed data.
+        byte[] candidate=new byte[n+6];
+        primary.AsSpan(0,2).CopyTo(candidate);
+        gzip.AsSpan(start,n).CopyTo(candidate.AsSpan(2));
+        primary.AsSpan(primary.Length-4).CopyTo(candidate.AsSpan(n+2));
+        using var compressed=new MemoryStream(candidate,writable:false);
+        using var decoder=new ZLibStream(compressed,CompressionMode.Decompress);
+        Span<byte> block=stackalloc byte[4096];
+        for(int at=0;at<raw.Length;)
+        {
+            var part=block[..Math.Min(block.Length,raw.Length-at)];
+            decoder.ReadExactly(part);
+            if(!raw.AsSpan(at,part.Length).SequenceEqual(part))
+                throw new InvalidDataException("资源组压缩回读与输入不一致。");
+            at+=part.Length;
+        }
+        if(decoder.ReadByte()!=-1)throw new InvalidDataException("资源组压缩回读长度不符。");
+        return candidate;
+    }
+
     private sealed record Part(string Owner,string Target,bool Merge,string Hash,string? RepairKey);
     private sealed record Edit(Part Part,string Content);
     private sealed record Changes(int Count,Dictionary<string,string> Expected,int EmptyMagic,
@@ -130,6 +187,7 @@ public static partial class ModArchiveAdapter
         var targets=new Dictionary<string,NewNkpiFileEntry>(Ignore);
         var registered=new HashSet<string>(Ignore);
         var report=new List<string>();
+        var gmFields=new Dictionary<string,string>(Ignore);
         try
         {
             foreach(var e in archive.Entries)
@@ -167,7 +225,23 @@ public static partial class ModArchiveAdapter
                 byte[]? old=exists?archive.GetFileRawData(entry!):null;
                 bool crowVisits = path=="list/monster.lst" && edits[path].Any(e=>
                     e.Part.Merge && e.Part.RepairKey=="jewel-crow-monster-v1");
+                bool sharedItem=exists && type==1 && edits[path].Count>1 &&
+                    Path.GetExtension(path) is (".equ" or ".stk" or ".cre" or ".pet" or ".skn");
                 byte[] raw=Compose(path,edits[path],pool,type,old,registered,links,report);
+                if(sharedItem)
+                {
+                    // Compose 已把多来源的原版脚本替换为最终词元的反编译结果。
+                    // 名称和图标可能分别来自不同作品，不能把最后一个输入当作合并结果。
+                    string active=string.Join("\n",Lines(edits[path].Single()).Select(x=>x.Line.TrimEnd()));
+                    string tag="name", name=Field(active,tag);
+                    if(name.Length==0 && path.EndsWith(".equ",StringComparison.Ordinal))
+                    {
+                        tag="set name";
+                        name=Field(active,tag);
+                    }
+                    string icon=Field(active,"icon");
+                    gmFields[path]=name.Length==0 ? "" : $"[{tag}]\n{name}\n[icon]\n{icon}";
+                }
                 if(crowVisits)
                     AddCrowVisits(archive,old??throw new InvalidDataException("缺少怪物清单。"),
                         raw,files,edits,expected,report);
@@ -208,7 +282,15 @@ public static partial class ModArchiveAdapter
             archive.SaveWithTemplate(output,files,pool,archive.Header.Guid,null);
             if(!string.IsNullOrEmpty(archive.LastSkDatPath))throw new InvalidDataException("此组合超出本版可直接使用的容量，已取消切换。");
             using(var generated=File.OpenRead(output))rules.Pvf=Convert.ToHexString(SHA256.HashData(generated));
-            File.WriteAllBytes(Path.Combine(work,"作品规则.json"),JsonSerializer.SerializeToUtf8Bytes(rules));
+            if(gmFields.Count!=0)rules.GmMergedItemFields=gmFields;
+            var serialized=JsonSerializer.SerializeToUtf8Bytes(rules);
+            // GM 的可选信息不得挤占原有 16 MiB 服务规则容量。
+            if(serialized.Length>16777216 && rules.GmMergedItemFields!=null)
+            {
+                rules.GmMergedItemFields=null;
+                serialized=JsonSerializer.SerializeToUtf8Bytes(rules);
+            }
+            File.WriteAllBytes(Path.Combine(work,"作品规则.json"),serialized);
             return new Changes(files.Count,expected,emptyMagic,archive.ModTextLayout.IndexDigest,bound,narrow,widePool);
         }
         finally {archive.ReleaseHeavy();}
