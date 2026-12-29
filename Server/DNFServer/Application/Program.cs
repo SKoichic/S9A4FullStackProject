@@ -236,6 +236,18 @@ public static class Program
 				fileLog.Write("validate-db " + (flag ? "PASS " : "FAIL ") + text3 + " backend=" + charStore2.Backend);
 				return (!flag) ? 1 : 0;
 			}
+			case "mysql-b0-migrate":
+				return await MySqlB0Commands.MigrateAsync();
+			case "mysql-b0-validate":
+				return await MySqlB0Commands.ValidateAsync();
+			case "mysql-b0-selftest":
+				return await MySqlB0Commands.SelfTestAsync();
+			case "mysql-b0-t0-export":
+				return await MySqlT0Catalog.ExportTypedAsync(args);
+			case "mysql-b0-catalog-check":
+				return MySqlT0Catalog.ValidateCommand();
+			case "mysql-b0-dryrun":
+				return await MySqlB0DryRun.RunAsync(args);
 			case "create-account":
 			{
 				string[] array = args.Where((string a) => a != "--root" && a != root).ToArray();
@@ -252,7 +264,7 @@ public static class Program
 				return 0;
 			}
 			default:
-				Console.WriteLine("Commands: run | start | stop | status | preflight | initialize-db | validate-db | create-account <account> <password>");
+				Console.WriteLine("Commands: run | start | stop | status | preflight | initialize-db | validate-db | mysql-b0-migrate | mysql-b0-validate | mysql-b0-selftest | mysql-b0-t0-export | mysql-b0-catalog-check | mysql-b0-dryrun | create-account <account> <password>");
 				Console.WriteLine("Options: --root <dir>  (100CN local only)");
 				return 1;
 			}

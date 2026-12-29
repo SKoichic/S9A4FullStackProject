@@ -501,3 +501,12 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - 自检：`cn100-selftest` 6 项与既有 31 项全量 PASS；`CN100S3SelfTest`/`CN100S4SelfTest` 覆盖新增规则、协议构包与入口判定。启动器布局与 MOD 测试 PASS。
 - 对账：poemtry **325 / 433 / common 283 / 42 项守卫覆盖 / MISSING 0**；1.2 **342 / 433 / 342 / MISSING 0**；1.3 **364 / 433 / 364 / MISSING 0**；`opcode-audit.json/.txt` 已同步。
 - 未修改 `dist/`、玩家数据，未推送远端，未启动真实客户端或游戏；实机登录、窗口、MOD 应用/撤销、宽屏剧情镜头、AI 队友、内辅快捷键、插件加载、新职业、角色扩容、GM 直接入包、任务与副本由用户在同版成套发行环境验收。1.3 独有辅助表若后续需要与本仓库等价能力合并，应逐项核对扣费提交、锁定、存档迁移与回执后再迁入，不以覆盖替代。
+
+### MySQL B0 存储基础与全新服务端增补（2026-12-29，阶段进展）
+
+- 按 [MySQL 全量持久化迁移与双版本登录器重构计划](../Planning/MySQLMigrationAndDualLauncherPlan.md) 的 B0 先行：在 `Server/DNFServer/Persistence/Storage/` 新增独立 MySQL 8.4 基础层，含连接与版本门禁、两条内嵌迁移（7 张基础表）、迁移/结构校验、单写租约与 fencing、`READ COMMITTED` 显式事务单元、对象修订 CAS、稳定序列、幂等回执、发件箱、持久任务及 CLI `mysql-b0-migrate` / `mysql-b0-validate` / `mysql-b0-selftest`。
+- 真实 MySQL 8.4.10 隔离实例下 `mysql-b0-selftest` 9 项全部通过，覆盖迁移重跑与校验和漂移、租约换主、回滚、提交结果未知、修订 CAS、幂等回执、发件箱、任务和缺表/引擎门禁；命名测试库首次迁移 applied=true、重复 applied=false，结构校验通过，迁移 2 条、基础表 7 张，临时库清理 0 残留。测试实例、测试库和临时缓存已清理。
+- 验证：`dotnet build Server/DNFServer/DNFServer.csproj -c Release -v q --nologo -m:1 -p:UseSharedCompilation=false` 为 **0 警告 0 错误**；新增离线包仅用于构建，`Tools/MySqlOfflinePackages/` 与 `NuGet.Config` 已包含 MySQLConnector 3.0.0 及实际使用的抽象包 10.0.15。对账为 poemtry **325 / 433 / common 283 / 42 项守卫覆盖 / MISSING 0**，`opcode-audit.json/.txt` 已同步。
+- T0/G0 固化：`Tools/StorageAudit/t0-persistence-catalog.json` 记录由服务端反射与持久化源码重建的 486 个类型化叶字段（覆盖 34/34 个 `FileDb` 根）、160 个动态 JSON 键（204 处源码位置、205 次引用）、5 条参考到目标映射及 190 个源文件指纹；未登记缺口为空。动态目标为 `s9_character_domain` 157 个、`s9_account_cargo` 3 个，均为后续批次须物理落实的逻辑目标，不能替换为整包不透明列。`g0-source-ledger.json` 按负责人确认记录父目录下开发组共享自有项目可复用，同时保留第三方 MySQL/依赖/游戏资源的分发边界。`StorageT0Catalog.cs` 与 `StorageB0Commands.cs` 将 T0/G0 接入程序集内嵌清单和 `mysql-b0-t0-export` / `mysql-b0-catalog-check` 门禁，`build_t0_catalog.py --check` 通过。
+- 全新空库干跑：`StorageB0DryRun.cs` 与 `mysql-b0-dryrun --report <path>` 只读取专用 `DNF_MYSQL_TEST_CONNECTION`，随机创建并确认目标为空库，顺序验证迁移/结构/重放、内嵌 T0/G0 门禁和事务基础设施烟雾，最后仅删除自建临时库。2026-12-29 在隔离便携 MySQL 8.4.10 实测输出 PASS（T0=486、dynamicKeys=160、G0=7、`legacyImport=false`），清理后临时库残留为 0，测试实例已停止并删除临时目录；未读取旧 JSON/旧数据库，未导入正式历史数据。
+- 边界：接口、失败语义与交接规则见 [MySQL B0 实现契约](../Planning/MySQLB0ImplementationContract.md)，T0/G0 与干跑细则见 [B0 T0/G0 映射与干跑契约](../Planning/B0-T0-G0-MappingAndDryRun.md)。本阶段未把 MySQL 接入 `run`/`stop`/`initialize-db`、现有 `CharStore` 或任何业务存档，未导入历史数据，未删除 Npgsql/JSON 分支，未移动或修改登录器；不将骨架完成等同于旧后端退场。当前目标为全新服务端，B0 中静态叶字段映射、G0 决策与全新空库干跑已完成；历史正式导入不在本次验收范围。按负责人指令暂停于 B1 之前，等待下一阶段指令。

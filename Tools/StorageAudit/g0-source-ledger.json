@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "scope": "B0 MySQL storage foundation, clean new-server mode",
+  "decidedAt": "2026-12-29",
+  "decisionSource": "repository maintainer clarified on 2026-12-29 that all projects under the shared parent folder are DNF development-group projects, may be freely referenced and used, and require no further authorization review",
+  "ownerClarification": "All sibling projects under the shared parent folder are owned by the DNF development group. Shared-project code and behavior may be freely referenced or reused.",
+  "target": {
+    "os": "Windows x64",
+    "mysqlSeries": "8.4",
+    "mysqlProvisioning": "external-operator",
+    "runtimeBundledInRepository": false,
+    "legacyDataImport": false
+  },
+  "entries": [
+    {
+      "id": "s9a4-project",
+      "source": "S9A4FullStackProject",
+      "revision": "3585cab81b2db9e4f540287bcbccb6ea12f0b953",
+      "observedLicense": "AGPL-3.0 repository LICENSE; component notices remain separately applicable",
+      "evidence": [
+        { "ref": "LICENSE", "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75" }
+      ],
+      "allowedUse": "existing-project-and-original-work",
+      "allowedForB0": true,
+      "decisionBasis": "B0 additions in this task are original code and docs written in this repository; existing components keep their own attribution.",
+      "releaseGate": "T11 retains the top-level LICENSE and third-party notices; no new third-party source is copied by B0."
+    },
+    {
+      "id": "dnf100-cn-mysql",
+      "source": "dnf100-cn-mysql",
+      "revision": "32f1b582543976e8cfa1d48de6921c9b622c8757",
+      "observedLicense": "no root license file found; shared DNF development-group project confirmed usable by the maintainer",
+      "evidence": [
+        { "ref": "repository root listing: no LICENSE/COPYING/NOTICE file" },
+        { "ref": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/MySqlNativeStorage.cs (behavior inspected for comparison only)" }
+      ],
+      "allowedUse": "shared-project-reuse-permitted",
+      "allowedForB0": true,
+      "decisionBasis": "Maintainer explicitly confirmed shared-project permission on 2026-12-29. B0 still rejects the reference's opaque snapshot_json schema for engineering reasons, not because of an authorization restriction.",
+      "releaseGate": "No authorization blocker. Keep provenance notes when code or schema patterns are reused."
+    },
+    {
+      "id": "dof100service",
+      "source": "dof100service",
+      "revision": "83f645fe5a4d38f7110f7da32c210f93926be914",
+      "observedLicense": "top-level license undecided per LICENSE_STATUS.md; shared DNF development-group project confirmed usable by the maintainer",
+      "evidence": [
+        { "ref": "LICENSE_STATUS.md", "sha256": "8e9c40c93159e2466da679988b98545328578b647c42d38d26ac2a6d77437732" },
+        { "ref": "THIRD_PARTY_NOTICES.md", "sha256": "f343317c31098780985466013922385b8cc24180b19666ab68f00d090d4f33fc" }
+      ],
+      "allowedUse": "shared-project-reuse-permitted",
+      "allowedForB0": true,
+      "decisionBasis": "Maintainer explicitly confirmed shared-project permission on 2026-12-29. No further authorization review is required for reuse.",
+      "releaseGate": "No authorization blocker; preserve third-party notices bundled with any reused component."
+    },
+    {
+      "id": "110cn-reference",
+      "source": "110cn",
+      "revision": "c1b6c03692f76aea035b1ee6ba8c523250367f37",
+      "observedLicense": "top-level license undecided per LICENSE_STATUS.md; shared DNF development-group project confirmed usable by the maintainer",
+      "evidence": [
+        { "ref": "LICENSE_STATUS.md", "sha256": "8e9c40c93159e2466da679988b98545328578b647c42d38d26ac2a6d77437732" },
+        { "ref": "THIRD_PARTY_NOTICES.md", "sha256": "88d0a372f3f430fefb3264726b29b79a425eac536faa3cfe3cd143836637363f" }
+      ],
+      "allowedUse": "shared-project-reuse-permitted",
+      "allowedForB0": true,
+      "decisionBasis": "Maintainer explicitly confirmed shared-project permission on 2026-12-29; CloudLauncher and LauncherUI may be used when launcher batches begin.",
+      "releaseGate": "No authorization blocker. Record reused component provenance and retain applicable third-party notices."
+    },
+    {
+      "id": "mysql-8.4-community",
+      "source": "external operator-provisioned MySQL 8.4 Community distribution",
+      "observedLicense": "GPLv2 with Universal FOSS Exception and bundled third-party notices per distribution LICENSE",
+      "evidence": [
+        { "ref": "MySQL distribution LICENSE: MySQL 8.4.13 Community Licensing Information User Manual", "sha256": "627ee2a5b4b508844c37b8617b77adb1747b47b7de10d66af6816021498d15cd" }
+      ],
+      "allowedUse": "external-runtime-not-bundled",
+      "allowedForB0": true,
+      "decisionBasis": "B0 verifies against an operator-managed MySQL 8.4 server; the server in this repository neither downloads nor bundles mysqld.",
+      "releaseGate": "If a later launcher or release bundles MySQL binaries, T11 must include the unmodified distribution LICENSE/notices and comply with its redistribution terms."
+    },
+    {
+      "id": "nuget-and-dotnet",
+      "source": "MySqlConnector 3.0.0, Npgsql 9.0.3, Microsoft.Extensions.* 10.0.15, .NET 10 runtime",
+      "observedLicense": "each package/runtime carries its own license; MySqlConnector is MIT",
+      "evidence": [
+        { "ref": "Server/DNFServer/DNFServer.csproj package references and offline NuGet package metadata" }
+      ],
+      "allowedUse": "unmodified-dependency",
+      "allowedForB0": true,
+      "decisionBasis": "B0 only references unmodified packages already managed by the project; package licenses are not reassigned to project code.",
+      "releaseGate": "T11 emits dependency notices/licenses and performs the normal binary distribution review."
+    },
+    {
+      "id": "game-client-assets",
+      "source": "client, Script.pvf, artwork and other game assets",
+      "observedLicense": "game rights-holder terms; no open-source license is asserted by B0",
+      "evidence": [
+        { "ref": "repository AGENTS.md: client and Script.pvf are not contained in repository" }
+      ],
+      "allowedUse": "not-used-by-b0",
+      "allowedForB0": true,
+      "decisionBasis": "B0 storage tests use synthetic values only and do not read or modify PVF/client assets.",
+      "releaseGate": "Do not add client/PVF/art assets to repository or release artifacts without a separate rights decision."
+    }
+  ],
+  "deniedInB0": [
+    "using legacy snapshot_json/globals_json as the final opaque server schema (architectural decision, not an authorization restriction)",
+    "adding legacy-save import paths to the clean-server B0 path",
+    "bundling external client/game assets in the repository"
+  ]
+}

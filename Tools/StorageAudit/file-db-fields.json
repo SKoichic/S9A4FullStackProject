@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "scope": "Legacy FileDb root properties (main CharStore.cs + PoemtryFields partial)",
+  "source_files": [
+    "Server/DNFServer/Persistence/CharStore.cs",
+    "Server/DNFServer/Persistence/CharStore.FileDb.PoemtryFields.cs"
+  ],
+  "fields": [
+    {
+      "name": "Accounts",
+      "type": "List<AccountRow>",
+      "owner": "CharStore 账号/身份提交入口",
+      "batch": "B1",
+      "target": "s9_accounts",
+      "rule": "保留账号 ID、创建时间、密码哈希和唯一约束；密码哈希永不进入日志，B1 同时为云账号旁路预留稳定内部账号主键。"
+    },
+    {
+      "name": "Characters",
+      "type": "List<CharRow>",
+      "owner": "CharStore 角色目录/归属",
+      "batch": "B1 + B2–B6",
+      "target": "s9_characters 索引；StateJson 按域拆分",
+      "rule": "角色归属/等级/职业/位置索引归 B1；StateJson 必须按域拆入 B2–B6 领域表，禁止把整个 StateJson 当最终不透明列；旧角色名前缀与账号删除策略须保持。"
+    },
+    {
+      "name": "FormerCharacterNames",
+      "type": "Dictionary<string,long>?",
+      "owner": "CharStore.CharacterRename",
+      "batch": "B1",
+      "target": "s9_former_character_names",
+      "rule": "保留旧名占用/历史语义；名称规范化与唯一性索引在 B1 冻结，改名与角色更新同事务，不可只写历史而丢当前名冲突。"
+    },
+    {
+      "name": "NextCharId",
+      "type": "int",
+      "owner": "CharStore.NewCharacter",
+      "batch": "B1",
+      "target": "s9_sequences(character_id)",
+      "rule": "改用 T3 序列表原子分配，不在运行时用 MAX+1；割接以导入最大 ID 初始化序列且不再次自增，导入已有角色时维持原 ID。"
+    },
+    {
+      "name": "LatestAuctionChange",
+      "type": "Guid",
+      "owner": "AuctionHouse / 拍卖恢复",
+      "batch": "B4",
+      "target": "s9_auction_meta",
+      "rule": "与拍卖挂单/托管/邮件结算在同一事务更新；恢复扫描只信数据库提交结果，不再以 JSON 文件修改时间判断。"
+    },
+    {
+      "name": "JourneyKills",
+      "type": "Dictionary<string,JourneyKillRun>?",
+      "owner": "GameServer.JourneyKills / AuctionRecovery",
+      "batch": "B6",
+      "target": "s9_account_activity（玩法进度）/ B4 恢复只读",
+      "rule": "以账号为键的远征击杀记录；奖励和记录变更须同事务，拍卖恢复不得直接反序列化整个 FileDb。"
+    },
+    {
+      "name": "SharedCollectBoxes",
+      "type": "Dictionary<string,int[]>?",
+      "owner": "CharStore.CollectBox",
+      "batch": "B6",
+      "target": "s9_collect_boxes",
+      "rule": "保留账号级收集箱与槽位数组的形状语义；写入使用账号/槽位唯一约束及 CAS，空数组删除规则由 B6 回归覆盖。"
+    },
+    {
+      "name": "BattlePass",
+      "type": "Dictionary<string,BattlePassState>",
+      "owner": "CharStore.BattlePass",
+      "batch": "B6",
+      "target": "s9_battle_pass",
+      "rule": "按账号归属，保留 Revision CAS、等级/奖励领取账本；与钱包/道具发放同事务，B3 只提供钱包子接口。"
+    },
+    {
+      "name": "BladeSong",
+      "type": "Dictionary<string,BladeSongState>",
+      "owner": "CharStore.BladeSong",
+      "batch": "B6",
+      "target": "s9_blade_song",
+      "rule": "账号级刃影之歌状态；取消当前 SaveBladeSong 整份 store 落盘，改领域写入并经 B0 UnitOfWork 提交。"
+    },
+    {
+      "name": "DevilServices",
+      "type": "Dictionary<string,DevilService>",
+      "owner": "CharStore.DevilService",
+      "batch": "B6",
+      "target": "s9_devil_service",
+      "rule": "保留服务期限与自然日语义，时间为 UTC 的既定业务换算；购买扣款、权益和发放必须同事务。"
+    },
+    {
+      "name": "RoomControl",
+      "type": "Dictionary<string,GmRoom>?",
+      "owner": "CharStore.GmRoomControl / GmPanelRates.Perks",
+      "batch": "B6（B7 GM 命令经服务）",
+      "target": "s9_pc_room_control",
+      "rule": "按账号保存 GM 设置的额外疲劳/登录/租赁等覆盖及回执，不让 B7 直接写玩家表；重置与 PC 日领取状态须一致。"
+    },
+    {
+      "name": "PcRoomClaims",
+      "type": "Dictionary<string,PcClaimDay>",
+      "owner": "CharStore.PcRoom",
+      "batch": "B6",
+      "target": "s9_pc_room_claims",
+      "rule": "保留账号+自然日唯一键与领取回执，重复领取由唯一约束和事务保证幂等；T3 Receipt 不替代业务领取记录。"
+    },
+    {
+      "name": "RubyChests",
+      "type": "Dictionary<string,RubyChest03>",
+      "owner": "CharStore.RubyChest03",
+      "batch": "B6",
+      "target": "s9_ruby_chest",
+      "rule": "账号级宝箱次数/进度；保留每日/活动边界和并发领取拒绝，奖励与记录同事务。"
+    },
+    {
+      "name": "PremiumExpirations",
+      "type": "Dictionary<string,Dictionary<byte,long>>",
+      "owner": "CharStore.PremiumContracts",
+      "batch": "B3",
+      "target": "s9_entitlements",
+      "rule": "按账号、权益类型、UTC 到期时间保存；到期只做查询规则，购买/续期/发放同事务，B3 对权益唯一 owner。"
+    },
+    {
+      "name": "AccountCargoItems",
+      "type": "Dictionary<string,string>",
+      "owner": "CharStore.AccountCargoItems",
+      "batch": "B3",
+      "target": "s9_account_cargo + 物品/属性结构",
+      "rule": "当前值为 JSON 文本；迁时必须拆出容量/金币/Items/Attributes 等结构与槽位，不能把整段字符串直接作为最终不透明列。"
+    },
+    {
+      "name": "AccountSkinStorage",
+      "type": "Dictionary<string,string>",
+      "owner": "CharStore.SkinStorage",
+      "batch": "B3",
+      "target": "s9_skin_storage",
+      "rule": "账号/角色皮肤仓库与外观版本；拆出所有权和装备状态，不能只留整段 JSON；与点券/道具流水一致。"
+    },
+    {
+      "name": "AccountCera",
+      "type": "Dictionary<string,int>",
+      "owner": "CharStore.StageAccountCera",
+      "batch": "B3",
+      "target": "s9_wallets / s9_wallet_ledger",
+      "rule": "账号点券余额与各角色镜像归 B3 钱包；所有增减经事务与不可变流水，禁止角色 StateJson 成为第二余额权威。"
+    },
+    {
+      "name": "AccountCubes",
+      "type": "Dictionary<string,long[]>",
+      "owner": "CharStore.AccountCubes",
+      "batch": "B3",
+      "target": "s9_account_cubes",
+      "rule": "账号共用晶块/灵魂唯一权威；保留索引含义和旧版兼容读取只在迁移阶段，运行时不得另写角色镜像。"
+    },
+    {
+      "name": "AccountFixedItems",
+      "type": "Dictionary<string,long[]>?",
+      "owner": "CharStore.AccountFixed（旧存档）",
+      "batch": "B3（仅迁移源）",
+      "target": "仅迁入 s9_account_cubes / 钱包",
+      "rule": "只在 AccountCubes 缺失时作为首次迁移输入；不得再镜像或生成新的独立权威列，迁移需记录采用与忽略规则。"
+    },
+    {
+      "name": "NewCharCeraGranted",
+      "type": "Dictionary<string,bool>?",
+      "owner": "CharStore.NewCharacter（旧标记）",
+      "batch": "B3（兼容归档）",
+      "target": "仅旧档导入核对，可选归档",
+      "rule": "旧一次性发放标记不限制现行每角色补足 100 万规则；保留原值以便回滚审计，不作为运行时发点券条件。"
+    },
+    {
+      "name": "AccountCargoCapacity",
+      "type": "Dictionary<string,int>",
+      "owner": "CharStore.AccountCargo/Capacity",
+      "batch": "B3",
+      "target": "s9_cargo_capacity",
+      "rule": "账号仓库容量上限与购买扩展归 B3；与金币/物品提交同事务，容量校验必须读取权威值而不是角色快照副本。"
+    },
+    {
+      "name": "Seasons",
+      "type": "Dictionary<string,SeasonState>",
+      "owner": "CharStore.Season",
+      "batch": "B6",
+      "target": "s9_seasons",
+      "rule": "按账号赛季进度/奖励状态；保留赛季切换与到期规则，取消整份 store 文件落盘。"
+    },
+    {
+      "name": "GuildRegistry",
+      "type": "GuildBook",
+      "owner": "CharStore/Guilds 公会注册表",
+      "batch": "B5（资产委派 B3）",
+      "target": "s9_guilds / s9_guild_members；金库资产由 B3 API 管",
+      "rule": "作为当前公会权威注册表；成员、等级、权限、申请等归 B5，公会金库值与物品虽在 B3 表内也按公会边界同事务，防止双 owner。"
+    },
+    {
+      "name": "RosterOrders",
+      "type": "Dictionary<string,RosterOrder>?",
+      "owner": "RosterOrder",
+      "batch": "B2",
+      "target": "s9_roster_preferences",
+      "rule": "角色列表/收藏排序属于界面偏好，保留缺失默认与 CAS；不迁进 B7 世界快照。"
+    },
+    {
+      "name": "ExtraRosterSlots",
+      "type": "Dictionary<string,int>?",
+      "owner": "CharStore.RosterExpansion",
+      "batch": "B1（权益金额由 B3 审计）",
+      "target": "s9_account_roster",
+      "rule": "账号扩展栏位数，保持默认 50/上限 100 与购买幂等；扣点券由 B3 钱包事务提供，B1 保存栏位权威。"
+    },
+    {
+      "name": "AdventureGroups",
+      "type": "Dictionary<string,string>",
+      "owner": "CharStore.Adventure",
+      "batch": "B6",
+      "target": "s9_adventure_groups",
+      "rule": "冒险团名/组归属，保留规范化与同组唯一性；改名与角色列表校验同事务。"
+    },
+    {
+      "name": "AdventureAccounts",
+      "type": "Dictionary<string,AdventureAccount>",
+      "owner": "CharStore.Adventure / Poemtry",
+      "batch": "B6",
+      "target": "s9_adventure_accounts",
+      "rule": "保存冒险团挑战/进度/账本领域；与旧 EpicPieces 双口径并入前须输出对账规则并明确唯一权威，禁止暗自覆盖。"
+    },
+    {
+      "name": "Guilds",
+      "type": "GuildBook?",
+      "owner": "CharStore/Guilds（旧存档）",
+      "batch": "B5（仅兼容源）",
+      "target": "只迁移合并至 s9_guilds，不与 GuildRegistry 双写",
+      "rule": "旧可选书可能与 GuildRegistry 并存；迁移必须检测并报告差异，按已确认规则取并集/权威后生成单一公会表，不可静默选边。"
+    },
+    {
+      "name": "SocialAccounts",
+      "type": "Dictionary<string,SocialAccount>",
+      "owner": "CharStore.Social",
+      "batch": "B5",
+      "target": "s9_social_accounts / s9_social_relations",
+      "rule": "好友、黑名单、声望等账号社交；角色改名/删除须同事务更新引用，唯一约束与双向关系规则在 B5 冻结。"
+    },
+    {
+      "name": "NativeOptions",
+      "type": "Dictionary<string,NativeGameOptions>?",
+      "owner": "CharStore.Companions",
+      "batch": "B2",
+      "target": "s9_game_options",
+      "rule": "每账号+角色槽位的客户端选项；保留缺失默认与结构边界，不把选项当可交易资产或世界广播状态。"
+    },
+    {
+      "name": "AccountTutorialFlags",
+      "type": "Dictionary<string,List<byte>>",
+      "owner": "CharStore.Cutscenes",
+      "batch": "B6",
+      "target": "s9_tutorial_flags",
+      "rule": "账号级教程位图；改字节数组为规范化行或受长度约束的二进制，保留位序与并发合并规则，防止并发丢更新。"
+    },
+    {
+      "name": "AdventureLedgers",
+      "type": "Dictionary<string,string>",
+      "owner": "CharStore.Adventure（Poemtry）",
+      "batch": "B6",
+      "target": "s9_adventure_ledgers",
+      "rule": "Poemtry 新增账号账本；拆分领奖流水/进度与 B3 钱包物品发放，不让当前独立 JSON 文件与 MySQL 双写长期并存。"
+    },
+    {
+      "name": "EpicPieces",
+      "type": "Dictionary<string,Dictionary<uint,int>>",
+      "owner": "CharStore.Epic（Poemtry）",
+      "batch": "B6",
+      "target": "s9_epic_pieces",
+      "rule": "Poemtry 账号史诗碎片；与 AdventureAccounts.EpicPieces/JourneyDismantled 的另一套口径需在 B6 迁移前对账并冻结唯一存储，当前只登记两者。"
+    },
+    {
+      "name": "HappyTokens",
+      "type": "Dictionary<string,int>",
+      "owner": "CharStore.HappyTokens（Poemtry）",
+      "batch": "B3",
+      "target": "s9_wallets / s9_wallet_ledger",
+      "rule": "作为账号余额参与点券钱包协议展示/增减的数值；按货币账本处理，奖励与余额增减同事务并可幂等重放。"
+    }
+  ]
+}

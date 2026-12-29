@@ -1,0 +1,321 @@
+{
+  "schema": 1,
+  "scope": "Server/DNFServer production *.cs (excluding bin, obj, SelfTests)",
+  "files": {
+    "Server/DNFServer/Application/AppConfig.cs": {
+      "classification": "bootstrap-secret",
+      "owner": "Application/AppConfig",
+      "target": "启动配置与数据库凭据；T5 秘密继续本地受保护，属于部署配置而非业务表。",
+      "lines": {
+        "Directory.CreateDirectory(root);": 1,
+        "File.WriteAllText(text, JsonSerializer.Serialize(appConfig, new JsonSerializerOptions": 1
+      }
+    },
+    "Server/DNFServer/Application/Program.cs": {
+      "classification": "control-plane",
+      "owner": "Application/Program",
+      "target": "B7 控制面就绪/停止/PID 文件；B0 边界内保留进程控制，多实例协调由 T2/T4 接替，不当作玩家状态。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "Directory.CreateDirectory(root);": 1,
+        "File.Delete(PidPath(root));": 1,
+        "File.Delete(ReadyPath(root));": 2,
+        "File.Delete(StopPath(root));": 2,
+        "File.Move(tmp, StopPath(root), true);": 1,
+        "File.WriteAllText(PidPath(root), pid);": 1,
+        "File.WriteAllText(ReadyPath(root), pid);": 1,
+        "File.WriteAllText(tmp, pid.ToString());": 1,
+        "return File.Open(Path.Combine(root, \"state\", \"server.lock\"), FileMode.OpenOrCreate,": 1
+      }
+    },
+    "Server/DNFServer/Application/SoloPerks.cs": {
+      "classification": "embedded-test",
+      "owner": "SoloPerks 内嵌自测",
+      "target": "无业务写入；启动器特权文件是只读外部输入（见 B2 的本地兼容边界），这里的写入仅创建和清理临时测试目录。",
+      "lines": {
+        "Directory.CreateDirectory(state);": 1,
+        "File.WriteAllText(Path.Combine(root,\"solo-perks.json\"),": 1,
+        "File.WriteAllText(Path.Combine(root,\"solo-perks.json\"),\"not json\");": 1,
+        "finally { Directory.Delete(root,true); }": 1,
+        "using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);": 1
+      }
+    },
+    "Server/DNFServer/Game/Activities03/CharStore.AccountFixed.cs": {
+      "classification": "embedded-test",
+      "owner": "CharStore 内嵌自测",
+      "target": "无运行时持久化；只写临时 store.json 验证旧存档迁移，临时写入不进入目标设计。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "File.WriteAllText(Path.Combine(root, \"state\", \"store.json\"),": 1,
+        "finally { try { Directory.Delete(root, true); } catch { } }": 1
+      }
+    },
+    "Server/DNFServer/Game/Activities03/GameServer.Announcement.cs": {
+      "classification": "operator-config",
+      "owner": "GameServer.Announcement",
+      "target": "B7 全服运营配置域：公告文本与版本；首次生成默认文件只是兼容种子，B7 迁入数据库后由配置服务发布。",
+      "lines": {
+        "Directory.CreateDirectory(_store.StateDir);": 1,
+        "File.WriteAllLines(path, DefaultAnnouncementLines);": 1
+      }
+    },
+    "Server/DNFServer/Game/Activities03/GameServer.PickupBroadcast.cs": {
+      "classification": "operator-config",
+      "owner": "GameServer.PickupBroadcast",
+      "target": "B7 全服运营配置域：拾取播报开关/模板/版本；GM 界面经 B7 服务写入，不另建副本。",
+      "lines": {
+        "Directory.CreateDirectory(_store.StateDir);": 1,
+        "File.WriteAllText(PickupBroadcastPath, JsonSerializer.Serialize(s,": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/ActivityControl.cs": {
+      "classification": "operator-config",
+      "owner": "ActivityControl",
+      "target": "B7 全服运营配置域：活动日历时间与修订号；并发保存改 CAS，活动奖励流水另归 B6/T3。",
+      "lines": {
+        "Directory.CreateDirectory(Path.GetDirectoryName(_path)!);": 1,
+        "finally {if(File.Exists(temp)) File.Delete(temp);}": 1,
+        "try {File.WriteAllText(temp,JsonSerializer.Serialize(next,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,_path,true);}": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/AuctionHouse.cs": {
+      "classification": "business-store",
+      "owner": "AuctionHouse",
+      "target": "B4 交易域：拍卖挂单、托管与结算恢复状态；由 CharStore/UnitOfWork 提交，邮件/金币与物品同事务。",
+      "lines": {
+        "File.Move(tmp, path, true);": 1,
+        "finally { if (File.Exists(tmp)) File.Delete(tmp); }": 1,
+        "using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/GameServer.Adventure.PoemtryCompat.cs": {
+      "classification": "business-store",
+      "owner": "GameServer.Adventure.PoemtryCompat",
+      "target": "B6 冒险团账本兼容写；归 AdventureLedgers 领域，迁后去掉独立 JSON 文件与旁路写，使用 B6 领域方法。",
+      "lines": {
+        "Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);": 1,
+        "File.Move(legacy+\".tmp\",legacy,true);": 1,
+        "File.WriteAllText(legacy+\".tmp\",JsonSerializer.Serialize(record));": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/GameServer.Shortcuts.cs": {
+      "classification": "account-preference",
+      "owner": "GameServer.Shortcuts",
+      "target": "B2 角色偏好/快捷设置；按角色保存并用版本 CAS，不进入 B7 世界状态。",
+      "lines": {
+        "Directory.CreateDirectory(Path.GetDirectoryName(path)!);": 1,
+        "File.Move(temp, path, true);": 1,
+        "File.WriteAllText(temp, JsonSerializer.Serialize(values));": 1,
+        "finally { if (File.Exists(temp)) File.Delete(temp); }": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/GmHttpHost.cs": {
+      "classification": "secret",
+      "owner": "GmHttpHost",
+      "target": "T5/GM 控制面秘密：GM 令牌继续本地受保护或秘密存储，不写日志、不进业务表/版本库。",
+      "lines": {
+        "Directory.CreateDirectory(Path.GetDirectoryName(TokenPath)!);": 1,
+        "File.Move(tmp, TokenPath, true);": 1,
+        "File.WriteAllText(tmp, token + \"\\n\");": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/PremiumContracts.PoemtryCompat.cs": {
+      "classification": "embedded-test",
+      "owner": "PremiumContracts 内嵌自测",
+      "target": "无业务写入；此处只创建/删除临时自测目录，运行时特权数据由 B3 负责。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "finally { try { Directory.Delete(root, true); } catch { } }": 1
+      }
+    },
+    "Server/DNFServer/Game/Systems/PvfModuleCache.cs": {
+      "classification": "external-input",
+      "owner": "PvfModuleCache",
+      "target": "只读 PVF/模块输入，不是玩家持久状态；PVF/基础设施输入缓存不得混入 B1–B7 业务存档。",
+      "lines": {
+        "using FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan);": 1
+      }
+    },
+    "Server/DNFServer/GmWeb/GmApplication.cs": {
+      "classification": "account-preference",
+      "owner": "GmApplication.Convenience",
+      "target": "B2 角色界面/快捷设置：旧 convenience.json 按角色迁移为带版本的偏好记录，经 B2 服务提交。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(_root, \"state\"));": 1,
+        "File.Move(temp, ConveniencePath, overwrite: true);": 1,
+        "try { File.Delete(temp); }": 1,
+        "using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/GmWeb/GmPanelRates.cs": {
+      "classification": "operator-config",
+      "owner": "GmPanelRates",
+      "target": "B7 全服运营配置域：全服与角色经营倍率，CAS 修订与审计流水同事务；资产变更通过 B3 领域接口。",
+      "lines": {
+        "File.Move(temp,path!,overwrite:previous.revision!=\"new\");": 1,
+        "finally { if (created) File.Delete(temp); }": 1,
+        "using (var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))": 1,
+        "using var stream = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);": 1
+      }
+    },
+    "Server/DNFServer/Infrastructure/FileLog.cs": {
+      "classification": "diagnostic-log",
+      "owner": "Infrastructure/FileLog",
+      "target": "非业务持久化：本地诊断日志轮转与读取，保留敏感数据脱敏约束，不迁移进 MySQL 玩家表。",
+      "lines": {
+        "Directory.CreateDirectory(text);": 1,
+        "File.Move(_path, _path + \".1\", overwrite: true);": 1,
+        "new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read),": 1,
+        "stream = new StreamWriter(": 1,
+        "using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.BladeSong.cs": {
+      "classification": "business-store",
+      "owner": "CharStore.BladeSong",
+      "target": "B6 刃影之歌状态；当前写整份 store 的旁路必须改为领域写入 + B0 UnitOfWork，禁止保留整包文件为运行时第二权威。",
+      "lines": {
+        "File.Move(temp, _filePath, true);": 1,
+        "try { File.Delete(temp); } catch { }": 1,
+        "using (var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.CN100SelfTest.cs": {
+      "classification": "embedded-test",
+      "owner": "CharStore CN100 内嵌自测",
+      "target": "无运行时持久化；临时目录/文件只供自测，迁后自测改跑 MySQL/隔离 schema。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "finally { try { Directory.Delete(root, true); } catch { } }": 3
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.Drops.cs": {
+      "classification": "operator-config",
+      "owner": "CharStore.DropsControl",
+      "target": "B7 全服运营配置域：掉落收益配置/快照，CAS 由 B7 服务接管；物品/货币发放走 B3 接口，不再写 drops.json 或 fresh_drops 单行 JSON。",
+      "lines": {
+        "File.Move(temp, DropsPath, overwrite: true);": 1,
+        "File.WriteAllText(temp, body);": 1,
+        "finally { File.Delete(temp); }": 1,
+        "using var file = File.Open(DropsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);": 1,
+        "using var guard = File.Open(DropsPath + \".lock\", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.GoldContracts.cs": {
+      "classification": "embedded-test",
+      "owner": "CharStore 金币契约内嵌自测",
+      "target": "无运行时持久化；此处写入只服务临时自测，真实购买属于 B3/B4 事务。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "finally { try { Directory.Delete(root, true); } catch { } }": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.MythOptions.cs": {
+      "classification": "maintenance-tool",
+      "owner": "CharStore.MythOptions.Backfill",
+      "target": "T1/B2/B3 一次性旧存档修复工具：只可作为迁移脚本，不得保留运行时整库文件旁路；需在迁入对应字段前退出生产路径。",
+      "lines": {
+        "File.Replace(file, _filePath, file + \".bak\");": 1,
+        "finally { if (File.Exists(file)) File.Delete(file); }": 1,
+        "using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.Season.cs": {
+      "classification": "business-store",
+      "owner": "CharStore.Season",
+      "target": "B6 赛季通行证/成长状态；去掉整份 store 文件落盘，由 B6 领域方法调用 UnitOfWork。",
+      "lines": {
+        "File.Move(temp, _filePath, true);": 1,
+        "try { File.Delete(temp); } catch (IOException) { }": 1,
+        "using (var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.SkinStorage.cs": {
+      "classification": "business-store",
+      "owner": "CharStore.SkinStorage",
+      "target": "B3 账号/角色皮肤仓库；拆出仓库槽位与外观版本，事务提交时与货币/物品一致。",
+      "lines": {
+        "File.Move(temporary, _filePath, true);": 1,
+        "try { if (File.Exists(temporary)) File.Delete(temporary); }": 1,
+        "using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.SpecialEntry.cs": {
+      "classification": "business-store",
+      "owner": "CharStore.SpecialEntry",
+      "target": "B6 特殊地下城/活动入场与进度；从整份 store 旁路写迁到 B6 领域聚合，并保留次数扣减幂等键。",
+      "lines": {
+        "File.Move(tmp,_filePath,true);": 1,
+        "try{File.Delete(tmp);}catch{}": 1,
+        "using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/CharStore.cs": {
+      "classification": "business-store+embedded-test",
+      "owner": "CharStore",
+      "target": "B1–B6 业务权威根快照（state/store.json）及同文件内嵌自测；最终拆为按领域归属的 MySQL 表，禁止把整包 StateJson 永久当运行时单行 JSON。",
+      "lines": {
+        "Directory.CreateDirectory(Path.Combine(root, \"state\"));": 1,
+        "Directory.CreateDirectory(root);": 1,
+        "File.Move(temp, _filePath, overwrite: true);": 1,
+        "finally { try { Directory.Delete(root, true); } catch { } }": 1,
+        "try { if (File.Exists(temp)) File.Delete(temp); }": 1,
+        "using (FileStream file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Persistence/Guilds.cs": {
+      "classification": "business-store",
+      "owner": "Guilds/CharStore.Guild",
+      "target": "B5 公会主数据与成员关系，公会金库/资产由 B3 资产表承担但同属公会边界；消除写整份 store.json 的旁路。",
+      "lines": {
+        "File.Move(temp,_filePath,true);": 1,
+        "if(File.Exists(temp))File.Delete(temp);": 1,
+        "using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))": 1
+      }
+    },
+    "Server/DNFServer/Pvf/NativePvf100/NativePvf100/Client100Envelope.cs": {
+      "classification": "non-runtime-tool",
+      "owner": "NativePvf100 envelope 工具",
+      "target": "PVF/客户端封装工具的输入输出与只读/归档操作，非服务端在线玩家状态；不纳入 MySQL 业务表。",
+      "lines": {
+        "using FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);": 1,
+        "using FileStream fileStream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1048576);": 1,
+        "using FileStream fileStream2 = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1048576);": 1
+      }
+    },
+    "Server/DNFServer/Persistence/Storage/StorageB0DryRun.cs": {
+      "classification": "diagnostic-artifact",
+      "owner": "Persistence/Storage/StorageB0DryRun",
+      "target": "B0 全新空库干跑显式 --report 诊断报告；只写运维指定路径，不属于业务权威状态，不进入数据库。",
+      "lines": {
+        "await File.WriteAllTextAsync(reportPath,": 1,
+        "Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? \".\");": 1
+      }
+    },
+    "Server/DNFServer/Persistence/Storage/StorageT0Catalog.cs": {
+      "classification": "diagnostic-artifact",
+      "owner": "Persistence/Storage/StorageT0Catalog",
+      "target": "B0 反射叶字段显式 --output 导出文件；只供 T0 目录重建，不属于业务权威状态，不进入数据库。",
+      "lines": {
+        "await File.WriteAllTextAsync(output, json + Environment.NewLine, new UTF8Encoding(false)).ConfigureAwait(false);": 1
+      }
+    },
+    "Server/DNFServer/Pvf/PvfSupport/ClientPvfKeys.cs": {
+      "classification": "secret-tool",
+      "owner": "PvfSupport.ClientPvfKeys",
+      "target": "T5 密钥生成/导出工具，输出敏感材料；不落业务库、不入 Git/日志，运行边界按部署秘密管理。",
+      "lines": {
+        "File.WriteAllText(destination, JsonSerializer.Serialize(new": 1
+      }
+    },
+    "Server/DNFServer/Resources/QuestCatalog.cs": {
+      "classification": "embedded-test",
+      "owner": "QuestCatalog 内嵌自测",
+      "target": "无运行时持久化；临时目录只供自测，任务目录保持只读嵌入资源。",
+      "lines": {
+        "Directory.CreateDirectory(dir);": 2,
+        "finally { Directory.Delete(dir, true); }": 2
+      }
+    }
+  }
+}

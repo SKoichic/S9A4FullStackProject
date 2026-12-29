@@ -27,6 +27,16 @@
 
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="9.0.3" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Persistence\Storage\Migrations\*.sql"
+                      LogicalName="FreshRoot.MySqlMigrations.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\Tools\StorageAudit\t0-persistence-catalog.json"
+                      LogicalName="FreshRoot.T0.persistence-catalog.json" />
+    <EmbeddedResource Include="..\..\Tools\StorageAudit\g0-source-ledger.json"
+                      LogicalName="FreshRoot.G0.source-ledger.json" />
   </ItemGroup>
 
   <!-- 静态资源表统一从 Resources/ 加载，逻辑名保持 FreshRoot.<文件名> 与原版一致。 -->
