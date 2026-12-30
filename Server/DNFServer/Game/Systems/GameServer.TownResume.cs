@@ -22,11 +22,14 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
          PrivilegeOnly.TryGetValue((town,area),out region)) &&
         !region.Walkable.Any(b=>x>=b.X && x<=b.X+b.Width && y>=b.Y && y<=b.Y+b.Height);
 
+    internal bool ValidPublicPoint(int level) =>
+        Dir<=7 && X>0 && Y>0 && Regions.TryGetValue((Town,Area),out var rule) && level>=rule.Level &&
+        rule.Walkable.Any(b=>X>=b.X && X<=b.X+b.Width && Y>=b.Y && Y<=b.Y+b.Height);
+
     internal bool Allowed(CharRow row,int stage=0,IReadOnlyCollection<uint>? areaUnlocks=null)
     {
-        if(Dir>7 || X<=0 || Y<=0 || !Regions.TryGetValue((Town,Area),out var rule) ||
-           row.Level<rule.Level || !rule.Walkable.Any(b=>X>=b.X && X<=b.X+b.Width && Y>=b.Y && Y<=b.Y+b.Height))
-            return false;
+        if(!ValidPublicPoint(row.Level))return false;
+        var rule=Regions[(Town,Area)];
         return rule.Quest==0 || QuestCatalog.HasRoad(stage,Town,Area,rule.Quest) ||
             QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest) ||
             areaUnlocks?.Contains(rule.Quest)==true;

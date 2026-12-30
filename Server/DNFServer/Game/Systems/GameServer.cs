@@ -4361,6 +4361,11 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,31,Packets.Fail(20),"quest-accept31-requirements");
                 break;
             }
+			if (_storageRuntime != null && noti == StorageRuntime.EntryQuestId && !await AcceptMySqlEntryQuestAsync(s))
+			{
+				await SendAsync(stream, s, 1, 31, Packets.Fail(20), "mysql-entry-quest-not-saved");
+				break;
+			}
 			bool alreadyAccepted31 = s.AcceptedQuests.Contains(noti);
             var priorChalice=noti==5654 && !alreadyAccepted31 ? s.Selected : null;
 			if (!alreadyAccepted31) s.AcceptedQuests.Add(noti);
@@ -7901,7 +7906,6 @@ public sealed partial class GameServer
 		}
 	}
 }
-
 
 
 

@@ -54,6 +54,28 @@ internal static class MySqlB5Repository
 	internal const int MaxFriends = 50;
 	internal const int MaxGuildApplicationMessage = 255;
 
+	// The caller holds the character row. Joining a guild or binding a pair
+	// needs that same lock. Check both projections, even if one is incomplete.
+	internal static async Task CheckCharacterDeletionAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
+	{
+		using MySqlCommand command = unitOfWork.CreateCommand("""
+			SELECT EXISTS(SELECT 1 FROM s9_guild_members WHERE character_id = @id)
+			    OR EXISTS(SELECT 1 FROM s9_guilds WHERE leader_character_id = @id),
+			       EXISTS(SELECT 1 FROM s9_marriage_active_members WHERE character_id = @id)
+			    OR EXISTS(SELECT 1 FROM s9_marriage_records WHERE state <> 0
+			              AND (first_character_id = @id OR second_character_id = @id))
+			""");
+		command.Parameters.AddWithValue("@id", characterId);
+		using MySqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+		if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+			throw new MySqlStorageException("Cannot verify character relations.");
+		if (reader.GetBoolean(0))
+			throw new MySqlIdentityException("character_in_guild", "Leave the guild before deleting the character.");
+		if (reader.GetBoolean(1))
+			throw new MySqlIdentityException("character_marriage_active", "End the active relationship before deleting the character.");
+	}
+
 	public static async Task<MySqlGuildSnapshot> CreateGuildAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int leaderCharacterId, string name, string notice = "",
 		long? nowUnix = null, CancellationToken cancellationToken = default)
@@ -150,7 +172,13 @@ internal static class MySqlB5Repository
 			throw Error("guild_application_invalid", "Cannot approve your own application.");
 		long now = nowUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		await LockActiveAccountAsync(unitOfWork, approverAccountId, cancellationToken).ConfigureAwait(false);
+		// Lock both characters in ID order before the application: a concurrent
+		// delete holds its character while cascading to that same application.
+		if (applicantCharacterId < approverCharacterId)
+			await LockCharacterByIdAsync(unitOfWork, applicantCharacterId, cancellationToken).ConfigureAwait(false);
 		await LockCharacterAsync(unitOfWork, approverAccountId, approverCharacterId, cancellationToken).ConfigureAwait(false);
+		if (applicantCharacterId > approverCharacterId)
+			await LockCharacterByIdAsync(unitOfWork, applicantCharacterId, cancellationToken).ConfigureAwait(false);
 		MySqlGuildMember approver = await FindMembershipAsync(unitOfWork, approverCharacterId, cancellationToken).ConfigureAwait(false)
 			?? throw Error("guild_not_member", "Approver is not in a guild.");
 		if (approver.Grade is not ("master" or "officer"))
@@ -164,7 +192,6 @@ internal static class MySqlB5Repository
 			throw Error("guild_application_not_found", "Application does not exist for this guild.");
 		if (await FindMembershipAsync(unitOfWork, applicantCharacterId, cancellationToken).ConfigureAwait(false) != null)
 			throw Error("guild_already_joined", "Applicant already belongs to a guild.");
-		await LockCharacterByIdAsync(unitOfWork, applicantCharacterId, cancellationToken).ConfigureAwait(false);
 		long memberCount = await CountMembersAsync(unitOfWork, guild.GuildId, cancellationToken).ConfigureAwait(false);
 		if (memberCount >= guild.MemberCapacity)
 			throw Error("guild_full", "Guild member capacity is reached.");

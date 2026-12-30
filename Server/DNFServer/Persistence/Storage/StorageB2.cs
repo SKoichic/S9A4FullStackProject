@@ -380,6 +380,41 @@ internal static class MySqlB2Repository
 		return await LockStateAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
 	}
 
+	// Append only the confirmed acceptance. The legacy town view can also
+	// contain uncommitted quest steps; never replace the durable list with it.
+	internal static async Task<MySqlCharacterB2Snapshot> AcceptQuestAsync(
+		MySqlUnitOfWork unitOfWork, MySqlCharacterB2Snapshot expected, int questId, CancellationToken cancellationToken)
+	{
+		int id = expected.Character.CharacterId;
+		await LockActiveAccountAsync(unitOfWork, expected.Character.AccountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, expected.Character.AccountId, id, cancellationToken).ConfigureAwait(false);
+		var state = await LockStateAsync(unitOfWork, id, cancellationToken).ConfigureAwait(false);
+		if (state == null || state.Revision != expected.State.Revision)
+			throw Error("state_revision_conflict", "Character state revision does not match.");
+		if (questId <= 0 || expected.Quests.Any(q => q.QuestId == questId && q.QuestState == "completed"))
+			throw Error("quests_invalid", "Cannot accept this quest.");
+		var accepted = expected.Quests.Where(q => q.QuestState == "accepted").ToArray();
+		if (accepted.Any(q => q.QuestId == questId)) return expected;
+		int position = accepted.Select(q => q.Position).DefaultIfEmpty(-1).Max() + 1;
+		if (position >= MaxQuests) throw Error("quests_invalid", "Quest list is full.");
+		await unitOfWork.ExecuteAsync(
+			"INSERT INTO `s9_character_quests` (`character_id`, `quest_state`, `quest_id`, `position`) "
+			+ "VALUES (@id, 'accepted', @quest, @position)", parameters =>
+			{
+				parameters.AddWithValue("@id", id);
+				parameters.AddWithValue("@quest", questId);
+				parameters.AddWithValue("@position", position);
+			}, cancellationToken).ConfigureAwait(false);
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_character_state` SET `revision` = `revision` + 1, `updated_at_utc` = UTC_TIMESTAMP(6) "
+			+ "WHERE `character_id` = @id", p => p.AddWithValue("@id", id), cancellationToken).ConfigureAwait(false);
+		return expected with
+		{
+			State = await LockStateAsync(unitOfWork, id, cancellationToken).ConfigureAwait(false),
+			Quests = expected.Quests.Append(new MySqlCharacterQuest("accepted", questId, position)).ToArray()
+		};
+	}
+
 	public static async Task<MySqlCharacterStateData> SetQuestsAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int characterId, ulong expectedStateRevision,
 		IReadOnlyList<int> accepted, IReadOnlyList<int> completed, CancellationToken cancellationToken = default)

@@ -90,6 +90,7 @@ internal static class MySqlB4B5B6Commands
 				("b5-guild-friends-blocks-marriage", () => TestRelationsAsync(factory)),
 				("b6-fatigue-tutorial-adventure-counters-rewards", () => TestProgressAsync(factory)),
 				("select-exit-restart-readback-and-level100-mail", () => TestSelectFlowAsync(targetBuilder.ConnectionString)),
+				("exit-state-and-public-town-cas", () => TestExitConflictsAsync(targetBuilder.ConnectionString)),
 				("town-entry-burst-and-exit-view-cleanup", () => TestTownEntryBurstAsync(targetBuilder.ConnectionString))
 			};
 			foreach (var test in tests)
@@ -175,7 +176,7 @@ internal static class MySqlB4B5B6Commands
 		await CreateAccountAsync(lease, account);
 		MySqlCharacter character = await CreateCharacterFullAsync(lease, account, "MailHero", 0, 0, 1);
 		int id = character.CharacterId;
-		long now = 1_800_000_000;
+		long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
 		var draft = new MySqlMailDraft(null, "赛丽亚", "补给", "test mail", null,
 			new[] { new MySqlMailAttachmentDraft("item", 777, 2), new MySqlMailAttachmentDraft("gold", 0, 500),
 				new MySqlMailAttachmentDraft("cera", 0, 300) });
@@ -196,6 +197,8 @@ internal static class MySqlB4B5B6Commands
 		MySqlMail claimedItem = await RunUowAsync(lease, uow => MySqlMailRepository.ClaimAttachmentAsync(
 			uow, account, id, first.Mail.MailId, 0, "claim-1", now));
 		Assert(claimedItem.Attachments[0].Claimed && claimedItem.Revision == 2, "item attachment claim marks attachment and bumps mail");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterByNameAsync(
+			uow, account, character.Name)), "character_mail_pending");
 		MySqlCharacterAssetSnapshot assets = await MySqlB3Repository.LoadCharacterAssetsAsync(factory, account, id);
 		Assert(assets.Items.Count(i => i.ItemId == 777 && i.Quantity == 2) == 1, "item attachment is delivered into inventory once");
 		MySqlMail claimedReplay = await RunUowAsync(lease, uow => MySqlMailRepository.ClaimAttachmentAsync(
@@ -229,6 +232,8 @@ internal static class MySqlB4B5B6Commands
 			uow, account, id, "mail-expire", expiring, now));
 		await ExpectCodeAsync(async () => await RunUowAsync(lease, uow => MySqlMailRepository.ClaimAttachmentAsync(
 			uow, account, id, exp.Mail.MailId, 0, "claim-expired", now + 20)), "mail_expired");
+		Assert(await RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterIdentityAsync(uow, account, id)),
+			"expired attachments cannot permanently block character deletion");
 	}
 
 	private static async Task TestRelationsAsync(MySqlConnectionFactory factory)
@@ -256,6 +261,10 @@ internal static class MySqlB4B5B6Commands
 		MySqlGuildMember joined = await RunUowAsync(lease, uow => MySqlB5Repository.ApproveApplicationAsync(
 			uow, account, first.CharacterId, second.CharacterId, 1001));
 		Assert(joined.Grade == "member" && joined.GuildId == guild.Guild.GuildId, "approval writes membership");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterByNameAsync(
+			uow, account, first.Name)), "character_in_guild");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterIdentityAsync(
+			uow, account, second.CharacterId)), "character_in_guild");
 		await ExpectCodeAsync(async () => await RunUowAsync(lease, uow => MySqlB5Repository.ApplyGuildAsync(
 			uow, account, second.CharacterId, guild.Guild.GuildId, "again", 1002)), "guild_already_joined");
 		MySqlGuildMember officer = await RunUowAsync(lease, uow => MySqlB5Repository.SetGuildGradeAsync(
@@ -299,6 +308,8 @@ internal static class MySqlB4B5B6Commands
 		MySqlMarriageRecord bond = await RunUowAsync(lease, uow => MySqlB5Repository.BindMarriageAsync(
 			uow, account, first.CharacterId, second.CharacterId, 0, 3000));
 		Assert(bond.State == 1 && bond.RingLevel == 0, "marriage binds different-job level 30 characters on one account");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterIdentityAsync(
+			uow, account, first.CharacterId)), "character_marriage_active");
 		await ExpectCodeAsync(async () => await RunUowAsync(lease, uow => MySqlB5Repository.BindMarriageAsync(
 			uow, account, first.CharacterId, second.CharacterId, 0)), "marriage_already_paired");
 		await ExpectCodeAsync(async () => await RunUowAsync(lease, uow => MySqlB5Repository.UpdateMarriageStateAsync(
@@ -307,11 +318,15 @@ internal static class MySqlB4B5B6Commands
 			uow, account, bond.MarriageId, 1, 2, 1, 3001, null, null, 3001));
 		Assert(married.State == 2 && married.MarriedAtUnix == 3001 && married.Revision == 2,
 			"marriage state/ring update uses revision CAS");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterByNameAsync(
+			uow, account, second.Name)), "character_marriage_active");
 		await RunUowAsync(lease, async uow => { await MySqlB5Repository.SeparateMarriageAsync(uow, account, bond.MarriageId, 2, 3002); return true; });
 		Assert(await MySqlB5Repository.LoadMarriageAsync(factory, first.CharacterId) == null,
 			"separation clears active marriage membership");
 		MySqlSocialSnapshot afterSeparate = await MySqlB5Repository.LoadSocialSnapshotAsync(factory, account, first.CharacterId);
 		Assert(afterSeparate.Marriage == null, "separated character has no active marriage in snapshot");
+		Assert(await RunUowAsync(lease, uow => MySqlRosterRepository.DeleteCharacterByNameAsync(uow, account, first.Name))
+			== first.CharacterId, "former members can be deleted after leaving and separating");
 	}
 
 	private static async Task TestProgressAsync(MySqlConnectionFactory factory)
@@ -319,9 +334,9 @@ internal static class MySqlB4B5B6Commands
 		await using MySqlWriterLease lease = await AcquireLeaseAsync(factory, "b4b6.progress");
 		const string account = "b46-acc-prog";
 		await CreateAccountAsync(lease, account);
-		MySqlCharacter character = await CreateCharacterFullAsync(lease, account, "ProgressHero", 0, 0, 1);
-		int id = character.CharacterId;
 		DateTimeOffset day1 = new DateTimeOffset(2026, 12, 30, 10, 0, 0, TimeSpan.FromHours(8));
+		MySqlCharacter character = await CreateCharacterFullAsync(lease, account, "ProgressHero", 0, 0, 1, day1.UtcDateTime);
+		int id = character.CharacterId;
 		DateTimeOffset day1Early = new DateTimeOffset(2026, 12, 31, 5, 59, 0, TimeSpan.FromHours(8));
 		DateTimeOffset day2 = new DateTimeOffset(2026, 12, 31, 6, 1, 0, TimeSpan.FromHours(8));
 		MySqlCharacterFatigue initial = await RunUowAsync(lease, uow =>
@@ -404,8 +419,7 @@ internal static class MySqlB4B5B6Commands
 	{
 		string account = "b46-acc-flow-" + Guid.NewGuid().ToString("N").Substring(0, 8);
 		string other = "b46-acc-other-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-		DateTimeOffset day1 = new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.FromHours(8));
-		DateTimeOffset day2 = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.FromHours(8));
+		DateTimeOffset day2;
 		int characterId;
 		int otherCharacterId;
 		await using (StorageRuntime runtime = await OpenRuntimeAsync(connectionString, "b4b6.flow"))
@@ -413,24 +427,29 @@ internal static class MySqlB4B5B6Commands
 			Assert(await runtime.RegisterLocalAsync(account, "flow-password"), "flow account registers");
 			MySqlCharacter created = await runtime.CreateCharacterAsync(account, "FlowHero", 0, 0, 1);
 			characterId = created.CharacterId;
+			string createdDay = (await MySqlB6Repository.LoadFatigueAsync(runtime.Factory, account, characterId)).DayKey;
+			DateTimeOffset day1 = new(DateTime.ParseExact(createdDay, "yyyyMMdd", CultureInfo.InvariantCulture).AddHours(12),
+				TimeSpan.FromHours(8));
+			day2 = day1.AddDays(1);
 			await using (MySqlUnitOfWork uow = await runtime.Lease.BeginUnitOfWorkAsync())
 			{
 				await MySqlB2Repository.SetQuestsAsync(uow, account, characterId, 1, Array.Empty<int>(), new[] { 6404 });
 				await uow.CommitAsync();
 			}
-			MySqlCharacterStateData moved = await runtime.SaveCharacterExitAsync(account, characterId, 70, 0, 123, 456, 2, day1);
+			var initial = await MySqlB2Repository.LoadCharacterStateAsync(runtime.Factory, account, characterId);
+			MySqlCharacterStateData moved = await runtime.SaveCharacterExitAsync(initial, 70, 0, 123, 456, null);
 			Assert(moved.TownId == 70 && moved.AreaId == 0 && moved.PosX == 123 && moved.PosY == 456
-				&& moved.Revision == 3, "exit stores B2 state position and last_public_town document");
+				&& moved.Revision == 3, "exit stores B2 state position");
 			MySqlSessionSnapshot snapshot = await runtime.SelectCharacterAsync(account, characterId, day1);
 			Assert(snapshot.Character.CharacterId == characterId && snapshot.B2.State.TownId == 70
 				&& snapshot.B2.State.PosX == 123 && snapshot.B2.State.PosY == 456,
 				"select readback returns persisted position from B2");
-			Assert(snapshot.Fatigue.Fatigue == 156 && snapshot.Fatigue.DayKey == "20261230",
+			Assert(snapshot.Fatigue.Fatigue == 156 && snapshot.Fatigue.DayKey == createdDay,
 				"select readback includes B6 fatigue day balance");
 			Assert(snapshot.Duel.Grade == MySqlB6Repository.InitialDuelGrade
 				&& snapshot.Duel.WinPoint == MySqlB6Repository.InitialDuelWinPoint
 				&& snapshot.Duel.Wins == MySqlB6Repository.InitialDuelWins, "select readback includes duel record");
-			Assert(snapshot.AdventureGroup.LoginDays == 1 && snapshot.AdventureGroup.LastLoginDay == "20261230",
+			Assert(snapshot.AdventureGroup.LoginDays == 1 && snapshot.AdventureGroup.LastLoginDay == createdDay,
 				"select records account adventure login day once");
 			Assert(snapshot.B3.Items.Count(i => i.ItemId == 490014161 && i.Quantity == 2) == 1,
 				"select pays completed guide quest 6404 once");
@@ -443,7 +462,7 @@ internal static class MySqlB4B5B6Commands
 				await MySqlB6Repository.AdjustCounterAsync(uow, account, characterId, "daily-entry", "20261230", 1, 5);
 				await uow.CommitAsync();
 			}
-			MySqlCharacterStateData exited = await runtime.SaveCharacterExitAsync(account, characterId, 71, 1, 200, 300, 3, day1);
+			MySqlCharacterStateData exited = await runtime.SaveCharacterExitAsync(snapshot.B2, 71, 1, 200, 300, null);
 			Assert(exited.Revision == 4 && exited.TownId == 71, "second exit persists the updated town position");
 			MySqlCharacter maxChar = await runtime.CreateCharacterAsync(account, "MaxHero", 0, 1, 1);
 			await using (MySqlUnitOfWork uow = await runtime.Lease.BeginUnitOfWorkAsync())
@@ -464,16 +483,16 @@ internal static class MySqlB4B5B6Commands
 			Assert(restored.B2.State.TownId == 71 && restored.B2.State.AreaId == 1
 				&& restored.B2.State.PosX == 200 && restored.B2.State.PosY == 300,
 				"restart readback preserves exit position");
-			Assert(restored.Fatigue.Fatigue == 156 && restored.Fatigue.DayKey == "20261231"
+			Assert(restored.Fatigue.Fatigue == 156 && restored.Fatigue.DayKey == CharStore.FatigueDay(day2)
 				&& restored.Fatigue.Revision == 2, "restart select rolls fatigue to the new day once");
 			Assert(restored.Duel.Wins == 101 && restored.Duel.Revision == 2, "restart readback preserves duel record");
-			Assert(restored.AdventureGroup.LoginDays == 2 && restored.AdventureGroup.LastLoginDay == "20261231",
+			Assert(restored.AdventureGroup.LoginDays == 2 && restored.AdventureGroup.LastLoginDay == CharStore.FatigueDay(day2),
 				"restart select increments adventure login day once per day");
 			Assert(restored.B3.Items.Count(i => i.ItemId == 490014161 && i.Quantity == 2) == 1,
 				"restart select does not pay the guide quest reward again");
 			Assert(restored.Counters.Any(c => c.CounterKey == "daily-entry" && c.PeriodKey == "20261230" && c.Used == 1),
 				"restart readback preserves daily counters");
-			MySqlCharacterStateData exit = await restarted.SaveCharacterExitAsync(account, characterId, 38, 1, 450, 234, 5, day2);
+			MySqlCharacterStateData exit = await restarted.SaveCharacterExitAsync(restored.B2, 38, 1, 450, 234, null);
 			Assert(exit.TownId == 38 && exit.Revision == 5, "new runtime can exit the restored character");
 			MySqlCharacter maxCharacter = (await restarted.LoadRosterAsync(account)).Characters.Single(c => c.Name == "MaxHero");
 			MySqlSessionSnapshot maxSnapshot = await restarted.SelectCharacterAsync(account, maxCharacter.CharacterId, day2);
@@ -483,6 +502,38 @@ internal static class MySqlB4B5B6Commands
 			MySqlSessionSnapshot maxAgain = await restarted.SelectCharacterAsync(account, maxCharacter.CharacterId, day2);
 			Assert(maxAgain.Mailbox.Mails.Count == 1, "second select does not duplicate the level 100 mail");
 		}
+	}
+
+	private static async Task TestExitConflictsAsync(string connectionString)
+	{
+		const string account = "b46-exit-cas";
+		await using StorageRuntime runtime = await OpenRuntimeAsync(connectionString, "b4b6.exit-cas");
+		Assert(await runtime.RegisterLocalAsync(account, "exit-password"), "exit account created");
+		int id = (await runtime.CreateCharacterAsync(account, "ExitHero", 0, 0, 1)).CharacterId;
+		await RunUowAsync(runtime.Lease, uow => MySqlB2Repository.AddExperienceAsync(uow, account, id, 1,
+			CharStore.TotalExpForLevel(50)));
+		var selected = (await runtime.SelectCharacterAsync(account, id)).B2;
+		var street = new TownResume(17, 1, 1320, 190, 5);
+		await ExpectCodeAsync(() => runtime.SaveCharacterExitAsync(selected, 38, 1, 450, 234,
+			new TownResume(38, 1, 450, 234, 5)), "public_town_invalid");
+		await RunUowAsync(runtime.Lease, uow => MySqlB2Repository.SaveDocumentAsync(uow, account, id, TownResume.Key,
+			1, "{\"Future\":{\"v\":7}}", 0));
+		await ExpectCodeAsync(() => runtime.SaveCharacterExitAsync(selected, 17, 1, 1320, 190, street),
+			"document_revision_conflict");
+		var fresh = (await runtime.SelectCharacterAsync(account, id)).B2;
+		Assert(fresh.State == selected.State, "failed document CAS rolls the position back");
+		await runtime.SaveCharacterExitAsync(fresh, 17, 1, 1320, 190, street);
+		await ExpectCodeAsync(() => runtime.SaveCharacterExitAsync(fresh, 38, 1, 450, 234, null), "state_revision_conflict");
+		var saved = (await runtime.SelectCharacterAsync(account, id)).B2;
+		Assert(saved.State.TownId == 17 && saved.Documents[TownResume.Key].Revision == 2,
+			"late exit does not overwrite newer state");
+		await runtime.SaveCharacterExitAsync(saved, 38, 1, 450, 234, null);
+		var room = (await runtime.SelectCharacterAsync(account, id)).B2;
+		var doc = room.Documents[TownResume.Key];
+		using var json = System.Text.Json.JsonDocument.Parse(doc.BodyJson);
+		Assert(room.State.TownId == 38 && doc.Revision == 2 && json.RootElement.GetProperty("Town").GetInt32() == 17
+			&& json.RootElement.GetProperty("Future").GetProperty("v").GetInt32() == 7,
+			"room exit preserves the street and unknown document fields");
 	}
 
 	private static async Task<StorageRuntime> OpenRuntimeAsync(string connectionString, string scope)
@@ -517,14 +568,14 @@ internal static class MySqlB4B5B6Commands
 	}
 
 	private static async Task<MySqlCharacter> CreateCharacterFullAsync(
-		MySqlWriterLease lease, string account, string name, int job, int slot, int growType)
+		MySqlWriterLease lease, string account, string name, int job, int slot, int growType, DateTime? nowUtc = null)
 	{
 		await using MySqlUnitOfWork uow = await lease.BeginUnitOfWorkAsync().ConfigureAwait(false);
 		MySqlCharacter character = await MySqlRosterRepository.CreateCharacterAsync(uow, account, name, job, slot, growType)
 			.ConfigureAwait(false);
 		await MySqlB2Repository.InitializeCharacterAsync(uow, character).ConfigureAwait(false);
 		await MySqlB3Repository.InitializeCharacterAssetsAsync(uow, character).ConfigureAwait(false);
-		await MySqlB6Repository.InitializeCharacterProgressAsync(uow, character).ConfigureAwait(false);
+		await MySqlB6Repository.InitializeCharacterProgressAsync(uow, character, nowUtc).ConfigureAwait(false);
 		await uow.CommitAsync().ConfigureAwait(false);
 		return character;
 	}
@@ -603,8 +654,10 @@ internal static class MySqlB4B5B6Commands
 			.ConfigureAwait(false);
 		Assert(saved.B2.State.TownId == 38 && saved.B2.State.AreaId == 1 && saved.B2.State.PosX == 450
 			&& saved.B2.State.PosY == 234, "town entry exit saved the Seria room position");
-		Assert(saved.B2.Documents.ContainsKey(StorageRuntime.LastPublicTownDocumentKey),
-			"town entry exit saved the last_public_town document");
+		Assert(!saved.B2.Documents.ContainsKey(StorageRuntime.LastPublicTownDocumentKey),
+			"the login room must not create a public town document");
+		Assert(saved.B2.Quests.Count(q => q.QuestState == "accepted" && q.QuestId == 3145) == 1,
+			"entry quest survives roster return and view cleanup");
 		Console.WriteLine(LogPrefix + "town-entry " + summary);
 	}
 

@@ -1,6 +1,6 @@
 # MySQL B2/B3 余项、B4–B6 与选角退出回读契约
 
-> 状态：2026-12-30 完成迁移版本 6–9（新增 22 张表，共 48 张实建表）、B2/B3 余项（宠物实例、账号仓库双向转移）、B4 邮件与附件领取、B5 公会/好友/黑名单/婚姻基础关系、B6 疲劳/教程标记/冒险团登录日/计数器/奖励回执，以及 MySQL 模式 op4 选角事务、op7/C3 退出保存和重启回读。此后接入真实客户端入城所需的最小运行期桥接：选角时用 MySQL 快照构造进程内旧版角色视图，复用既有 `SelectBurst`/`TownBurst` 与城镇分派完成进城镇、接受引导任务和城镇心跳；名册补发 N1363 并支持 C1436/C1430 冒险团命名；服务端启动按配置初始化 `Data/Pvf/Script.pvf`。真实 MySQL 8.4 临时实例自测 `mysql-b4-b6-selftest` 6/6 通过（含名册 N1363/冒险团命名、入城突发帧与返回名册清理、退出位置与 `last_public_town` 落库），B0 9/9、B1 11/11、B2/B3 9/9 回归通过；`TestLocalLauncher.ps1` 通过。**边界**：入城后的玩法运行在进程内视图上，除退出/返回名册保存的 B2 位置与 `last_public_town` 文档外，任务/物品/等级/疲劳等本次会话内变更尚未回写 MySQL（B7/B8 再收口），不应视为已持久化；真实客户端画面与操作仍需用户验收；op135 改名、拍卖/交易/公会仓库存取/婚姻预约与婚礼/黑名单改名联动、B7/B8 未开放；默认模式仍为 `local-file`。见 [总计划](MySQLMigrationAndDualLauncherPlan.md) 与 [P0 对账](../P0/README.md)。
+> 迁移版本 6–9 新增 **17 张表**（1 + 2 + 8 + 6），目标库共 48 张实建表。显式 MySQL 复用入城包和城镇分派，临时视图不读写旧存档。入城后目前只接入引导任务 3145 的接取、退出位置和合法公共城镇的保存，**不代表全量玩法持久化**。默认模式仍为 `local-file`。见[总计划](MySQLMigrationAndDualLauncherPlan.md)与 [P0 对账](P0/README.md)。
 
 ## 1. 迁移（0006–0009，未改 0001–0005）
 
@@ -33,6 +33,11 @@
   - 引导任务 6404：已完成且无回执时发放 `490014161 ×2`；满包保持待补。满级邮件：Lv.100 选角时发送一次 `level100-highest`（6 格附件），重复选角不重发。
 - 创角事务：`StorageRuntime.CreateCharacterAsync` 在 B1/B2/B3 之后追加 B6 初始化（疲劳 156 与当日键、决斗履历 20/5000/100/0），失败整笔回滚。
 
+### 删除保护
+
+- B1 按名和按 ID 删除共用 `DeleteCharacterIdentityAsync`，先锁账号和角色并确认归属，再检查 B5 会长或会员、活跃婚姻记录或成员占用、B4 未删且未过期的待领附件。命中分别报 `character_in_guild`、`character_marriage_active`、`character_mail_pending`，不先动名字、排序或资产。加入公会审批按角色 ID 顺序先锁双方，再锁公会和申请。退会、分离及领取仍走各自命令，不由删角隐式代办。
+- 单角色视图被占用时 C6 拒绝；选中期间的建角、删角和排序不进入旧分派。C5 建角后若新角色已不在名册，拒绝而非返回线号 0。没有新增销号命令；有角色的账号仍受 `fk_s9_characters_account ON DELETE RESTRICT` 保护。未覆盖未来销号的多角色、跨账号资产、历史保留与审计策略。
+
 ## 3. 选角 / 退出 / 重启回读
 
 - `StorageRuntime.SelectCharacterAsync(account, characterId, now)`：
@@ -40,14 +45,13 @@
   2. 若角色 Lv.100，幂等投递满级邮件。
   3. 提交后按域仓储读取完整快照：B1 角色、B2 成长/位置/技能/任务/文档、B3 资产与宠物、B4 收件箱、B5 公会/好友/黑名单/婚姻、B6 疲劳/决斗/教程标记/冒险团/计数器。
   4. 失败时不发布会话；跨账号角色报 `character_not_found`。
-- `StorageRuntime.SaveCharacterExitAsync(account, characterId, town, area, x, y, dir)`：同一 UoW 更新 B2 `s9_character_state` 位置并写版本化文档 `last_public_town`（Town/Area/X/Y/Dir），供退出与重启回读。
-- 游戏会话（显式 MySQL）：op4 校验 `Authed`、`CharacterList`、未选中与当前 `wireIds` 线序号，调用选角事务并取得 `s9_character_documents.last_public_town`。随后在进程内构造单角色旧版视图（`CharStore.MySqlSessionView`，不读写 `store.json`，`SaveFile` 仅改内存视图），复用既有 `SelectBurstAsync`/`TownBurstAsync` 发送完整入城序列；`ACK4` 为 `221+9n` 字节（写入创建时间、角色 ID、已耗/上限疲劳、普通频道初始城镇 38 与权益行），入城起点与旧版一致为赛丽亚房间 38/1/450/234。入城期间除 op3/op7/op135 外的请求交既有城镇分派处理；op135 显式 `Fail(20)`。op7 返回名册、op3 退出和断线都会先把当前 B2 位置与 `last_public_town` 写入 MySQL，再清理内存视图并（op7）发送 `ACK7` 与 N2 名册。名册每次发送 N2 后附带 N1363（无冒险团名为空串以触发创建弹窗），C1436 只读校验名称、C1430 确认后写入 `s9_adventure_groups`；账号尚无冒险团行时确认会创建首行。
+- C4 校验认证、名册阶段与 `wireIds` 线号。先取得唯一视图使用权，忙时 `Fail(20)`，不产生登录日和奖励副作用。提交后核对选中角色仍与名册一致，再建立 `CharStore.MySqlSessionView`。复用 `SelectBurstAsync`/`TownBurstAsync`；ACK4 长度 `221+9n`，普通频道起点为赛丽亚房间 38/1/450/234。名册 N2 后发 N1363，C1436 预查、C1430 确认冒险团名。C135 仍拒绝。
+- C31/3145 沿用现有资格检查；通过后，`AcceptEntryQuestAsync` 在租约事务中按会话 B2 修订追加一条已接任务。提交后更新快照再发送成功通知；重复接取不增加修订。不会将临时视图的其他任务批量写回，未将涉及借物、阵营、宠物的其他接取套用此命令。
+- `SaveCharacterExitAsync` 使用选角或最近一次已提交命令返回的 B2 快照；按账号→角色→状态→文档顺序加锁，状态与文档各自 CAS。实际位置与 `last_public_town` 分开：只接受本角色经频道、阶段、等级、任务和可行走区校验的公共位置，登录房或副本坐标不能替代公共位置。仅合并变化的已知字段，保留未知字段，不降级覆盖未知版本。文档冲突整笔回滚。
+- C7 成功保存且名册仍可访问才发 ACK7、N2、N1363；领域冲突只发失败并保留原会话阶段。C3 领域冲突拒绝并释放视图；断线尽力保存并记录异常，提交结果未知不从连接清理重复执行。旧会话不能自动提升期望修订覆盖新状态。
 
 ## 4. 验证
 
-- 临时 MySQL 8.4.13.1（端口 33410，使用后已停止并清理）执行：
-  - `mysql-b4-b6-selftest`：6/6（B2/B3 余项、B4 邮件投递/领取幂等与过期、B5 公会/好友/黑名单/婚姻、B6 疲劳跨日/教程/冒险团/计数器/奖励与 6404、选角退出重启回读与满级邮件、名册冒险团 N1363/命名 + 完整入城突发帧 + 返回名册清理与位置落库）。
-  - 回归：`mysql-b0-selftest` 9/9、`mysql-b1-selftest` 11/11、`mysql-b2-b3-selftest` 9/9。
-  - 构建：服务端 Release 0 警告 0 错误。
-  - 静态：`audit_persistence.py`（32 文件/100 行/106 次写入）、`build_t0_catalog.py --check`（486/160）、`audit_p0.py`（101 调用/161 链接）、`audit_opcodes.py`（`MISSING 0`）通过。
-- 未验证/后续：真实客户端入城画面与操作验收；入城后各玩法变更回写 MySQL（当前仅退出位置与 `last_public_town` 持久化）；op135 改名（资格来源、扣费、保留名与 B5 联动）；账号仓库物品在角色删除/转移的 B8 收口；公会仓库存取、公会等级/排名、婚姻预约/婚礼/礼金、拍卖与玩家交易、宠物序列协议、B7 运营/GM；旧 `local-file` 仍为默认。
+- Windows 上先按仓库约定编译 Release，再用 PowerShell 7.6+ 在根目录执行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestMySqlStorage.ps1 -MySqlRoot <MySQL 8.4 发行目录>`。[回归脚本](../../Tools/BuildScripts/TestMySqlStorage.ps1)只使用自建临时数据目录和随机回环端口，核对实例目录后依次执行目录检查和 B0–B6 真库自测，不连接现有业务库。
+- B4–B6 包括删角保护、忙时拒绝、引导接取与重选、旧修订 C7/C3 拒绝、公共位置文档冲突回滚、重建运行期及奖励幂等。内存流构包验证不替代用户真实客户端验收。
+- 待补：引导完成或放弃与经验、背包、奖励的同事务处理；其余任务、装备、疲劳等玩法写回；C135 资格与关系更新；拍卖、交易、公会仓库与排名、婚礼、宠物协议、B7/B8。B8 前不开放 GM 业务。

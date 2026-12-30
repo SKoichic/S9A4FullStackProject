@@ -10,10 +10,8 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// B1 run entrypoint. A normal game session only reaches this loop when the
-// process opened Storage.Mode=mysql. It owns login binding and the character
-// roster; selecting a character is explicitly unavailable until the gameplay
-// state ordering batches (B2-B8) exist. No branch here writes local-file data.
+// Explicit MySQL login, roster and town view. The legacy packet builders
+// consume a temporary projection; only migrated commands are durable.
 public sealed partial class GameServer
 {
 	// Only one selected character can own the in-memory legacy packet view at a time.
@@ -92,7 +90,7 @@ public sealed partial class GameServer
 				byte[] frame = await Wire.ReadClientFrameBufferedAsync(stream, header, cancellationToken);
 				(byte cls, ushort op, ushort sequence, byte[] body) = Wire.DecodeClient(frame);
 				_ = sequence;
-				_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-") + " mode=mysql");
+				_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " mode=mysql");
 				if (session.MySqlSession != null)
 				{
 					// A selected MySQL character uses the existing gameplay packet
@@ -101,18 +99,21 @@ public sealed partial class GameServer
 					switch (op)
 					{
 					case 3:
-						await PersistMySqlExitAndEndViewAsync(session, runtime, cancellationToken).ConfigureAwait(false);
-						await SendMySqlAsync(stream, session, 1, 3, new byte[] { 1, 0, 0, 0, 0 }, "mysql-exit", cancellationToken);
+						if (await TryEndMySqlTownAsync(stream, session, runtime, 3, cancellationToken).ConfigureAwait(false))
+							await SendMySqlAsync(stream, session, 1, 3, new byte[] { 1, 0, 0, 0, 0 }, "mysql-exit", cancellationToken);
 						return;
 					case 4:
-						await SendMySqlAsync(stream, session, 1, 4, Packets.Fail(20), "mysql-select-already-selected", cancellationToken);
+					case 5:
+					case 6:
+					case 295:
+						await SendMySqlAsync(stream, session, 1, op, Packets.Fail(20), "mysql-roster-already-selected", cancellationToken);
 						break;
 					case 7:
 						await HandleMySqlReturnRosterAsync(stream, session, runtime, wireIds, cancellationToken);
 						break;
 					case 135:
 						await SendMySqlAsync(stream, session, 1, 135, Packets.Fail(20), "mysql-rename-unavailable", cancellationToken);
-						_log.Write("DIAG mysql-rename-unavailable account=" + (session.Account ?? "-"));
+						_log.Write("DIAG mysql-rename-unavailable");
 						break;
 					default:
 						if (op == 16) SyncDungeonLog(session, entering: true);
@@ -186,10 +187,10 @@ public sealed partial class GameServer
 					break;
 				case 135:
 					await SendMySqlAsync(stream, session, 1, 135, Packets.Fail(20), "mysql-rename-unavailable", cancellationToken);
-					_log.Write("DIAG mysql-rename-unavailable account=" + (session.Account ?? "-"));
+					_log.Write("DIAG mysql-rename-unavailable");
 					break;
 				default:
-					_log.Write("DIAG mysql-operation-unavailable op=" + op + " account=" + (session.Account ?? "-"));
+					_log.Write("DIAG mysql-operation-unavailable op=" + op);
 					if (cls == 1)
 						await SendMySqlAsync(stream, session, 1, op, Packets.Fail(20), "mysql-operation-unavailable", cancellationToken);
 					break;
@@ -201,53 +202,90 @@ public sealed partial class GameServer
 		}
 		catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
 		{
-			_log.Write("game session closed " + remote + " account=" + (session.Account ?? "-") + " " + ex.Message);
+			_log.Write("DIAG mysql-session-closed " + ex.GetType().Name);
 		}
 		catch (InvalidDataException ex)
 		{
-			_log.Write("DIAG mysql-session-invalid account=" + (session.Account ?? "-") + " " + ex.Message);
+			_log.Write("DIAG mysql-session-invalid " + ex.GetType().Name);
 		}
 		catch (MySqlIdentityException ex)
 		{
-			_log.Write("DIAG mysql-session-rejected account=" + (session.Account ?? "-") + " code=" + ex.Code);
+			_log.Write("DIAG mysql-session-rejected code=" + ex.Code);
 		}
 		catch (Exception ex)
 		{
-			_log.Write("DIAG mysql-session-error account=" + (session.Account ?? "-") + " " + ex.GetType().Name + " " + ex.Message);
+			_log.Write("DIAG mysql-session-error " + ex.GetType().Name);
 		}
 		finally
 		{
 			if (session.MySqlSession != null)
 			{
 				try { await SaveMySqlExitAsync(session, runtime, CancellationToken.None).ConfigureAwait(false); }
-				catch (Exception ex) { _log.Write("DIAG mysql-exit-save-failed account=" + (session.Account ?? "-") + " " + ex.GetType().Name); }
+				catch (Exception ex) { _log.Write("DIAG mysql-disconnect-save-failed " + ex.GetType().Name); }
 				EndMySqlTownView(session);
 			}
 			session.Stream = null;
 		}
 	}
 
-	private async Task SaveMySqlExitAsync(GameSession session, StorageRuntime runtime, CancellationToken cancellationToken)
+	// C31 has already passed the existing eligibility checks. Only 3145 has
+	// been verified here; item loans, faction choices and pet binding need more domains.
+	private async Task<bool> AcceptMySqlEntryQuestAsync(GameSession session)
 	{
-		if (session.MySqlSession == null || string.IsNullOrEmpty(session.Account)) return;
+		if (session.MySqlSession is not {} selected || session.Selected?.Id != selected.Character.CharacterId
+			|| session.Account != selected.Character.AccountId || _storageRuntime == null) return false;
 		try
 		{
-			string? lastPublicTown = _store.MySqlViewLastPublicTownJson();
-			await runtime.SaveCharacterExitAsync(session.Account!, session.MySqlSelectedCharacterId,
-				session.Town, session.Area, session.X, session.Y, session.Dir, DateTimeOffset.UtcNow,
-				cancellationToken, lastPublicTown).ConfigureAwait(false);
+			session.MySqlSession = await _storageRuntime.AcceptEntryQuestAsync(selected).ConfigureAwait(false);
+			return true;
 		}
-		catch (Exception ex) when (ex is MySqlStorageException or ArgumentOutOfRangeException or InvalidOperationException or OperationCanceledException)
+		catch (MySqlDomainException ex)
 		{
-			_log.Write("DIAG mysql-exit-save-failed account=" + session.Account + " code=" + ex.GetType().Name + " " + ex.Message);
+			_log.Write("DIAG mysql-entry-quest-rejected code=" + ex.Code);
+			return false;
 		}
 	}
 
-	private async Task PersistMySqlExitAndEndViewAsync(GameSession session, StorageRuntime runtime, CancellationToken cancellationToken)
+	private async Task SaveMySqlExitAsync(GameSession session, StorageRuntime runtime, CancellationToken cancellationToken)
 	{
-		if (session.MySqlSession == null) return;
-		await SaveMySqlExitAsync(session, runtime, cancellationToken).ConfigureAwait(false);
-		EndMySqlTownView(session);
+		if (session.MySqlSession is not {} snapshot || session.Selected is not {} row
+			|| row.Id != snapshot.Character.CharacterId || row.Id != session.MySqlSelectedCharacterId
+			|| row.AccountId != snapshot.Character.AccountId || session.Account != row.AccountId)
+			throw new MySqlDomainException("exit_session_invalid", "The selected character does not match the session.");
+		TownResume? confirmed = null;
+		if (CanUseTownResume(session, session.Town))
+		{
+			int stage = AccelerationRoadStage(session, row);
+			var current = new TownResume(session.Town, session.Area, session.X, session.Y, session.Dir);
+			if (session.Phase == "Town" && current.Allowed(row, stage)) confirmed = current;
+			else if (TownResume.Read(row) is {} last && CanUseTownResume(session, last.Town) && last.Allowed(row, stage))
+				confirmed = last;
+		}
+		await runtime.SaveCharacterExitAsync(snapshot.B2, session.Town, session.Area, session.X, session.Y,
+			confirmed, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<bool> TryEndMySqlTownAsync(Stream stream, GameSession session, StorageRuntime runtime,
+		ushort op, CancellationToken cancellationToken)
+	{
+		bool retain = false;
+		try
+		{
+			await SaveMySqlExitAsync(session, runtime, cancellationToken).ConfigureAwait(false);
+			return true;
+		}
+		catch (MySqlDomainException ex)
+		{
+			_log.Write("DIAG mysql-exit-rejected op=" + op + " code=" + ex.Code);
+			await SendMySqlAsync(stream, session, 1, op, Packets.Fail(20), "mysql-exit-rejected", cancellationToken);
+			retain = op == 7;
+			return false;
+		}
+		finally
+		{
+			// Never retry an uncertain commit from the connection's disconnect handler.
+			if (!retain) EndMySqlTownView(session);
+		}
 	}
 
 	private void EndMySqlTownView(GameSession session)
@@ -306,7 +344,7 @@ public sealed partial class GameServer
 			return;
 		}
 		session.AdventureGroup = name;
-		_log.Write("DIAG mysql-adventure-registered account=" + session.Account + " name=" + name);
+		_log.Write("DIAG mysql-adventure-registered");
 		await SendMySqlAsync(stream, session, 1, op, Packets.Ack(body[..(size + 4)]), "mysql-adventure-echo1430", cancellationToken);
 	}
 
@@ -440,8 +478,7 @@ public sealed partial class GameServer
 		}
 		MySqlRosterSnapshot? after = await LoadAccessibleMySqlRosterAsync(session, runtime, cancellationToken);
 		int createdIndex = after == null ? -1 : after.DisplayCharacters
-			.Select((character, index) => (character, index))
-			.FirstOrDefault(x => x.character.CharacterId == created.CharacterId).index;
+			.Select(character => character.CharacterId).ToList().IndexOf(created.CharacterId);
 		if (after == null || createdIndex < 0)
 		{
 			await SendMySqlAsync(stream, session, 1, 5, Packets.Fail(1), "mysql-create-roster-missing", cancellationToken);
@@ -464,16 +501,18 @@ public sealed partial class GameServer
 			await SendMySqlAsync(stream, session, 1, 6, Packets.Fail(1), "mysql-delete-unauth", cancellationToken);
 			return;
 		}
-		int offset = 0;
-		Wire.ReadU16(body, ref offset);
+		int offset = 2;
 		uint nameLength = body.Length >= offset + 4 ? Wire.ReadU32(body, ref offset) : 0;
 		string name = nameLength > 0 && nameLength <= int.MaxValue && nameLength <= (uint)(body.Length - offset)
 			? Encoding.GetEncoding(54936).GetString(body, offset, (int)nameLength) : "";
 		int? deletedId = null;
 		try
 		{
-			if (!string.IsNullOrEmpty(name))
-				deletedId = await runtime.DeleteCharacterAsync(session.Account, name, cancellationToken);
+			if (!string.IsNullOrEmpty(name) && await _mySqlTownGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+			{
+				try { deletedId = await runtime.DeleteCharacterAsync(session.Account, name, cancellationToken); }
+				finally { _mySqlTownGate.Release(); }
+			}
 		}
 		catch (MySqlIdentityException ex)
 		{
@@ -534,18 +573,7 @@ public sealed partial class GameServer
 			return;
 		}
 		int characterId = wireIds[index];
-		MySqlSessionSnapshot snapshot;
-		try
-		{
-			snapshot = await runtime.SelectCharacterAsync(session.Account, characterId, DateTimeOffset.UtcNow,
-				cancellationToken).ConfigureAwait(false);
-		}
-		catch (MySqlDomainException ex)
-		{
-			_log.Write("DIAG mysql-select-rejected character=" + characterId + " code=" + ex.Code);
-			await SendMySqlAsync(stream, session, 1, 4, Packets.Fail(20), "mysql-select-rejected", cancellationToken);
-			return;
-		}
+		// Reserve the single view before login-day/reward side effects, not after.
 		if (!await _mySqlTownGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
 		{
 			_log.Write("DIAG mysql-select-busy character=" + characterId);
@@ -554,6 +582,8 @@ public sealed partial class GameServer
 		}
 		try
 		{
+			MySqlSessionSnapshot snapshot = await runtime.SelectCharacterAsync(session.Account, characterId,
+				DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
 			MySqlRosterSnapshot roster = await runtime.LoadRosterAsync(session.Account!, cancellationToken).ConfigureAwait(false);
 			MySqlAccountAssetSnapshot assets = await runtime.LoadAccountAssetsAsync(session.Account!, cancellationToken)
 				.ConfigureAwait(false);
@@ -588,16 +618,16 @@ public sealed partial class GameServer
 			_log.Write("DIAG mysql-select-committed character=" + characterId + " name=" + snapshot.Character.Name
 				+ " town=" + session.Town + "/" + session.Area + " xy=" + session.X + "," + session.Y);
 		}
+		catch (MySqlDomainException ex) when (session.MySqlSession == null)
+		{
+			_mySqlTownGate.Release();
+			_log.Write("DIAG mysql-select-rejected character=" + characterId + " code=" + ex.Code);
+			await SendMySqlAsync(stream, session, 1, 4, Packets.Fail(20), "mysql-select-rejected", cancellationToken);
+		}
 		catch
 		{
-			if (session.MySqlSession != null)
-				EndMySqlTownView(session);
-			else
-			{
-				_store.EndMySqlSessionView();
-				try { _mySqlTownGate.Release(); }
-				catch (SemaphoreFullException) { }
-			}
+			if (session.MySqlSession != null) EndMySqlTownView(session);
+			else _mySqlTownGate.Release();
 			throw;
 		}
 	}
@@ -611,11 +641,18 @@ public sealed partial class GameServer
 				"mysql-return-invalid", cancellationToken);
 			return;
 		}
-		await PersistMySqlExitAndEndViewAsync(session, runtime, cancellationToken).ConfigureAwait(false);
+		if (!await TryEndMySqlTownAsync(stream, session, runtime, 7, cancellationToken).ConfigureAwait(false)) return;
 		session.Phase = "CharacterList";
-		await SendMySqlAsync(stream, session, 1, 7, Packets.AckU32(0), "mysql-return-ack7", cancellationToken);
-		if (await SendMySqlRosterAsync(stream, session, runtime, wireIds, cancellationToken) == null)
+		var roster = await LoadAccessibleMySqlRosterAsync(session, runtime, cancellationToken);
+		if (roster == null)
+		{
+			session.Authed = false;
+			wireIds.Clear();
 			await SendMySqlAsync(stream, session, 1, 7, Packets.Fail(1), "mysql-return-roster-denied", cancellationToken);
+			return;
+		}
+		await SendMySqlAsync(stream, session, 1, 7, Packets.AckU32(0), "mysql-return-ack7", cancellationToken);
+		await SendMySqlSnapshotAsync(stream, session, roster, runtime, wireIds, cancellationToken);
 	}
 
 	private void HandleMySqlMovement(GameSession session, ushort op, byte[] body)
@@ -705,6 +742,17 @@ public sealed partial class GameServer
 		await SendMySqlRosterAsync(stream, session, runtime, ids, cancellationToken).ConfigureAwait(false);
 		int index = ids.IndexOf(characterId);
 		if (index < 0) throw new InvalidOperationException("selftest character is missing from its roster");
+		using var rejected = new MemoryStream();
+		await _mySqlTownGate.WaitAsync(cancellationToken);
+		try
+		{
+			ushort seq = session.Seq;
+			await HandleMySqlSelectAsync(rejected, session, runtime, BitConverter.GetBytes((ushort)index), ids, cancellationToken);
+			if (!rejected.ToArray().SequenceEqual(Wire.EncodeServer(1, 4, seq, Packets.Fail(20)))
+				|| await MySqlB6Repository.LoadAdventureGroupAsync(runtime.Factory, account, cancellationToken) != null)
+				throw new InvalidOperationException("busy select must reject before recording the first login day");
+		}
+		finally { _mySqlTownGate.Release(); }
 		byte[] groupName = Encoding.GetEncoding(54936).GetBytes("TestGroup");
 		byte[] nameBody = new byte[4 + groupName.Length];
 		BinaryPrimitives.WriteInt32LittleEndian(nameBody, groupName.Length);
@@ -727,7 +775,14 @@ public sealed partial class GameServer
 			await SyncTownPresenceAsync(session, op, body).ConfigureAwait(false);
 			await CompleteInitialTownAppearanceAsync(stream, session, op, body).ConfigureAwait(false);
 		}
+		var beforeQuest = session.MySqlSession;
 		await Frame(31, new byte[] { 0x1F, 0x00, 0x49, 0x0C }).ConfigureAwait(false);
+		var afterQuest = await MySqlB2Repository.LoadCharacterStateAsync(runtime.Factory, account, characterId, cancellationToken);
+		if (afterQuest.Quests.Count(q => q.QuestState == "accepted" && q.QuestId == 3145) != 1
+			|| afterQuest.State.Revision != beforeQuest.B2.State.Revision + 1 || session.MySqlSession.B2.State != afterQuest.State)
+			throw new InvalidOperationException("entry quest was not committed before leaving town");
+		var replay = await runtime.AcceptEntryQuestAsync(session.MySqlSession, cancellationToken);
+		if (replay.B2.State != afterQuest.State) throw new InvalidOperationException("quest replay changed the revision");
 		await Frame(143, new byte[] { 0x00, 0x24, 0x00, 0x00, 0x00, 0x01 }).ConfigureAwait(false);
 		await Frame(1256, new byte[] { 0x25, 0, 0, 0, 0, 0, 0, 0, 0xA8, 0xDC, 0x14, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0 })
 			.ConfigureAwait(false);
@@ -735,9 +790,33 @@ public sealed partial class GameServer
 		await Frame(140, new byte[] { 0, 0, 0, 0 }).ConfigureAwait(false);
 		await Frame(120, Array.Empty<byte>()).ConfigureAwait(false);
 		long townBytes = stream.Length;
+		string beforeReturn = session.Phase;
+		var selected = session.MySqlSession;
+		session.MySqlSession = beforeQuest;
+		rejected.SetLength(0);
+		ushort returnSeq = session.Seq;
+		await HandleMySqlReturnRosterAsync(rejected, session, runtime, ids, cancellationToken).ConfigureAwait(false);
+		if (!rejected.ToArray().SequenceEqual(Wire.EncodeServer(1, 7, returnSeq, Packets.Fail(20)))
+			|| session.Phase != beforeReturn || !_store.MySqlViewActive || session.Selected?.Id != characterId)
+			throw new InvalidOperationException("failed exit must not acknowledge success or release the view");
+		session.MySqlSession = selected;
 		await HandleMySqlReturnRosterAsync(stream, session, runtime, ids, cancellationToken).ConfigureAwait(false);
 		if (session.MySqlSession != null || session.Selected != null || session.Phase != "CharacterList" || _store.MySqlViewActive)
 			throw new InvalidOperationException("selftest roster return left the MySQL town view active");
+		// A new connection must build its quest list from MySQL, not from the released view.
+		using var reconnect = new MemoryStream();
+		var next = new GameSession { Account = account, Authed = true, Peer = 2, Stream = reconnect };
+		await SendMySqlRosterAsync(reconnect, next, runtime, ids, cancellationToken);
+		await HandleMySqlSelectAsync(reconnect, next, runtime, BitConverter.GetBytes(checked((ushort)ids.IndexOf(characterId))),
+			ids, cancellationToken);
+		if (next.MySqlSession == null || next.AcceptedQuests.Count(q => q == 3145) != 1)
+			throw new InvalidOperationException("reselect did not restore the accepted entry quest");
+		next.MySqlSession = beforeQuest;
+		ushort exitSeq = next.Seq;
+		rejected.SetLength(0);
+		if (await TryEndMySqlTownAsync(rejected, next, runtime, 3, cancellationToken) || _store.MySqlViewActive
+			|| next.MySqlSession != null || !rejected.ToArray().SequenceEqual(Wire.EncodeServer(1, 3, exitSeq, Packets.Fail(20))))
+			throw new InvalidOperationException("failed C3 must reject and release the town view");
 		return "selectBytes=" + selectBytes + " townBytes=" + townBytes + " totalBytes=" + stream.Length;
 	}
 

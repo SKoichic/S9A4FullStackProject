@@ -43,8 +43,8 @@ public sealed partial class CharStore
                 if (seen.Add(character.CharacterId)) ordered.Add(character);
             foreach (MySqlCharacter character in roster.Characters)
                 if (seen.Add(character.CharacterId)) ordered.Add(character);
-            if (!seen.Contains(snapshot.Character.CharacterId))
-                ordered.Insert(0, snapshot.Character);
+            if (snapshot.Character.AccountId != account || !roster.Characters.Contains(snapshot.Character))
+                throw new MySqlDomainException("character_snapshot_stale", "The selected character changed during entry.");
 
             CharRow? selectedRow = null;
             foreach (MySqlCharacter character in ordered)
@@ -92,28 +92,6 @@ public sealed partial class CharStore
             _savePending = false;
             _saveScheduled = false;
             _activitySwitches = null;
-        }
-    }
-
-    internal string? MySqlViewLastPublicTownJson()
-    {
-        lock (_gate)
-        {
-            if (!_mySqlViewActive) return null;
-            foreach (CharRow row in _file.Characters)
-            {
-                try
-                {
-                    if (JsonNode.Parse(row.StateJson) is JsonObject root &&
-                        root["last_public_town"] is JsonObject last)
-                        return last.ToJsonString();
-                }
-                catch
-                {
-                    return null;
-                }
-            }
-            return null;
         }
     }
 
@@ -204,7 +182,7 @@ public sealed partial class CharStore
         root["avatar_expansion_stage"] = snapshot.B3.Containers.AvatarExpansionStage;
         root["personal_cargo_expansion_stage"] = snapshot.B3.Containers.PersonalCargoExpansionStage;
 
-        if (snapshot.B2.Documents.TryGetValue(StorageRuntime.LastPublicTownDocumentKey, out var town) && town != null)
+        if (snapshot.B2.Documents.TryGetValue(StorageRuntime.LastPublicTownDocumentKey, out var town) && town?.FormatVersion == 1)
         {
             try
             {

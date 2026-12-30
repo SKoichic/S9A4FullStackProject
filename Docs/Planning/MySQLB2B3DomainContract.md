@@ -1,6 +1,6 @@
 # MySQL B2/B3 第一批：角色成长状态与钱包资产契约
 
-> 状态：2026-12-30 完成 B2/B3 第一批 MySQL 存储与创角事务接入；B2/B3 余项（宠物实例与账号仓库双向转移，迁移版本 6）及 B4–B6/选角退出回读见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。本批为迁移版本 4、5（31 张实建表，真实 MySQL 8.4 自测 9/9）。后续迁移 6–9 将总数扩至 48 张表，并已接入 B2/B3 余项、B4–B6 与 MySQL op4 选角/退出；当前边界与 op135 仍拒绝的状态见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。默认服务端模式仍是 `local-file`。总计划与字段依据见 [迁移计划](MySQLMigrationAndDualLauncherPlan.md) 与 [P0 对账](../P0/README.md)。
+> 状态：2026-12-30 完成 B2/B3 第一批 MySQL 存储与创角事务接入；B2/B3 余项（宠物实例与账号仓库双向转移，迁移版本 6）及 B4–B6/选角退出回读见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。本批为迁移版本 4、5（31 张实建表，真实 MySQL 8.4 自测 9/9）。后续迁移 6–9 将总数扩至 48 张表，并已接入 B2/B3 余项、B4–B6 与 MySQL op4 选角/退出；当前边界与 op135 仍拒绝的状态见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。默认服务端模式仍是 `local-file`。总计划与字段依据见 [迁移计划](MySQLMigrationAndDualLauncherPlan.md) 与 [P0 对账](P0/README.md)。
 
 ## 1. 范围
 

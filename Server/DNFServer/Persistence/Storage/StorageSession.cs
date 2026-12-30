@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using MySqlConnector;
@@ -30,7 +29,18 @@ internal sealed record MySqlSessionSnapshot(
 // publishes a session.
 internal sealed partial class StorageRuntime
 {
-	internal const string LastPublicTownDocumentKey = "last_public_town";
+	internal const string LastPublicTownDocumentKey = TownResume.Key;
+	internal const int EntryQuestId = 3145;
+
+	public async Task<MySqlSessionSnapshot> AcceptEntryQuestAsync(
+		MySqlSessionSnapshot selected, CancellationToken cancellationToken = default)
+	{
+		await using var uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		var next = await MySqlB2Repository.AcceptQuestAsync(uow, selected.B2, EntryQuestId, cancellationToken)
+			.ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return selected with { B2 = next };
+	}
 
 	public async Task<MySqlSessionSnapshot> SelectCharacterAsync(
 		string account, int characterId, DateTimeOffset? now = null, CancellationToken cancellationToken = default)
@@ -65,50 +75,41 @@ internal sealed partial class StorageRuntime
 		return await LoadSessionSnapshotAsync(account, characterId, at, cancellationToken).ConfigureAwait(false);
 	}
 
+	// Compare against the state actually selected, not the latest revisions
+	// re-read at disconnect. A room/instance is never a public resume point.
 	public async Task<MySqlCharacterStateData> SaveCharacterExitAsync(
-		string account, int characterId, uint townId, uint areaId, int x, int y, byte dir,
-		DateTimeOffset? now = null, CancellationToken cancellationToken = default, string? lastPublicTownJson = null)
+		MySqlCharacterB2Snapshot expected, uint townId, uint areaId, int x, int y,
+		TownResume? confirmedPublicTown, CancellationToken cancellationToken = default)
 	{
-		if (characterId < 1 || characterId > MySqlIdentityRules.MaxCharacterId)
-			throw new ArgumentOutOfRangeException(nameof(characterId));
-		if (townId > int.MaxValue || areaId > int.MaxValue)
-			throw new ArgumentOutOfRangeException(nameof(townId));
-		if (x < short.MinValue || x > short.MaxValue || y < short.MinValue || y > short.MaxValue)
-			throw new ArgumentOutOfRangeException(nameof(x));
-		_ = now;
+		string account = expected.Character.AccountId;
+		int characterId = expected.Character.CharacterId;
+		if (expected.State.CharacterId != characterId || x is < 0 or > short.MaxValue || y is < 0 or > short.MaxValue)
+			throw new MySqlDomainException("position_invalid", "Invalid character exit position.");
 		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
-		ulong stateRevision = await LockCharacterStateRevisionAsync(uow, characterId, cancellationToken).ConfigureAwait(false);
 		MySqlCharacterStateData saved = await MySqlB2Repository.SavePositionAsync(
-			uow, account, characterId, stateRevision, townId, areaId, x, y, cancellationToken).ConfigureAwait(false);
-		ulong documentRevision = await LockDocumentRevisionAsync(uow, characterId, LastPublicTownDocumentKey, cancellationToken)
-			.ConfigureAwait(false);
-		string body = lastPublicTownJson;
-		if (body == null)
+			uow, account, characterId, expected.State.Revision, townId, areaId, x, y, cancellationToken).ConfigureAwait(false);
+		if (confirmedPublicTown is {} town)
 		{
-			body = "{\"Town\":" + townId.ToString(CultureInfo.InvariantCulture)
-				+ ",\"Area\":" + areaId.ToString(CultureInfo.InvariantCulture)
-				+ ",\"X\":" + x.ToString(CultureInfo.InvariantCulture)
-				+ ",\"Y\":" + y.ToString(CultureInfo.InvariantCulture)
-				+ ",\"Dir\":" + dir.ToString(CultureInfo.InvariantCulture) + "}";
-		}
-		else
-		{
-			try
+			if (!town.ValidPublicPoint(expected.Character.Level))
+				throw new MySqlDomainException("public_town_invalid", "Not a valid public resume point.");
+			expected.Documents.TryGetValue(LastPublicTownDocumentKey, out var previous);
+			if (previous != null && previous.FormatVersion != 1)
+				throw new MySqlDomainException("document_version_unsupported", "Unknown town document version.");
+			JsonObject body = previous == null ? new JsonObject() : JsonNode.Parse(previous.BodyJson) as JsonObject
+				?? throw new MySqlDomainException("document_invalid", "Invalid town document.");
+			// Only replace known fields. Future extensions are not owned by the town view.
+			var fields = JsonSerializer.SerializeToNode(town)!.AsObject();
+			bool changed = false;
+			foreach (var field in fields)
 			{
-				using JsonDocument parsed = JsonDocument.Parse(body);
-				if (parsed.RootElement.ValueKind != JsonValueKind.Object)
-					throw new FormatException("last_public_town must be a JSON object.");
-				int bytes = Encoding.UTF8.GetByteCount(body);
-				if (bytes == 0 || bytes > MySqlB2Repository.MaxDocumentBytes)
-					throw new FormatException("last_public_town document is too large.");
+				if (JsonNode.DeepEquals(body[field.Key], field.Value)) continue;
+				body[field.Key] = field.Value?.DeepClone();
+				changed = true;
 			}
-			catch (JsonException ex)
-			{
-				throw new MySqlDomainException("document_invalid", "last_public_town is not valid JSON.", ex);
-			}
+			if (changed)
+				await MySqlB2Repository.SaveDocumentAsync(uow, account, characterId, LastPublicTownDocumentKey, 1,
+					body.ToJsonString(), previous?.Revision ?? 0, cancellationToken).ConfigureAwait(false);
 		}
-		await MySqlB2Repository.SaveDocumentAsync(uow, account, characterId, LastPublicTownDocumentKey, 1, body,
-			documentRevision, cancellationToken).ConfigureAwait(false);
 		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
 		return saved;
 	}
@@ -194,28 +195,5 @@ internal sealed partial class StorageRuntime
 		if (!ModCareers.CanEnter(row))
 			throw new MySqlDomainException("character_career_unavailable", "Character career cannot enter the game.");
 		return character;
-	}
-
-	private static async Task<ulong> LockCharacterStateRevisionAsync(
-		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
-	{
-		using MySqlCommand command = unitOfWork.CreateCommand(
-			"SELECT `revision` FROM `s9_character_state` WHERE `character_id` = @character FOR UPDATE");
-		command.Parameters.AddWithValue("@character", characterId);
-		object? value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-		if (value == null || value == DBNull.Value)
-			throw new MySqlDomainException("character_state_incomplete", "Character state has not been initialized for B2.");
-		return Convert.ToUInt64(value, CultureInfo.InvariantCulture);
-	}
-
-	private static async Task<ulong> LockDocumentRevisionAsync(
-		MySqlUnitOfWork unitOfWork, int characterId, string docKey, CancellationToken cancellationToken)
-	{
-		using MySqlCommand command = unitOfWork.CreateCommand(
-			"SELECT `revision` FROM `s9_character_documents` WHERE `character_id` = @character AND `doc_key` = @key FOR UPDATE");
-		command.Parameters.AddWithValue("@character", characterId);
-		command.Parameters.AddWithValue("@key", docKey);
-		object? value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-		return value == null || value == DBNull.Value ? 0UL : Convert.ToUInt64(value, CultureInfo.InvariantCulture);
 	}
 }

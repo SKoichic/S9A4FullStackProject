@@ -558,3 +558,9 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - B4 投递/领取使用 `s9_receipts` 幂等，领取物品入 B3 背包、金币/点券入 B3 钱包，同事务写回执；B5 公会创建扣 30 万金币并与成员/仓库状态同事务，婚姻为同账号异职业 30 级、活跃成员占用与修订 CAS；B6 疲劳按 UTC+8 06:00 跨日补满一次，奖励回执防重，任务 6404 与 Lv.100 满级邮件随选角幂等发放。
 - `StorageRuntime` 新增 `SelectCharacterAsync`（成长校正、疲劳跨日、冒险团登录日、6404/满级邮件与全量快照）和 `SaveCharacterExitAsync`（B2 位置 + `last_public_town` 文档）；MySQL 会话接入 op4（ACK4 221 字节 + N36 + N1）、op35/623 位置、op7 返回名册与 C3 退出保存；op135 仍显式拒绝。
 - 验证：临时 MySQL 8.4.13.1 上 `mysql-b4-b6-selftest` 5/5（含新 `StorageRuntime` 重启回读）、B0 9/9、B1 11/11、B2/B3 9/9；服务端 Release 构建 0 警告 0 错误；`audit_persistence.py`、`build_t0_catalog.py --check`、`audit_p0.py`、`audit_opcodes.py`（`MISSING 0`）通过。未验证真实客户端 TownBurst/游戏内流程、op135、公会仓库存取、婚姻预约婚礼、拍卖交易、B7/B8 与云服务；`local-file` 仍为默认。
+
+### P1 入城视图、引导接取与删角/退出保护（2026-12-30）
+
+- `3f6eb85` 为工作树实况基线：在上段三个入城包之后已有临时 `CharStore` 视图、`SelectBurst`/`TownBurst`、N1363 与冒险团命名。此次沿用唯一视图和 `SendLock`，C4 忙时在写入前拒绝，C5 不再把未找到的角色映射到序号 0。B1 删角与 B4 待领附件、B5 公会/活跃婚姻检查必须同事务；账号仍无销号命令，有角色时 FK 限制删除。
+- C31 只接入已核对的引导 3145：原资格检查后用 B2 修订追加已接任务，提交后才更新会话并走既有回包，重放不重写。C7/C3 按原会话修订保存，公共城镇单独校验且保留未知字段，冲突整笔回滚，不回成功包。C7 领域冲突保留原阶段，C3 释放视图。临时视图不是完整存档，交付、放弃和奖励仍须联动 B2/B3/B6 后验证。见[运行契约](../Planning/MySQLB4B6AndSelectFlowContract.md)。
+- 验证：Release 0 警告 0 错误；[隔离真库回归](../../Tools/BuildScripts/TestMySqlStorage.ps1) B0 9/9、B1 11/11、B2/B3 9/9、B4–B6 7/7。旧修订 C7/C3 仅收到失败帧；新连接重选 N561 从空列表变为 `[3145]`。单机布局、客户端路径、MOD、数据库管理与隔离启停重启通过。T0 重新导出核实来源，仅更新定位/指纹和新增视图来源，486/160 不变。P0 双模式及持久化审计通过，opcode A 325/B 433/common 283，A-only 42 全守卫、B-only 150、`MISSING 0`。未改 0001–0009，未操作真实客户端，未开放 C135、GM 或云端。

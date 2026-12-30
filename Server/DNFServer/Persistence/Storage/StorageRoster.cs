@@ -295,6 +295,11 @@ internal static partial class MySqlRosterRepository
 		MySqlCharacter character = await LoadCharacterForUpdateAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
 		if (character == null || !string.Equals(character.AccountId, accountId, StringComparison.Ordinal))
 			return false;
+		// Both delete entry points hold account -> character here, before changing
+		// either the roster revision or any of the cascading children.
+		await MySqlB5Repository.CheckCharacterDeletionAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
+		if (await MySqlMailRepository.HasClaimableAttachmentsAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false))
+			throw RosterError("character_mail_pending", "Claim outstanding attachments before deleting the character.");
 		await unitOfWork.ExecuteAsync(
 			"DELETE FROM `s9_roster_order_items` WHERE `character_id` = @character", parameters =>
 				parameters.AddWithValue("@character", characterId), cancellationToken).ConfigureAwait(false);

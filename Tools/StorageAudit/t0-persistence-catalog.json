@@ -9235,7 +9235,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2693,
+          "line": 2709,
           "count": 1
         }
       ],
@@ -9273,7 +9273,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2240,
+          "line": 2256,
           "count": 1
         }
       ],
@@ -9311,7 +9311,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1419,
+          "line": 1435,
           "count": 1
         }
       ],
@@ -9349,7 +9349,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2590,
+          "line": 2606,
           "count": 1
         }
       ],
@@ -9387,7 +9387,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2869,
+          "line": 2885,
           "count": 1
         }
       ],
@@ -9425,7 +9425,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2550,
+          "line": 2566,
           "count": 1
         }
       ],
@@ -9463,11 +9463,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1656,
+          "line": 1672,
           "count": 1
         },
         {
-          "line": 1757,
+          "line": 1773,
           "count": 1
         }
       ],
@@ -9505,11 +9505,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1007,
+          "line": 1023,
           "count": 1
         },
         {
-          "line": 1074,
+          "line": 1090,
           "count": 1
         }
       ],
@@ -9547,7 +9547,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1803,
+          "line": 1819,
           "count": 1
         }
       ],
@@ -9585,11 +9585,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1360,
+          "line": 1376,
           "count": 1
         },
         {
-          "line": 3378,
+          "line": 3394,
           "count": 1
         }
       ],
@@ -9627,7 +9627,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2535,
+          "line": 2551,
           "count": 1
         }
       ],
@@ -9665,7 +9665,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 3395,
+          "line": 3411,
           "count": 1
         }
       ],
@@ -9703,7 +9703,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 3409,
+          "line": 3425,
           "count": 1
         }
       ],
@@ -9741,7 +9741,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1386,
+          "line": 1402,
           "count": 1
         }
       ],
@@ -9779,7 +9779,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2536,
+          "line": 2552,
           "count": 1
         }
       ],
@@ -9817,7 +9817,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1456,
+          "line": 1472,
           "count": 1
         }
       ],
@@ -9855,7 +9855,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2413,
+          "line": 2429,
           "count": 1
         }
       ],
@@ -9893,7 +9893,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 840,
+          "line": 856,
           "count": 1
         }
       ],
@@ -9931,15 +9931,15 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 839,
+          "line": 855,
           "count": 1
         },
         {
-          "line": 2537,
+          "line": 2553,
           "count": 1
         },
         {
-          "line": 3377,
+          "line": 3393,
           "count": 1
         }
       ],
@@ -9977,7 +9977,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2460,
+          "line": 2476,
           "count": 1
         }
       ],
@@ -10015,7 +10015,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2883,
+          "line": 2899,
           "count": 1
         }
       ],
@@ -10053,7 +10053,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1584,
+          "line": 1600,
           "count": 1
         }
       ],
@@ -10091,7 +10091,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2349,
+          "line": 2365,
           "count": 1
         }
       ],
@@ -10347,7 +10347,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.cs",
-        "sha256": "ef1e892958fbb20a26087269fefb7214c3c067129d167e63f9ea6a569efd6371"
+        "sha256": "3b58e50038fe36372d9f29893300fd69c7bf8ae0a1b73d8a3830878b28de0328"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Cutscenes.cs",
@@ -10664,6 +10664,10 @@
       {
         "path": "Server/DNFServer/Persistence/CharStore.Mood.cs",
         "sha256": "925382f537590137e5f16ba3a1d953a81358d8a0fe90c91356e75605cde0b492"
+      },
+      {
+        "path": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
+        "sha256": "9240601bf5a44f5dad80ad4ba20b1a0baf816eea1fe801a089c60dec16a07bda"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MythOptions.cs",

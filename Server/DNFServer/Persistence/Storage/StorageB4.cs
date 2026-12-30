@@ -47,6 +47,18 @@ internal static class MySqlMailRepository
 	internal const string KindGold = "gold";
 	internal const string KindCera = "cera";
 
+	internal static async Task<bool> HasClaimableAttachmentsAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
+	{
+		using MySqlCommand command = unitOfWork.CreateCommand("""
+			SELECT 1 FROM s9_character_mails m JOIN s9_mail_attachments a USING (character_id, mail_id)
+			WHERE m.character_id = @id AND m.is_deleted = 0 AND a.claimed = 0
+			  AND (m.expires_at_unix IS NULL OR m.expires_at_unix >= UNIX_TIMESTAMP()) LIMIT 1
+			""");
+		command.Parameters.AddWithValue("@id", characterId);
+		return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) != null;
+	}
+
 	public static async Task<MySqlMailDelivery> SendMailAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int characterId, string deliveryKey,
 		MySqlMailDraft draft, long? nowUnix = null, CancellationToken cancellationToken = default)
