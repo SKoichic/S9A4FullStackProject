@@ -165,7 +165,7 @@
       "lines": {
         "Directory.CreateDirectory(text);": 1,
         "File.Move(_path, _path + \".1\", overwrite: true);": 1,
-        "new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read),": 1,
+        "new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),": 1,
         "stream = new StreamWriter(": 1,
         "using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,": 1
       }
@@ -290,6 +290,15 @@
       "lines": {
         "await File.WriteAllTextAsync(reportPath,": 1,
         "Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? \".\");": 1
+      }
+    },
+    "Server/DNFServer/Persistence/Storage/StorageB1Commands.cs": {
+      "classification": "embedded-test",
+      "owner": "Persistence/Storage/StorageB1Commands",
+      "target": "B1 真实 MySQL 自测的临时运行目录；仅测试进程写入和清理，不是业务权威状态，不进入数据库。",
+      "lines": {
+        "Directory.CreateDirectory(root);": 1,
+        "try { Directory.Delete(root, recursive: true); } catch { }": 1
       }
     },
     "Server/DNFServer/Persistence/Storage/StorageT0Catalog.cs": {

@@ -351,7 +351,7 @@ internal sealed partial class ModManager
         // 只缓存本进程中经过校验的这一版。旧版磁盘缓存和未应用的开关均不能改变结果。
         const string error="启动器的原版物品索引不完整，请恢复同版启动器。";
         if(digest!=BasePvf && !File.Exists(catalog))
-            throw new InvalidDataException("找不到当前合包的作品清单，请恢复同版客户端的 extend/100CN管理 目录。");
+            throw new InvalidDataException("找不到当前合包的作品清单，请恢复 LauncherUI/Mods 下该客户端对应的目录。");
         using var packed=typeof(ModManager).Assembly.GetManifestResourceStream("CN100.Items.gz")
             ??throw new InvalidDataException(error);
         using var input=new GZipStream(packed,CompressionMode.Decompress);

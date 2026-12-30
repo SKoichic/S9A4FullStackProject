@@ -5,7 +5,7 @@ using System.Text;
 internal sealed partial class ModManager
 {
     // 可按已经保存的 GM 档期生成变体。每次从嵌入的原文开始，绝不在上次输出上重复平移。
-    partial void ConfigureActivityRepairs(Dictionary<string, byte[]> files,ref bool includeJewel);
+    partial void ConfigureActivityRepairs(Dictionary<string, byte[]> files,ref bool includeJewel,byte[]? calendar);
     partial void ConfigureWideRoom(Dictionary<string, byte[]> files);
 
     // 固定的是已发行原版修复的内容，和作品标题、用户的导入 ID、优先级无关。
@@ -142,13 +142,31 @@ internal sealed partial class ModManager
         return new Repair(key,digest,resources);
     }
 
+    // 只缓存当前实例最近一次成功编排的变体。计划、提交前复核和提权交接均重新读取
+    // 活动文件，与上次逐字节比较；模板和宽屏配置在本进程中来自只读内嵌资源。
+    private sealed record RepairSnapshot(byte[]? Calendar, Repair[] Repairs);
+    private RepairSnapshot? lastRepairs;
     private Repair[] ReadRepairs()
+    {
+        string file=Path.Combine(serviceDir,"state","activities.json");
+        byte[]? calendar=null;
+        try {if(File.Exists(file))calendar=File.ReadAllBytes(file);}
+        catch(FileNotFoundException){}
+        catch(DirectoryNotFoundException){}
+        if(Volatile.Read(ref lastRepairs) is {} previous && (calendar==null)==(previous.Calendar==null) &&
+           calendar.AsSpan().SequenceEqual(previous.Calendar))return previous.Repairs;
+        var repairs=BuildRepairs(calendar);
+        Volatile.Write(ref lastRepairs,calendar is {Length:>1024*1024} ? null : new RepairSnapshot(calendar,repairs));
+        return repairs;
+    }
+
+    private Repair[] BuildRepairs(byte[]? calendar)
     {
         var templates=RepairTemplates.Value;
         // 日期替换和入口地图按本次配置新建字节数组，不回写原表。
         var files=new Dictionary<string,byte[]>(templates.Files,Names);
         bool includeJewel=false;
-        ConfigureActivityRepairs(files,ref includeJewel);
+        ConfigureActivityRepairs(files,ref includeJewel,calendar);
         ConfigureWideRoom(files);
         // 乱入和追随者属于黑鸦周常本身。宝戒只改变本场概率。
         const string monsterList=JewelCrow+"/merge/list/monster.lst";
@@ -213,20 +231,27 @@ internal sealed partial class ModManager
     }
 
     // 保留本机服务识别所需的已提交记录。副本与玩家的“作品”物理分开，旧版仍可回滚。
-    private string RepairFolder => Path.Combine(home,"内置修复");
-    private ModPack StageRepair(Repair repair,string work)
+    private string RepairFolder => Path.Combine(home,"Repairs");
+    private ModPack StageRepair(Repair repair)
     {
-        string staging=Path.Combine(work,"修复",repair.Id);
+        // RepairFolder 和暂存目录始终同卷，外置客户端不参与 Directory.Move。
+        string staging=Path.Combine(home,"Staging",NewId());
         ModImport.CheckParents(RepairFolder);
+        ModImport.CheckParents(staging);
+        if(Path.Exists(staging))throw new IOException("修复暂存目录已存在，请重新操作。");
         Directory.CreateDirectory(staging);
-        var pack=ModImport.StageRepair(repair.Key,staging,repair.Id,repair.Files);
-        if(pack.Files.Length>12000 || ContentDigest(pack)!=repair.Digest)
-            throw new InvalidDataException($"内置修复 {repair.Key} 的资源路径与目录不一致。");
-        Directory.CreateDirectory(RepairFolder);
-        return StoreRepair(pack,staging);
+        try
+        {
+            var pack=ModImport.StageRepair(repair.Key,staging,repair.Id,repair.Files);
+            if(pack.Files.Length>12000 || ContentDigest(pack)!=repair.Digest)
+                throw new InvalidDataException($"内置修复 {repair.Key} 的资源路径与目录不一致。");
+            Directory.CreateDirectory(RepairFolder);
+            return StoreRepair(pack,staging);
+        }
+        finally { TryClean(staging); }
     }
 
-    private Catalog WithRepairs(Catalog next,Repair[] desired,string work)
+    private Catalog WithRepairs(Catalog next,Repair[] desired)
     {
         ModPack Prepare(Repair repair)
         {
@@ -239,7 +264,7 @@ internal sealed partial class ModManager
                 foreach(var f in previous.Files)RequireHash(Source(previous,f),f.Hash);
                 return previous;
             }
-            return StageRepair(repair,work);
+            return StageRepair(repair);
         }
         var packs=desired.Select(Prepare).Concat(next.Packs.Where(Expansion)).ToArray();
         if(packs.Select(p=>p.Id).Distinct(Names).Count()!=packs.Length)

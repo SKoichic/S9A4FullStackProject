@@ -107,6 +107,35 @@ internal sealed partial class ModManager
         return owners;
     }
 
+    // 从外置客户端取原件时先写入目标卷的临时文件，完整校验后才发布。
+    private static void SaveOriginal(string live,string dest,string hash)
+    {
+        ModImport.CheckParents(dest);
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        string copy=dest+"."+NewId()+".tmp";
+        try
+        {
+            File.Copy(live,copy);
+            RequireHash(copy,hash);
+            File.Move(copy,dest);
+        }
+        finally {if(File.Exists(copy))File.Delete(copy);}
+    }
+
+    private string RequireBaseline(string live,string current)
+    {
+        ModImport.CheckParents(original);
+        string baseline=File.Exists(original)?Hash(original):current;
+        if(baseline!=BasePvf)
+        {
+            string reference=Path.Combine(workspace,"Server","Data","Pvf",Script);
+            if(!File.Exists(reference)||Hash(reference)!=baseline)
+                throw new IOException("未识别当前 MOD 原版资料。请核对客户端目录和 LauncherUI/Mods 备份，或恢复与 Server/Data/Pvf 一致的原版 Script.pvf，避免重复合并。");
+        }
+        if(!File.Exists(original))SaveOriginal(live,original,baseline);
+        return baseline;
+    }
+
     private Catalog PrepareScript(Catalog next,string work,List<Swap> changes,out string summary)
     {
         summary="";
@@ -114,13 +143,7 @@ internal sealed partial class ModManager
         if(!File.Exists(live))throw new FileNotFoundException("缺少客户端的 Script.pvf。",live);
         // 以磁盘上的当前文件作为本次切换的旧版本，外部替换的 PVF 也保留在换出备份中。
         string current=Hash(live);
-        ModImport.CheckParents(original);
-        if(!File.Exists(original))
-        {
-            string copy=Path.Combine(work,"原版副本.pvf");
-            File.Copy(live,copy);
-            File.Move(copy,original);
-        }
+        string baseline=RequireBaseline(live,current);
         byte[]? rules=null;
         string staged=Staged(work,changes.Count);
         var parts=new List<Part>();
@@ -139,7 +162,12 @@ internal sealed partial class ModManager
         else
         {
             WriteJson(Path.Combine(work,"请求.json"),parts);
-            RunWorker(work);
+            // 随包 worker 只认识该相对路径。只发布本次校验的临时副本，
+            // 不复用、不覆盖、也不删除旧版管理器在此留下的任何原件。
+            string temporary=Path.Combine(workerHome,"原版.pvf");
+            SaveOriginal(original,temporary,baseline);
+            try {RunWorker(work);}
+            finally {RequireHash(temporary,baseline);File.Delete(temporary);}
             var textReport=Path.Combine(work,"界面核对.txt");
             ModImport.CheckParents(textReport);
             if(!File.Exists(textReport))throw new InvalidDataException("合并组件未完成中文文字表回读，已取消本次切换。");
@@ -257,9 +285,20 @@ internal sealed partial class ModManager
     private string Deploy(Catalog before,Catalog next,ModPack[] removed,Repair[] repairs,bool pvf)
     {
         CheckState(pvf);
+        RequireIdle();
+        if(!File.Exists(Path.Combine(client,"DNF.exe")))throw new IOException("请先选择包含 DNF.exe 的客户端目录。");
         ModImport.CheckParents(Path.Combine(client,Script));
+        ModImport.CheckParents(home);
         var drive=new DriveInfo(Path.GetPathRoot(client)!);
-        RequireSpace(drive.Name,drive.AvailableFreeSpace,DeploymentSpace(before,next,pvf));
+        var library=new DriveInfo(Path.GetPathRoot(home)!);
+        long estimate=DeploymentSpace(before,next,pvf);
+        long backups=(pvf&&!File.Exists(original)?new FileInfo(Path.Combine(client,Script)).Length:0)+8L*1024*1024;
+        if(Names.Equals(drive.Name,library.Name))RequireSpace(drive.Name,drive.AvailableFreeSpace,estimate+backups);
+        else
+        {
+            RequireSpace(drive.Name,drive.AvailableFreeSpace,estimate);
+            RequireSpace(library.Name,library.AvailableFreeSpace,backups);
+        }
         if(pvf && RemovingSanctuary(before,next))
         {
             using var precheck=Reserve(true);
@@ -268,6 +307,7 @@ internal sealed partial class ModManager
         var work=Work(next.Revision);
         ModImport.CheckParents(work);
         if(Path.Exists(work))throw new IOException("本次临时目录已存在，请重新操作。");
+        bool newWorkerHome=!Directory.Exists(workerHome);
         var changes=new List<Swap>();
         try
         {
@@ -276,7 +316,7 @@ internal sealed partial class ModManager
             if(pvf)
             {
                 repairs=RepairsFor(next,repairs);
-                next=WithRepairs(next,repairs,work);
+                next=WithRepairs(next,repairs);
                 log("自动合入内置资料 "+string.Join("、",repairs.Select(r=>$"{r.Key}（{r.Files.Count} 份）"))+"。");
             }
             // 先排除图包冲突，避免白做一次 PVF 合并。最后生成的脚本即使散列未变，也不会占用图包暂存位。
@@ -329,7 +369,23 @@ internal sealed partial class ModManager
             catch(Exception e){throw new IOException("切换已保存，请在 MOD 管理中完成恢复清理。"+e.Message,e);}
             return note+(changes.Any(s=>s.Target!=Script)&&HasCache()?" 检测到 NPK 索引缓存，未删除。请留意游戏内资源是否更新。":"");
         }
-        finally { if(!HasPending)TryClean(work); }
+        finally
+        {
+            if(!HasPending)
+            {
+                TryClean(work);
+                if(newWorkerHome)
+                {
+                    try
+                    {
+                        ModImport.CheckParents(work);
+                        Directory.Delete(Path.GetDirectoryName(work)!);
+                        Directory.Delete(workerHome);
+                    }
+                    catch(Exception e){log("保留非空或不可清理的合并临时目录。"+e.Message);}
+                }
+            }
+        }
     }
 
     private void Apply(string work,int index,Swap step)
@@ -408,7 +464,7 @@ internal sealed partial class ModManager
             if(step.Target==Script)
             {
                 if(step.OldHash==null||step.NewHash==null)throw new InvalidDataException(error);
-                expected=catalogNow.AppliedPvfHash??BasePvf;
+                expected=catalogNow.AppliedPvfHash??Hash(original);
             }
             else if(ValidExtraTarget(step.Target))
             {

@@ -1,9 +1,9 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 
 internal sealed partial class ModManager
 {
-    // Id 仍是清单、图包和事务的身份。界面标题另作文件夹名，旧清单没有此字段时按原目录读。
+    // 新副本直接采用 ASCII ID。以下标题规则只用于验证已有的带 FolderName 清单。
     private static string RepairTitle(string key)=>key switch
     {
         "143" => "袖珍罐碎片不要扔",
@@ -116,37 +116,13 @@ internal sealed partial class ModManager
             n>=2 && name==Variant(title,n);
     }
 
-    private ModPack StoreImport(ModPack pack,string staged,HashSet<string> occupied)
-    {
-        string title=TitleFor(pack);
-        for(int i=1;i<100000;i++)
-        {
-            string name=Variant(title,i);
-            if(occupied.Contains(name))continue;
-            string dest=Path.Combine(Folder,name);
-            if(Path.Exists(dest))continue;
-            ModImport.CheckParents(dest);
-            Directory.Move(staged,dest);
-            occupied.Add(name);
-            return pack with {FolderName=name};
-        }
-        throw new IOException("作品同名目录过多，请换一个作品名。");
-    }
-
     // 切换活动组合可能产生同一项修复的不同内容。复用有相同内容的副本，保留其它版本。
     private ModPack StoreRepair(ModPack pack,string staged)
     {
-        string title=TitleFor(pack);
-        for(int i=1;i<100000;i++)
-        {
-            string name=Variant(title,i);
-            string dest=Path.Combine(RepairFolder,name);
-            ModImport.CheckParents(dest);
-            var named=pack with {FolderName=name};
-            if(!Path.Exists(dest)){Directory.Move(staged,dest);return named;}
-            if(Directory.Exists(dest) && pack.Files.All(f=>File.Exists(Source(named,f)) && Hash(Source(named,f))==f.Hash))
-                return named;
-        }
-        throw new IOException("内置修复同名目录过多，已保留当前组合。");
+        string dest=Path.Combine(RepairFolder,pack.Id);
+        ModImport.CheckParents(dest);
+        if(!Path.Exists(dest))Directory.Move(staged,dest);
+        else foreach(var f in pack.Files)RequireHash(Source(pack,f),f.Hash);
+        return pack;
     }
 }

@@ -122,7 +122,7 @@ internal static class UniqueBeasts
                 value.Contains('/') || value.Contains('\\') || value.Contains(':')) return null;
             name=value;
         }
-        var works=Path.Combine(home,"作品");
+        var works=Path.Combine(home,SoloLogin.LocalLayout?"Packs":"作品");
         var folder=Path.Combine(works,name);
         if (!Directory.Exists(folder) ||
             (File.GetAttributes(works)&FileAttributes.ReparsePoint)!=0 ||

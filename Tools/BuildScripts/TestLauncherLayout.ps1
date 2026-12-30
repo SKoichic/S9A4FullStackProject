@@ -2,9 +2,20 @@
 # 仅验证构建产物。真实启动器只用 --check-runtime，双击流程由临时探针代替。
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$stage=Join-Path $root 'artifacts/程序/服务端'
-$launcher=Join-Path $stage '100CN典藏启动器'
-$assembly=Join-Path $launcher '100CN启动器.dll'
+$stage=Join-Path $root 'artifacts/DNF100CN'
+$launcher=Join-Path $stage 'LauncherUI'
+$assembly=Join-Path $launcher 'LauncherUI.dll'
+foreach($required in 'DNFLocalLauncher.exe','LauncherUI/LauncherUI.exe','LauncherUI/MySqlConnector.dll',
+                    'LauncherUI/Runtime/dotnet.exe','LauncherUI/Runtime/shared/Microsoft.WindowsDesktop.App',
+                    'Server/Core/FreshRoot.exe','Server/Core/MySqlConnector.dll','Server/Runtime/dotnet.exe',
+                    'Server/Runtime/shared/Microsoft.NETCore.App','Server/Data/Pvf','Server/Logs'){
+    if(!(Test-Path -LiteralPath (Join-Path $stage $required))){throw "缺少发布组件：$required"}
+}
+if(Test-Path -LiteralPath "$stage/Server/MySQL/bin/mysqld.exe"){
+    foreach($name in 'LICENSE','share/english/errmsg.sys'){
+        if(!(Test-Path -LiteralPath "$stage/Server/MySQL/$name")){throw "缺少数据库发行文件：$name"}
+    }
+}
 $dll=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($assembly))
 $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $root 'ClientPatchs/Mods/WideRoomBorders.zip'))
 function Digest([IO.Stream]$stream){
@@ -39,23 +50,37 @@ function Check-Process($exe,$arguments,$expected,$pattern){
     }finally{$process.Dispose()}
 }
 $temp=[IO.Path]::Combine([IO.Path]::GetTempPath(),'cn100-layout-'+[Guid]::NewGuid().ToString('N'))
-$server=Join-Path $temp '服务端'
-$entry=Join-Path $server 'LaunchSingle.exe'
-$test=Join-Path $server '100CN典藏启动器'
+$server=Join-Path $temp '任意父目录 精灵之诗/我的单机'
+$entry=Join-Path $server 'DNFLocalLauncher.exe'
+$test=Join-Path $server 'LauncherUI'
 [void][IO.Directory]::CreateDirectory($server)
 try{
-    Copy-Item -LiteralPath (Join-Path $stage 'LaunchSingle.exe') -Destination $entry
+    Copy-Item -LiteralPath (Join-Path $stage 'DNFLocalLauncher.exe') -Destination $entry
     Check-Process $entry '--bad' 2 '^$'
-    Check-Process $entry '--check' 1 '缺少 100CN启动器.exe'
-    Copy-Item -LiteralPath $launcher -Destination $test -Recurse
+    Check-Process $entry '--check' 1 '缺少 LauncherUI.exe'
+    [void][IO.Directory]::CreateDirectory($test)
+    Get-ChildItem -LiteralPath $launcher -File | Where-Object {
+        $_.Extension -eq '.dll' -or $_.Name -in 'LauncherUI.exe','LauncherUI.deps.json','LauncherUI.runtimeconfig.json'
+    } | Copy-Item -Destination $test
+    foreach($part in 'UI','Runtime','runtimes'){
+        Copy-Item -LiteralPath "$launcher/$part" -Destination $test -Recurse
+    }
+    Check-Process $entry '--check' 1 '同级的 LauncherUI 和 Server'
     # 真实启动器应该完成所有界面检查，然后在空白服务端目录拒绝运行。
-    Check-Process 'dotnet.exe' @((Join-Path $test '100CN启动器.dll'),'--check-runtime') 20 '缺少 FreshRoot.exe'
+    [void][IO.Directory]::CreateDirectory("$server/Server/Core")
+    Check-Process "$test/LauncherUI.exe" '--check-runtime' 20 '缺少 FreshRoot.exe'
+    Check-Process $entry '--check' 1 '缺少 FreshRoot.exe'
+    # 不复制数据库、配置、Bridge、客户端或任何用户状态。自检应只依赖桌面与程序组件。
+    foreach($name in 'FreshRoot.exe','FreshRoot.dll','FreshRoot.deps.json','FreshRoot.runtimeconfig.json','MySqlConnector.dll'){
+        Copy-Item -LiteralPath "$stage/Server/Core/$name" -Destination "$server/Server/Core"
+    }
+    Check-Process $entry '--check' 0 'WebView2'
     # 在另一个目录里编译探针，不覆盖发布目录或实际启动器。
-    $stub=Join-Path $temp 'probe/服务端'
-    $folder=Join-Path $stub '100CN典藏启动器'
+    $stub=Join-Path $temp 'probe/中文 测试'
+    $folder=Join-Path $stub 'LauncherUI'
     [void][IO.Directory]::CreateDirectory($folder)
-    $probe=Join-Path $folder '100CN启动器.exe'
-    $shell=Join-Path $stub 'LaunchSingle.exe'
+    $probe=Join-Path $folder 'LauncherUI.exe'
+    $shell=Join-Path $stub 'DNFLocalLauncher.exe'
     Copy-Item -LiteralPath $entry -Destination $shell
     foreach($suffix in '.dll','.runtimeconfig.json','.deps.json'){
         [IO.File]::WriteAllText([IO.Path]::ChangeExtension($probe,$suffix),'probe')
@@ -95,10 +120,7 @@ class Probe {
         Check-Process $shell @() 0 '^$'
         if(!$fallback.WaitOne(5000)){throw '旧版回退失败'}
     }finally{$fallback.Dispose()}
-    [void][IO.Directory]::CreateDirectory("$stub/01-单机运行/服务端")
-    [void][IO.Directory]::CreateDirectory("$stub/06-版本成品/单机版本/100CN典藏启动器")
-    Check-Process $shell '--check' 1 '同时存在两套目录'
-    Write-Host 'launcher-layout PASS resources interface missing-files check-only handoff fallback ambiguous-layout'
+    Write-Host 'launcher-layout PASS resources private-runtime missing-files Chinese-path optional-client check-only handoff fallback'
 }finally{
     $actual=(Resolve-Path -LiteralPath $temp).Path
     if($actual -eq $temp -and (Split-Path $actual -Leaf) -match '^cn100-layout-[0-9a-f]{32}$'){

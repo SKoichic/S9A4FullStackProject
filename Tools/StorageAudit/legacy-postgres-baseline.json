@@ -197,8 +197,8 @@
     "Server/DNFServer/Persistence/CharStore.cs": {
       "classification": "legacy-pg+embedded-test",
       "owner": "CharStore 核心",
-      "target": "B1–B6 旧 PG 主路径与内嵌自测；B1 拆分根聚合后按批迁移各域，B8 移除全部 Npgsql。",
-      "lines": 61
+      "target": "B1–B6 旧 PG 主路径与内嵌自测；旧 PG schema/初始化已归档至 CharStoreArchive，B1 拆分根聚合后按批迁移各域，B8 移除全部 Npgsql。",
+      "lines": 56
     },
     "Server/DNFServer/Persistence/Guilds.cs": {
       "classification": "legacy-pg",

@@ -8,7 +8,8 @@ internal sealed partial class ModManager
     private const string BasePvf = "321DE6E0B65294B6B744ED404D206B8335660259189DBBC1EFE9CF55F99B6FF2";
     private const string Script = "Script.pvf";
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
-    private readonly string workspace, client, serviceDir, home, catalog, journal, original;
+    private readonly string workspace, client, serviceDir, home, catalog, journal, original, workerHome;
+    public string Home => home;
     private readonly Func<GameState> read;
     private readonly Action<string> log;
     // 规则与作品开关使用同一份原子提交记录。没有资料 MOD 时保留旧清单兼容性。
@@ -23,7 +24,13 @@ internal sealed partial class ModManager
         byte[]? ServerRules=null, string? ServerRulesHash=null,int TextLayout=0,
         int ResourceLayout=0,InstalledExtra[]? Extra=null, CollectionFlags? CollectionOptions=null);
     public string Folder { get; }
+    // MOD 功能重构期间临时关闭：启动与界面跳过全部 MOD 检测、校验与合并。
+    internal static readonly bool FeatureEnabled = false;
+    internal const string DisabledRevision = "00000000000000000000000000000000";
     public bool HasPending => Path.Exists(journal);
+    public bool LaunchBlocked => FeatureEnabled && HasPending;
+    // 关闭 MOD 时给本机服务一个空的规则目录，避免旧清单或中断记录阻塞启动。
+    public string ServiceHome => FeatureEnabled ? home : Path.Combine(Path.GetDirectoryName(home)!,"disabled");
 
     public ModManager(string workspace, string client, string serviceDir, Func<GameState> read, Action<string> log)
     {
@@ -32,11 +39,19 @@ internal sealed partial class ModManager
         this.serviceDir = serviceDir;
         this.read = read;
         this.log = log;
-        home = Path.Combine(client,"extend","100CN管理");
-        Folder = Path.Combine(home,"作品");
-        catalog = Path.Combine(home,"清单.json");
-        journal = Path.Combine(home,"待提交.json");
-        original = Path.Combine(home,"原版.pvf");
+        // 整套目录搬家仍用原清单；外置客户端按绝对路径隔离，不把 A 的回滚记录用于 B。
+        string full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(client));
+        string relative=Path.GetRelativePath(workspace,full);
+        string identity=Path.IsPathRooted(relative)||relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)
+            ? "external:"+full : "local:"+relative;
+        string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToUpperInvariant())))[..32];
+        home = Path.Combine(workspace,"LauncherUI","Mods",key);
+        Folder = Path.Combine(home,"Packs");
+        catalog = Path.Combine(home,"catalog.json");
+        journal = Path.Combine(home,"pending.json");
+        original = Path.Combine(home,"Original.pvf");
+        // 内置合并程序会按固定相对位置验证客户端。换入/换出也必须和客户端同卷。
+        workerHome = Path.Combine(client,"extend","100CN管理");
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N");
@@ -60,7 +75,7 @@ internal sealed partial class ModManager
         Ordered(packs).Where(HasScript).OrderBy(p=>p.RepairKey!=null);
     private string Source(ModPack pack, ModFile file) =>
         Path.Combine(pack.RepairKey==null?Folder:RepairFolder,CopyName(pack),file.Path);
-    private string Work(string revision) => Path.Combine(home,"事务",revision);
+    private string Work(string revision) => Path.Combine(workerHome,"事务",revision);
 
     private static string Hash(string path)
     {
@@ -107,11 +122,21 @@ internal sealed partial class ModManager
         catch(JsonException e){throw new InvalidDataException($"无法读取「{Path.GetFileName(path)}」，请保留目录并检查清单。",e);}
     }
 
+    // 每个客户端仅保留一份完整验证过的只读清单；每次重开文件核对全部字节，
+    // 不以长度、时间戳或 Revision 代替校验。写入均用 with 创建新快照。
+    private sealed record CheckedCatalog(byte[] Hash,Catalog Data);
+    private CheckedCatalog? checkedCatalog;
     private Catalog Load()
     {
         ModImport.CheckParents(catalog);
         if(!Path.Exists(catalog))return new Catalog(Guid.Empty.ToString("N"),[],null);
-        var data = ReadJson<Catalog>(catalog);
+        using var input=File.OpenRead(catalog);
+        byte[] digest=SHA256.HashData(input);
+        if(Volatile.Read(ref checkedCatalog) is {} cached && digest.AsSpan().SequenceEqual(cached.Hash))return cached.Data;
+        input.Position=0;
+        Catalog data;
+        try {data=JsonSerializer.Deserialize<Catalog>(input)??throw new JsonException();}
+        catch(JsonException e){throw new InvalidDataException("无法读取 MOD 清单，请保留目录并检查清单。",e);}
         const string error = "作品清单内容异常，已暂停写入。请保留管理目录。";
         if(!ValidId(data.Revision) || data.Packs==null)throw new InvalidDataException(error);
         var ids = new HashSet<string>(Names);
@@ -144,18 +169,22 @@ internal sealed partial class ModManager
                (x.Baseline!=null&&!ValidHash(x.Baseline)))throw new InvalidDataException(error);
         if(ActiveScripts(data.Packs).Any() ? !ValidHash(data.AppliedPvfHash) : data.AppliedPvfHash!=null)
             throw new InvalidDataException(error);
+        Volatile.Write(ref checkedCatalog,input.Length<=32L*1024*1024 ? new CheckedCatalog(digest,data) : null);
         return data;
     }
 
     private void RequireIdle()
     {
         if(HasPending)throw new IOException("上次 MOD 切换尚未完成。请先到 MOD 管理中恢复。");
+        if(Path.Exists(Path.Combine(workerHome,"待提交.json")) || Path.Exists(Path.Combine(workerHome,"清单.json")) ||
+           Path.Exists(Path.Combine(workerHome,"原版.pvf")))
+            throw new IOException("此客户端有旧版 MOD 清单、原件或中断记录。请保留现场，使用原登录器恢复或选择干净的客户端。");
     }
 
     private static string Size(long n) => n<1024 ? $"{n} B" : n<1048576
         ? $"{n/1024d:0.#} KB" : n<1073741824 ? $"{n/1048576d:0.#} MB" : $"{n/1073741824d:0.##} GB";
 
-    private string Issue(ModPack pack,Catalog data)
+    private string Issue(ModPack pack,ILookup<string,Npk> installed)
     {
         foreach(var file in pack.Files)
         {
@@ -165,7 +194,7 @@ internal sealed partial class ModManager
         }
         if(pack.Enabled)
         {
-            foreach(var item in Npks(data).Where(x=>x.Pack.Id==pack.Id))
+            foreach(var item in installed[pack.Id])
             {
                 var live = new FileInfo(Path.Combine(client,item.Target));
                 if(!live.Exists || live.Length!=item.File.Size)return "已部署的 NPK 缺失或有变化，请检查 "+item.Target;
@@ -174,9 +203,12 @@ internal sealed partial class ModManager
         return "";
     }
 
-    public string ListJson()
+    public string ListJson() => ListSnapshot().Json;
+
+    internal (string Json,int Changes) ListSnapshot()
     {
         var data=Load();
+        var installed=Npks(data).ToLookup(n=>n.Pack.Id,Names);
         var entries=data.Packs.Where(Expansion).Select(p=>new {
             id=p.Id,name=p.Name,author=p.Author,version=p.Version,description=p.Description,
             features=Unified(p)?(data.CollectionOptions??new CollectionFlags()):null,
@@ -187,9 +219,10 @@ internal sealed partial class ModManager
             replayCount=p.Files.Count(f=>f.Kind=="replay"),
             dstrCount=p.Files.Count(f=>f.Kind=="dstr"),
             pvfCount=p.Files.Count(f=>f.Kind=="pvf"),mergeCount=p.Files.Count(f=>f.Kind=="merge"),
-            size=Size(p.Files.Sum(f=>f.Size)),files=p.Files.Select(f=>f.Path),issue=Issue(p,data)
+            size=Size(p.Files.Sum(f=>f.Size)),files=p.Files.Select(f=>f.Path),issue=Issue(p,installed)
         });
-        return JsonSerializer.Serialize(new {type="mods",entries,pending=HasPending,revision=data.Revision});
+        string json=JsonSerializer.Serialize(new {type="mods",entries,pending=HasPending,revision=data.Revision});
+        return (json,data.Packs.Count(p=>Expansion(p)&&Changed(p)));
     }
 
     // 和开玩前使用相同校验，但检查不会执行合并、恢复或清理。
@@ -357,7 +390,6 @@ internal sealed partial class ModManager
         var known=new HashSet<string>(data.Packs.Select(Fingerprint));
         var added=new List<ModPack>();
         var created=new List<string>();
-        var occupied=data.Packs.Where(p=>p.RepairKey==null).Select(CopyName).ToHashSet(Names);
         ModImport.CheckParents(Folder);
         Directory.CreateDirectory(Folder);
         try
@@ -375,14 +407,14 @@ internal sealed partial class ModManager
                 if(LegacyRepair(pack)||builtins.Contains(ContentDigest(pack)))
                     throw new InvalidDataException("此资源已由启动器内置，不需要导入。活动可在「GM 管理 → 全服活动」中设置。");
                 if(!known.Add(Fingerprint(pack)))throw new InvalidDataException($"已添加相同内容的作品「{pack.Name}」。本批次没有保存。");
-                added.Add(StoreImport(pack,dir,occupied));
+                // 用已分配的 ASCII ID 作为目录，作品原名仅用于显示，不二次搬移。
+                added.Add(pack);
             }
             WriteJson(catalog,data with {Revision=NewId(),Packs=[..data.Packs,..added]},true);
         }
         catch
         {
             foreach(var path in created)TryClean(path);
-            foreach(var saved in added)RemoveCopy(saved);
             throw;
         }
         return $"已添加 {added.Count} 件作品，默认停用。";
@@ -494,7 +526,8 @@ internal sealed partial class ModManager
             string full=Path.GetFullPath(path);
             if(!ValidId(Path.GetFileName(full)) ||
                 !(Names.Equals(Path.GetDirectoryName(full),Folder) ||
-                  Names.Equals(Path.GetDirectoryName(full),Path.Combine(home,"事务"))))return;
+                  Names.Equals(Path.GetDirectoryName(full),Path.Combine(home,"Staging")) ||
+                  Names.Equals(Path.GetDirectoryName(full),Path.Combine(workerHome,"事务"))))return;
             ModImport.CheckParents(full);
             CleanContents(full);
         }

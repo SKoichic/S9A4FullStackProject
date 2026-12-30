@@ -3,14 +3,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        // 发行版子进程（服务端、合并器）共用随包桌面运行时。环境仅在本进程及子进程中生效。
-        var server=new DirectoryInfo(AppContext.BaseDirectory).Parent;
-        if(server?.Name=="服务端")
-        {
-            string runtime=Path.Combine(server.FullName,"运行库");
-            if(Directory.Exists(Path.Combine(runtime,"host","fxr")))
-                Environment.SetEnvironmentVariable("DOTNET_ROOT_X64",runtime);
-        }
+        LocalDatabase.CaptureEnvironment();
+        Environment.SetEnvironmentVariable("DNF100CN_STORAGE",null);
+        string runtimeRoot=Path.Combine(AppContext.BaseDirectory,"Runtime");
+        if(Directory.Exists(Path.Combine(runtimeRoot,"host","fxr")))
+            Environment.SetEnvironmentVariable("DOTNET_ROOT_X64",runtimeRoot);
         string? checkedRoot=null;
         // --check-runtime 单独调用仍只自检。普通双击由同一外壳发出一次性的本地接管事件。
         if(args.Length>1&&args[0]=="--check-runtime")return 2;
@@ -160,26 +157,8 @@ internal static class Program
     private static string Workspace()
     {
         var dir=new DirectoryInfo(AppContext.BaseDirectory);
-        // 成品启动器的路径还须与 FreshRoot.SoloLogin 认领的完整路径一致。
-        // 如果只复制了启动器目录，不向上寻找另一份游戏或数据。
-        if(dir.Name.Equals("100CN典藏启动器",StringComparison.OrdinalIgnoreCase))
-        {
-            if(dir.Parent is {Name:"服务端",Parent:{} release})return release.FullName;
-            if(dir.Parent is {Name:"单机版本",Parent:{Name:"06-版本成品",Parent:{} development}})
-                return development.FullName;
-            throw new DirectoryNotFoundException("启动器目录不完整。请将整套游戏一起移动，保留原目录层级。");
-        }
-        // 调试输出只认启动器源码工程自己的 bin。普通副本改名后不得从上级认领另一份离线资料。
-        for(DirectoryInfo? node=dir;node!=null;node=node.Parent)
-        {
-            if(node.Name is "服务端" or "06-版本成品")break;
-            if(node.Name.Equals("bin",StringComparison.OrdinalIgnoreCase) &&
-                node.Parent is {Name:"100CN启动器",Parent:{Name:"02-开发源码",Parent:{} root}} project &&
-                File.Exists(Path.Combine(project.FullName,"100CN启动器.csproj")) &&
-                Directory.Exists(Path.Combine(root.FullName,"01-单机运行","服务端")) &&
-                Directory.Exists(Path.Combine(root.FullName,"06-版本成品","客户端-脱壳")))
-                return root.FullName;
-        }
-        throw new DirectoryNotFoundException("请完整解压，保留同级的「服务端」和「客户端」，再从「服务端」打开启动单机。");
+        if(dir.Name.Equals("LauncherUI",StringComparison.OrdinalIgnoreCase) && dir.Parent is {} root &&
+           Directory.Exists(Path.Combine(root.FullName,"Server","Core")))return root.FullName;
+        throw new DirectoryNotFoundException("请保留同级的 LauncherUI 和 Server 文件夹，从根目录打开 DNFLocalLauncher.exe。");
     }
 }

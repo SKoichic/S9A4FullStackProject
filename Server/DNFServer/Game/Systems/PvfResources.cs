@@ -228,7 +228,7 @@ public static class PvfResources
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string b in bases)
         {
-            foreach (string rel in new[] { "pvf/Script.pvf", "Script.pvf", "docker/deploy/pvf/Script.pvf", "../pvf/Script.pvf" })
+            foreach (string rel in new[] { "Data/Pvf/Script.pvf", "pvf/Script.pvf", "Script.pvf", "docker/deploy/pvf/Script.pvf", "../pvf/Script.pvf" })
             {
                 string p = Path.GetFullPath(Path.Combine(b, rel));
                 if (seen.Add(p)) yield return p;

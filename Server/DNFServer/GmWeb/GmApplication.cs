@@ -16,17 +16,32 @@ public sealed class GmApplication
 	private readonly FileLog _log;
 
 	private readonly string _root;
+	private readonly StorageRuntime? _storage;
 
 	public GmApplication(CharStore store, GameServer game, FileLog log, string root)
+		: this(store, game, log, root, storage: null)
+	{
+	}
+
+	internal GmApplication(CharStore store, GameServer game, FileLog log, string root, StorageRuntime? storage)
 	{
 		_store = store;
 		_game = game;
 		_log = log;
 		_root = root;
+		_storage = storage;
 	}
 
 	public Task<object?> Dispatch(string operation, JsonElement payload)
 	{
+		// B1 only exposes storage status to GM. Every gameplay/GM mutation
+		// belongs to a later Storage batch and must not touch the dormant
+		// local-file CharStore or bypass its fenced MySQL write boundary.
+		if (_storage != null)
+		{
+			if (operation == "status") return StatusMySqlAsync();
+			throw new InvalidDataException("GM 操作 " + operation + " 尚未迁移到 Storage；MySQL B1 仅开放 status。");
+		}
         // 启动器的页面确认绑定服务、角色身份和本次选角。旧工具继续收到原有的数据结构。
         if (payload.ValueKind==JsonValueKind.Object && payload.TryGetProperty("expectedRole",out _))
             return DispatchTargeted(operation,payload);
@@ -275,6 +290,24 @@ public sealed class GmApplication
 			backend = _store.Backend,
 			accounts = accounts,
 			characters = characters
+		};
+	}
+
+	private async Task<object?> StatusMySqlAsync()
+	{
+		var (accounts, characters) = await _storage!.CountIdentityAsync().ConfigureAwait(false);
+		return new
+		{
+			ready = true,
+			directGifts = false,
+			profile = "FreshRoot",
+			backend = "mysql",
+			storageMode = _storage.Mode,
+			storageReady = true,
+			legacyStorageEnabled = false,
+			accounts,
+			characters,
+			migratedOperations = new[] { "status" }
 		};
 	}
 

@@ -262,6 +262,7 @@
   "CharStore.Economy.cs",
   "CharStore.Gear.cs",
   "CharStore.GmPrivilege.cs",
+  "CharStore.ItemTabs.cs",
   "CharStore.MailPlan.cs",
   "CharStore.ManualRepair.cs",
   "CharStore.MileageMail.cs",
@@ -293,6 +294,7 @@
   "GameServer.MenuOptions.cs",
   "GameServer.OzmaEngraving.cs",
   "GameServer.OzmaPersonal.cs",
+  "GameServer.OzmaThrone.cs",
   "GameServer.PassCommunity.cs",
   "GameServer.PlayerTrade.cs",
   "GameServer.PotFragments.cs",
@@ -301,6 +303,7 @@
   "GameServer.Redemption.cs",
   "GameServer.RosterLayout.cs",
   "GameServer.SeasonEvent.cs",
+  "GameServer.SiroccoTeam.cs",
   "GameServer.SpecialRewards.cs",
   "GameServer.StoryParty.cs",
   "GameServer.StorySelector.cs",
@@ -326,8 +329,11 @@
   "QuestRewards.Pvf.cs",
   "RuneBoxCatalog.cs",
   "TitleAchievements.cs",
+  "TownRobotSettings.cs",
   "WatcherBoxCatalog.cs"
  ],
- "B_only_cs_files_count": 703,
- "A_only_resources": []
+ "B_only_cs_files_count": 722,
+ "A_only_resources": [
+  "v34-stackable-tabs.json"
+ ]
 }

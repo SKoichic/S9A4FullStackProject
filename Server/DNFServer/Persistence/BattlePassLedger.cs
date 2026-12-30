@@ -9,8 +9,10 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     private ActivityControl? _activitySwitches;
-    internal ActivityControl ActivitySwitches =>
-        LazyInitializer.EnsureInitialized(ref _activitySwitches,()=>new ActivityControl(StateDir));
+    internal ActivityControl ActivitySwitches => _legacyStateEnabled || _mySqlViewActive
+        ? LazyInitializer.EnsureInitialized(ref _activitySwitches, () => new ActivityControl(
+            _legacyStateEnabled ? StateDir : Path.Combine(Path.GetTempPath(), "dnf100cn-mysql-view")))
+        : throw new InvalidOperationException("Legacy local-file activity state is disabled in MySQL mode.");
 
     internal long PassRevision(string account)
     {

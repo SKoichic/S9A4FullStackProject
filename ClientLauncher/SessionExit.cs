@@ -65,14 +65,39 @@ internal sealed partial class GameRuntime
         { Log("未认领已退出或无法核实的游戏进程。"); }
     }
 
-    internal Task EndSessionAsync(Action<string> report)
+    private LocalDatabase? database;
+
+    internal bool OwnsService(int id)
     {
-        bool Owns(int id)
+        if(managedService is not {} token || token.Id!=id)return false;
+        try
         {
-            if(managedService is not {} token||token.Id!=id)return false;
             using var current=Process.GetProcessById(id);
             return token.MatchesProcess(current,service);
         }
+        catch(ArgumentException){return false;}
+    }
+
+    private bool OwnedServiceAlive()=>managedService is {} token && OwnsService(token.Id);
+
+    internal async Task ReleaseDatabaseAsync()
+    {
+        if(database==null)return;
+        if(OwnedServiceAlive())throw new IOException("本机服务仍在使用 MySQL，请先正常停服。");
+        await database.DisposeAsync();
+        database=null;
+    }
+
+    private async Task VerifyRuntimeAsync(int pid)
+    {
+        if(!OwnsService(pid) || database is not {IsRunning:true})throw new IOException("服务并非由本窗口启动，或数据库已退出。请检查本机服务。");
+        var result=await GmCallAsync(pid,"solo-runtime",new {});
+        if(result.GetProperty("pid").GetInt32()!=pid || !Matches(result.GetProperty("client").GetString(),ClientPath??""))
+            throw new IOException("本机服务的客户端路径已变化，请重新启动服务。");
+    }
+
+    internal async Task EndSessionAsync(Action<string> report)
+    {
         async Task<bool> CloseGame()
         {
             if(managedClient is not {} token)return true;
@@ -92,11 +117,8 @@ internal sealed partial class GameRuntime
             managedClient=null;
             return true;
         }
-        async Task<bool> Saved(int id)
-        {
-            var roles=await GmCallAsync(id,"characters",new {});
-            return !roles.EnumerateArray().Any(r=>r.GetProperty("online").GetBoolean());
-        }
-        return SessionExit.Run(CloseGame,Read,Owns,Saved,id=>StopAsync(id),report);
+        // B1 名册操作在服务端事务内提交；退出不调用未迁移的 GM 角色列表。
+        await SessionExit.Run(CloseGame,Read,OwnsService,id=>Task.FromResult(OwnsService(id)),id=>StopAsync(id),report);
+        await ReleaseDatabaseAsync();
     }
 }

@@ -47,8 +47,9 @@ function mountModPanel(confirmDialog) {
     if (pending) return "上次操作未完成，请先恢复。";
     if (item.removeOnPlay) return "请先点「取消移除」。";
     if (item.issue && !item.enabled && !item.applied) return item.issue;
+    if (!host.clientPath) return "请先在首页选择客户端目录。";
     if (!host.canNpk) return "请先退出游戏，等待客户端关闭后再操作。";
-    if (item.hasPvf && !host.canPvf) return "请等待存档写入完成后再切换 PVF。";
+    if (item.hasPvf && !host.canPvf) return "请先停止本机服务再切换 PVF。";
     return "";
   };
 
@@ -86,7 +87,7 @@ function mountModPanel(confirmDialog) {
     get("modRecovery").hidden = !pending;
     get("recoverMods").disabled = !canRecover();
     get("recoveryNote").textContent = pending
-      ? "上次切换未完成。" + (canRecover() ? "请先恢复，再管理作品。" : "请退出游戏并等待存档写入完成。") : "";
+      ? "上次切换未完成。" + (canRecover() ? "请先恢复，再管理作品。" : "请退出客户端并停止本机服务。") : "";
     for (const [item, sw] of rowSwitches) {
       sw.disabled = !canChange(item);
       sw.title = sw.disabled ? limit(item) : sw.getAttribute("aria-label");
@@ -104,12 +105,13 @@ function mountModPanel(confirmDialog) {
     else if (pending) message = "恢复前暂停更改作品。";
     else if (unavailable) message = "无法读取作品清单，已暂停更改。请核对提示后刷新。";
     else if (!loaded || !host) message = "正在读取作品清单…";
+    else if (!host.clientPath) message = "请先在首页选择客户端目录。";
     else if (!host.canNpk) message = "请先退出游戏，再切换作品。";
     else if (!host.canPvf) message = "本机服务正在忙，请稍后再切换 PVF。";
     else if (chosen?.issue) message = "请查看右侧的作品说明。";
     else message = entries.some(x=>x.changed) ?
-      (host.canApply?"可立即应用，也可等下次开始游戏时统一应用。":"本机服务仍在使用资源。下次开始游戏时统一应用。") :
-      "这里只管理拓展。原版修复自动应用，活动请在「GM 管理 → 全服活动」中设置。";
+      (host.canApply?"可立即应用，也可等下次启动客户端时统一应用。":"本机服务仍在使用资源。下次启动客户端时统一应用。") :
+      "原版修复自动应用。停用拓展不会移除内置修复。";
     status.textContent = message;
     status.classList.toggle("warning",Boolean(pending || chosen?.issue));
     get("mods").setAttribute("aria-busy",String(Boolean(host?.busy)));
@@ -140,7 +142,7 @@ function mountModPanel(confirmDialog) {
     content.append(make("h3","","NPK 或作品包"),
       make("p","","可直接添加 NPK。散图、音效登记、视频、技能/建角回放、PVF 脚本和合并表可用作品目录或 ZIP 一起添加。"),
       make("h3","","选择生效的作品"),
-      make("p","","拓展默认停用，勾选后可立即应用或等下次开始游戏。停用全部拓展也会保留原版修复。"),
+      make("p","","拓展默认停用，勾选后可立即应用或等下次启动客户端。停用全部拓展也会保留原版修复。"),
       make("p","","优先级默认是 100。两件作品修改同一处且无法合并时，采用数字较大的作品。"));
     details.append(heading,content);
   }
@@ -293,7 +295,7 @@ function mountModPanel(confirmDialog) {
   get("disableAll").onclick=()=>{
     const enabled=entries.filter(x=>x.enabled);
     if(!enabled.length || enabled.some(item=>!canChange(item)))return;
-    confirmDialog("停用全部拓展","将停用全部 "+enabled.length+" 件拓展，包括筛选后未显示的作品。确认后可以立即应用或等下次开始游戏。原版修复和 GM 活动设置会保留。","全部停用",()=>{
+    confirmDialog("停用全部拓展","将停用全部 "+enabled.length+" 件拓展，包括筛选后未显示的作品。确认后可以立即应用或等下次启动客户端。原版修复会保留。","全部停用",()=>{
       if(enabled.every(canChange))send("disableAll");
     });
   };

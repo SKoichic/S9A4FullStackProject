@@ -14,9 +14,9 @@ internal sealed partial class GameRuntime
         var current=Read();
         if(current.CanStart)
         {
-            if(Mods.HasPending)throw new InvalidOperationException("请先在 MOD 管理中恢复上次操作。");
+            if(Mods.LaunchBlocked)throw new InvalidOperationException("请先在 MOD 管理中恢复上次操作。");
             // 从上一版升级后第一次打开的可能是 GM。目录和服务均须对应同一份合包。
-            await Task.Run(Mods.RefreshInstalledScriptsForGm);
+            if(ModManager.FeatureEnabled) await Task.Run(Mods.RefreshInstalledScriptsForGm);
             if (closing()) throw new InvalidOperationException("窗口正在关闭，本次管理请求未发送。");
             Log("GM 管理正在准备本机服务。");
             try { return await StartAsync(); }
@@ -36,7 +36,7 @@ internal sealed partial class GameRuntime
     // 每个请求独占一次连接，超时不重发。只使用启动器构造的参数。
     internal async Task<JsonElement> GmCallAsync(int pid,string operation,object payload)
     {
-        if(operation is not ("status" or "characters" or "gold-status" or "cera-status" or "fatigue-status"
+        if(operation is not ("solo-runtime" or "status" or "characters" or "gold-status" or "cera-status" or "fatigue-status"
             or "inbox" or "quests" or "events-status" or "mail" or "gold" or "cera" or "level" or "fatigue"
             or "quest-complete" or "quest-uncomplete" or "events-update" or "quest-preview" or "quest-level" or "quest-dungeons"
             or "gm-panel" or "gm-panel-edit" or "gm-counts" or "gm-count-set" or "gm-gear" or "gm-gear-set" or "gm-history" or "gm-undo"

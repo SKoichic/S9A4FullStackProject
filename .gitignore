@@ -6,8 +6,17 @@ artifacts/
 runtime/
 Work/
 dist/
+
+# IDE / editor (may contain absolute paths)
 .vs/
+.vscode/
+.idea/
+.workbuddy/
 *.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
 
 # Local configuration and private handoff
 config/local.json

@@ -6,6 +6,11 @@ internal sealed partial class LauncherWindow
 
     private void RefreshModPending()
     {
+        if(!ModManager.FeatureEnabled)
+        {
+            modPending=false;queuedMods=0;modStatusError=null;
+            return;
+        }
         // 有未完成的切换时必须阻止开服和登录，但仍要让玩家能够先正常关服。
         try
         {
@@ -40,6 +45,12 @@ internal sealed partial class LauncherWindow
     private async Task ExecuteMods(string request)
     {
         if(IsDisposed||request.Length>100)return;
+        if(!ModManager.FeatureEnabled)
+        {
+            Send("{\"type\":\"mods\",\"unavailable\":true,\"disabled\":true}");
+            Notify("MOD 功能重构中，当前版本已暂时关闭。",true);
+            return;
+        }
         if(request=="list")modListRequested=true;
         if(busy||exitRequested||!initialized)return;
 
@@ -59,7 +70,7 @@ internal sealed partial class LauncherWindow
         else if(id!=null||action is not ("list" or "add" or "open" or "disableAll" or "recover"))return;
 
         busy=true;
-        bool refresh=action!="open", resumeCatalog=false;
+        bool refresh=action!="open";
         try
         {
             if(action=="open"){ShowFolder(game.Mods.Folder);return;}
@@ -90,7 +101,6 @@ internal sealed partial class LauncherWindow
                 ProgressText(next);
             }
             await game.Mods.PauseCatalogAsync();
-            resumeCatalog=true;
             string result;
             if(action=="apply")
             {
@@ -132,15 +142,16 @@ internal sealed partial class LauncherWindow
         }
         finally
         {
-            if(resumeCatalog)catalogStarted=false;
             if(!IsDisposed && (refresh||modListRequested))
             {
                 queuedMods=null;
                 modListRequested=false;
                 try
                 {
-                    string list=await Task.Run(game.Mods.ListJson);
-                    Send(list);
+                    // 复用本次列表的同一份清单，避免 RefreshState 在 UI 线程再次读盘。
+                    var list=await Task.Run(game.Mods.ListSnapshot);
+                    queuedMods=list.Changes;
+                    Send(list.Json);
                     modListRequested=false;
                 }
                 catch(Exception ex)
@@ -157,6 +168,8 @@ internal sealed partial class LauncherWindow
     // 自动应用与手动立即应用复用同一事务。只有开始游戏允许进入开服流程。
     private async Task<(int ServicePid,string Revision)> PrepareModsForPlayAsync(int displayedPid)
     {
+        // MOD 重构期间不检测、不校验、不合并，直接沿用原客户端资源启动。
+        if(!ModManager.FeatureEnabled) return (displayedPid,ModManager.DisabledRevision);
         ProgressText("正在核对内置修复与拓展");
         var plan=await Task.Run(game.Mods.PlanForLaunch);
         if(exitRequested)return (0,"");

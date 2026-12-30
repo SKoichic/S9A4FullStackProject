@@ -22,7 +22,7 @@ internal sealed partial class LauncherWindow
             string file = game.ShortcutFile;
             int sequence=loadSequence;
             var prefs = await Task.Run(() => ShortcutPreferences.Load(file));
-            if (IsDisposed || !initialized || sequence!=loadSequence) return;
+            if (IsDisposed || !initialized || sequence!=loadSequence || file!=game.ShortcutFile) return;
             if (saving)
             {
                 if (action.Length > 90) throw new InvalidDataException("快捷助手设置无效。");

@@ -6,7 +6,7 @@ internal sealed partial class LauncherWindow
     private readonly Panel surface=new(){Dock=DockStyle.Fill};
     private readonly TableLayoutPanel startup=new(){Dock=DockStyle.Fill,RowCount=3,ColumnCount=1};
     private readonly Label startupLabel=new(){AutoSize=true,Anchor=AnchorStyles.None,TextAlign=ContentAlignment.MiddleCenter,
-        ForeColor=Color.FromArgb(237,214,170),Text="正在加载典藏端…"};
+        ForeColor=Color.FromArgb(237,214,170),Text="正在加载精灵之诗…"};
     private readonly Button reload=DarkButton("重新加载");
     private int loadSequence;
 
@@ -26,7 +26,7 @@ internal sealed partial class LauncherWindow
         var bar=new Panel {Dock=DockStyle.Top,Height=34,BackColor=Color.FromArgb(14,19,32)};
         var caption=new Label {Dock=DockStyle.Fill,Padding=new Padding(16,0,0,0),
             Font=new Font("Microsoft YaHei UI",9),TextAlign=ContentAlignment.MiddleLeft,
-            ForeColor=Color.FromArgb(232,213,178),Text=$"100CN  典藏端  {DisplayVersion}    /    独立单机"};
+            ForeColor=Color.FromArgb(232,213,178),Text="DNF100CN    /    精灵之诗"};
         bar.Controls.Add(caption);
         void ToggleSize()
         {
@@ -84,7 +84,7 @@ internal sealed partial class LauncherWindow
         startup.Controls.Add(reload,0,2);
         reload.Visible=false;
         reload.Click+=async (_,_)=>{
-            reload.Visible=false;startupLabel.Text="正在加载典藏端…";
+            reload.Visible=false;startupLabel.Text="正在加载精灵之诗…";
             var previous=browser;
             browser=null;
             previous?.Dispose();
@@ -153,7 +153,7 @@ internal sealed partial class LauncherWindow
         CancelPendingUi();
         game.Log("本地界面加载失败。"+detail);
         if(browser!=null)browser.Visible=false;
-        startupLabel.Text="典藏端界面加载失败\n\n请确认界面文件和 WebView2 运行库完整，再重新加载。\n"+detail;
+        startupLabel.Text="登录器界面加载失败\n\n请确认界面文件和 WebView2 运行库完整，再重新加载。\n"+detail;
         reload.Visible=true;startup.Visible=true;startup.BringToFront();Opacity=1;
     }
 
@@ -161,8 +161,8 @@ internal sealed partial class LauncherWindow
     {
         using var box=new Form { FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,
             ClientSize=new Size(540,230),BackColor=Color.FromArgb(17,26,40),ForeColor=Color.AntiqueWhite,
-            Font=new Font("Microsoft YaHei UI",10),Text="100CN 典藏端" };
-        var label=new Label{Dock=DockStyle.Fill,Padding=new Padding(24),Text="100CN 典藏端无法打开\n\n"+message};
+            Font=new Font("Microsoft YaHei UI",10),Text="DNF100CN · 精灵之诗" };
+        var label=new Label{Dock=DockStyle.Fill,Padding=new Padding(24),Text="DNF100CN 登录器无法打开\n\n"+message};
         var close=DarkButton("关闭");close.DialogResult=DialogResult.OK;
         var foot=new FlowLayoutPanel {Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,Height=65,Padding=new Padding(16,0,16,0)};
         foot.Controls.Add(close);box.Controls.Add(label);box.Controls.Add(foot);box.CancelButton=close;

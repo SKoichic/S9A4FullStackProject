@@ -38,7 +38,7 @@ public sealed class FileLog
 
 	public FileLog(string root)
 	{
-		string text = System.IO.Path.Combine(root, "log");
+		string text = System.IO.Path.Combine(root, SoloLogin.LocalLayout ? "Logs" : "log");
 		Directory.CreateDirectory(text);
 		_path = System.IO.Path.Combine(text, "server.log");
 		// 启动时轮替过大日志，避免无上限增长拖慢 append 与磁碟。
@@ -144,7 +144,10 @@ public sealed class FileLog
 		try
 		{
 			stream = new StreamWriter(
-				new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read),
+				// Control commands (start/status/stop) share the server's log.
+				// Allow concurrent append so a short-lived command cannot make
+				// the server's background log writer fail to open its file.
+				new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
 				System.Text.Encoding.UTF8) { AutoFlush = false };
 			while (true)
 			{

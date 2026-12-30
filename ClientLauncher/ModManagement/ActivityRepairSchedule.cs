@@ -15,21 +15,13 @@ internal sealed partial class ModManager
     private static readonly JsonSerializerOptions CalendarOptions03=new() { PropertyNameCaseInsensitive=true };
 
     // 仅处理内置模板副本。GM 开关控制入口，无需每次启动续期。
-    partial void ConfigureActivityRepairs(Dictionary<string,byte[]> files,ref bool includeJewel)
+    partial void ConfigureActivityRepairs(Dictionary<string,byte[]> files,ref bool includeJewel,byte[]? calendar)
     {
-        string file=Path.Combine(serviceDir,"state","activities.json");
-        if (!File.Exists(file)) return;
-        RepairCalendar03? calendar;
-        try
-        {
-            calendar=JsonSerializer.Deserialize<RepairCalendar03>(File.ReadAllBytes(file),
-                CalendarOptions03);
-        }
-        catch (FileNotFoundException) { return; }
-        catch (DirectoryNotFoundException) { return; }
-        if (calendar?.Events is not {} entries) return;
+        if (calendar==null) return;
+        var config=JsonSerializer.Deserialize<RepairCalendar03>(calendar,CalendarOptions03);
+        if (config?.Events is not {} entries) return;
         // 沿用旧配置缺少黄金之沙时的独立开关，原配置不补写。
-        bool Enabled(ushort id)=>calendar.MasterEnabled && (entries.Any(e=>e.Id==id && e.Enabled) ||
+        bool Enabled(ushort id)=>config.MasterEnabled && (entries.Any(e=>e.Id==id && e.Enabled) ||
             id==2403 && entries.Length<256 && !entries.Any(e=>e.Id==2403));
 
         // 8734 和周地下城共用 400001083。单开 2615 时只保留委托菜单，
@@ -123,7 +115,7 @@ internal sealed partial class ModManager
         // 按已保存的活动组合追加 NPC。原地图的角色代码在前，坐标跟在同一条记录中。
         // 不改既有坐标。后面的美罐双开处理仍以这份已补入口的地图为基础。
         const string gate03="320/pvf/map/common/(r)gate_seria.map";
-        if (calendar.MasterEnabled && files.TryGetValue(gate03,out var gateBytes03))
+        if (config.MasterEnabled && files.TryGetValue(gate03,out var gateBytes03))
         {
             string gateText=ScriptUtf803.GetString(gateBytes03);
             string nl=gateText.Contains("\r\n",StringComparison.Ordinal)?"\r\n":"\n";

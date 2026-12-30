@@ -9,7 +9,7 @@
     <div class="lr-head">
       <h2 id="readerTitle">运行日志</h2>
       <button type="button" data-bug-collect aria-haspopup="dialog" aria-controls="bugReport" title="在本机生成日志包，不会上传">
-        <i data-i="box"></i><span>一键收集 BUG 日志</span>
+        <i data-i="box"></i><span>收集日志</span>
       </button>
       <button class="close" aria-label="关闭日志" title="关闭日志 (Esc)"><i data-i="close"></i></button>
     </div>
@@ -148,7 +148,7 @@
     }
     count.textContent=(clipped?"最近 ":"共 ")+rows.length+" 行"+(query||issues?" · 匹配 "+found+" 行":"");
     if(!rows.length){
-      message(kind==="logs"?"还没有启动记录。":"还没有服务记录。点击「开始游戏」后可在这里查看。");
+      message(kind==="logs"?"还没有启动记录。":"还没有服务记录。点击「启动服务」后可在这里查看。");
     }else if(!found)message(query?"没有匹配项，请更换关键词或关闭筛选。":"当前日志中没有警告或错误。");
     else{view.replaceChildren(fragment);follow();}
   }
@@ -303,7 +303,7 @@
       retry.hidden=false;
     }
     unread=!dialog.open;
-    label(unread?"查看收集结果":"一键收集 BUG 日志");
+    label(unread?"查看收集结果":"收集日志");
   }
   function request(type){
     if(pending)return;
@@ -336,7 +336,7 @@
   }
   for(const button of entries)button.onclick=()=>{
     if(!dialog.open)dialog.showModal();
-    if(unread){unread=false;label("一键收集 BUG 日志");return;}
+    if(unread){unread=false;label("收集日志");return;}
     if(!pending)request("bugReport");
   };
   retry.onclick=()=>request("bugReport");

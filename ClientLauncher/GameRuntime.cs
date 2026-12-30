@@ -24,7 +24,10 @@ internal sealed partial class GameRuntime
 {
     private readonly string serviceDir, service, oldService, client, oldClient, bridgeDir, bridge, state;
     public string Logs { get; }
-    public string ServiceLogs => Path.Combine(serviceDir, "log");
+    public string ServiceLogs => Path.Combine(serviceDir, "Logs");
+    internal string? ClientPath { get; }
+    internal bool HasClient => ClientPath!=null && File.Exists(ClientImage);
+    internal bool ManualClient { get; }
     public BackupStore Backups { get; }
     public ModManager Mods { get; }
     private bool watchingClient;
@@ -34,17 +37,17 @@ internal sealed partial class GameRuntime
     public GameRuntime(string workspace)
     {
         var paths = new LocalPaths(workspace);
-        string run = paths.Run;
-        // 共用已修复的本地程序，独立的 --root 决定存档、锁、日志和游戏组件通信目录。
-        serviceDir = Path.Combine(run, "独立单机");
+        serviceDir = paths.Run;
         oldService = paths.Core;
         service = Path.Combine(oldService, "FreshRoot.exe");
         state = Path.Combine(serviceDir, "state");
-        oldClient = Path.Combine(run, "客户端");
-        client = paths.Client;
+        ManualClient = ClientLocation.IsManual(workspace);
+        ClientPath = ClientLocation.Resolve(workspace);
+        client = ClientPath ?? paths.NoClient;
+        oldClient = Path.Combine(workspace, "Client");
         bridgeDir = paths.Bridge;
         bridge = Path.Combine(bridgeDir, "DnfBridge.exe");
-        Logs = Path.Combine(run, "日志");
+        Logs = Path.Combine(paths.Launcher, "Logs");
         Backups = new BackupStore(workspace, serviceDir);
         Mods = new ModManager(workspace, client, serviceDir, Read, Log);
     }
@@ -176,21 +179,38 @@ internal sealed partial class GameRuntime
         Require(service, Path.ChangeExtension(service,".dll"),config, Path.Combine(serviceDir,"channel_info.etc"));
         ModImport.CheckParents(Path.Combine(state,SoloProfile.FileName));
         var settings=JsonNode.Parse(File.ReadAllText(config));
-        if(settings?["publicAddress"]?.GetValue<string>()!="127.0.0.1" || settings["channelPort"]?.GetValue<int>()!=7001
+        if(settings?["launcherManaged"]?.GetValue<bool>()!=true || settings["storage"]?["mode"]?.GetValue<string>()!="mysql" ||
+            settings["publicAddress"]?.GetValue<string>()!="127.0.0.1" || settings["channelPort"]?.GetValue<int>()!=7001
             || settings["channelScriptPath"]?.GetValue<string>()!="channel_info.etc")
-            throw new InvalidDataException("服务端频道应指向本机 127.0.0.1:7001，请检查服务端配置。");
+            throw new InvalidDataException("Server/config.json 必须使用登录器托管的 MySQL 和本机频道 127.0.0.1:7001，未覆盖现有配置。");
     }
-    private void RequireClient()
+    private void RequireClient() => CheckClient(false);
+
+    internal void PrepareClient()
     {
+        CheckClient(true);
+        InstallClientUpdate();
+    }
+
+    private void CheckClient(bool sync)
+    {
+        if(!HasClient)throw new IOException("请先选择包含 DNF.exe 的客户端目录。");
         string config=Path.Combine(bridgeDir,"Config","launcher.json");
         Require(bridge,Path.Combine(bridgeDir,"DnfBridge.dll"),Path.Combine(bridgeDir,"DnfBridge.runtimeconfig.json"),
             Path.Combine(bridgeDir,"DnfBridge.deps.json"),config,Path.Combine(client,"DNF.exe"),Path.Combine(client,"Script.pvf"),
-            Path.Combine(client,"100Plugins","us100_client.dll"));
+            Path.Combine(client,"sk.dat"),Path.Combine(client,"100Plugins","100CN.dll"),Path.Combine(client,"100Plugins","100CNPlugins.dll"),
+            Path.Combine(client,"100Plugins","us100_client.dll"),Path.Combine(client,"100Plugins","us100_shortcuts.dll"));
         var c=JsonNode.Parse(File.ReadAllText(config));
-        if(c?["mode"]?.GetValue<string>()!="online" || c["clientDirectory"]?.GetValue<string>()!=Path.GetRelativePath(bridgeDir,client) ||
+        if(c?["mode"]?.GetValue<string>()!="online" ||
             c["serverAddress"]?.GetValue<string>()!="127.0.0.1:7001" ||
             c["server"]?["host"]?.GetValue<string>()!="127.0.0.1" || c["server"]?["port"]?.GetValue<int>()!=7001)
-            throw new InvalidDataException("游戏组件没有指向本机 127.0.0.1:7001 或成品客户端。请检查 "+config);
+            throw new InvalidDataException("游戏组件没有指向本机 127.0.0.1:7001。请检查 "+config);
+        string target=Path.GetRelativePath(bridgeDir,client);
+        if(c["clientDirectory"]?.GetValue<string>()==target)return;
+        if(!sync || !Read().CanPrepare || Active("DnfBridge.exe",bridgeDir,bridgeDir))
+            throw new IOException("通信组件正在使用其他客户端，请退出后重新准备。");
+        c["clientDirectory"]=target;
+        SaveSettings(config,c,true);
     }
 
     private string LocalChannelName()
@@ -230,6 +250,20 @@ internal sealed partial class GameRuntime
             WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true,
             ArgumentList={verb,"--root",folder}
         };
+        info.Environment["DOTNET_ROOT_X64"]=Path.Combine(serviceDir,"Runtime");
+        info.Environment.Remove("PVF_PATH");
+        if(verb!="stop")
+        {
+            var db=database??throw new InvalidOperationException("数据库尚未就绪。");
+            bool migrate=verb=="storage-migrate";
+            info.ArgumentList.Add("--launcher-managed");
+            info.Environment["DNF100CN_STORAGE"]=JsonSerializer.Serialize(new {
+                Mode="mysql",db.Host,db.Port,db.Database,
+                Username=migrate?db.MigrationUsername:db.Username,Password=migrate?db.MigrationPassword:db.Password
+            });
+            info.Environment["DNF100CN_CLIENT"]=ClientPath;
+            info.Environment["DNF100CN_MOD_HOME"]=Mods.ServiceHome;
+        }
         if(expectedPid.HasValue)
         {
             info.ArgumentList.Add("--expected-pid");
@@ -259,15 +293,69 @@ internal sealed partial class GameRuntime
         }
     }
 
-    private async Task<int> StartAsync()
+    internal async Task<int> StartAsync(Action<string>? progress=null)
     {
         var before=Read();
-        if(!before.CanStart) throw new InvalidOperationException("服务端状态已变化，请等待状态刷新。");
-        PrepareSoloDirectory();
-        RequireService();
-        SoloProfile.Prepare(state);
+        if(!before.CanStart || Mods.LaunchBlocked) throw new InvalidOperationException("请确认本机服务已关闭且没有待恢复的 MOD 操作。");
+        await ReleaseDatabaseAsync();
+        await Task.Run(PrepareSoloDirectory);
+        progress?.Invoke("正在准备 MySQL 数据库");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try
+        {
+            database=await Task.Run(()=>LocalDatabase.StartAsync(serviceDir,deadline.Token));
+            progress?.Invoke("正在迁移并校验 MySQL 结构");
+            // storage-migrate 已执行完整 schema 校验；run 再用低权限账号复核并取得租约。
+            using(var migration=InvokeService("storage-migrate"))
+            {
+                try { await migration.WaitForExitAsync(deadline.Token); }
+                catch(OperationCanceledException)
+                {
+                    if(!migration.HasExited)migration.Kill();
+                    await migration.WaitForExitAsync();
+                    throw new TimeoutException("数据库迁移超时，请检查服务端日志后重试。");
+                }
+                if(migration.ExitCode!=0)throw new IOException("MySQL 迁移或结构校验失败，请查看服务端日志。");
+            }
+            progress?.Invoke("正在启动本机服务并核对连接");
+            if(!Read().CanStart || !database.IsRunning || Mods.LaunchBlocked)throw new IOException("启动条件已变化，请重新检查本机服务。");
+            return await RunServiceAsync();
+        }
+        catch
+        {
+            if(!OwnedServiceAlive())await ReleaseDatabaseAsync();
+            throw;
+        }
+    }
+
+    private async Task<int> RunServiceAsync()
+    {
         using var child=InvokeService("run");
         managedService=SessionProcess.Of(child);
+        try
+        {
+            int pid=await WaitForReadyAsync(child);
+            await VerifyRuntimeAsync(pid);
+            Log($"本机 MySQL 服务已就绪，进程号 {pid}。");
+            return pid;
+        }
+        catch
+        {
+            // 只清理本次未交付给客户端的子进程；绝不按名称或旧 PID 强杀其它实例。
+            if(!child.HasExited && Marker("server.pid")==child.Id)
+            {
+                using var stop=InvokeService("stop",child.Id);
+                await stop.WaitForExitAsync();
+            }
+            if(!child.HasExited && Marker("ready")!=child.Id)child.Kill();
+            if(!child.HasExited)await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            managedService=null;
+            throw;
+        }
+    }
+
+    private async Task<int> WaitForReadyAsync(Process child)
+    {
         Log($"启动本机服务端，进程号 {child.Id}。");
         var written=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var watcher=WatchServiceReady(written);
@@ -287,7 +375,6 @@ internal sealed partial class GameRuntime
                     throw new InvalidOperationException("已检测到本机服务的停服请求。本次准备已取消，请刷新服务状态。");
                 if(!child.HasExited)
                 {
-                    Log("服务端已就绪。");
                     return child.Id;
                 }
             }
@@ -295,74 +382,51 @@ internal sealed partial class GameRuntime
             if(wake==null) await poll;
             else if(await Task.WhenAny(wake,poll)==wake) wake=null; // 只提前唤醒一次，防止无效通知空转。
         }
-        throw new TimeoutException("等待就绪超过 30 秒。启动器将继续显示实际状态，不会重复启动。请查看服务端日志。");
+        throw new TimeoutException("服务端等待就绪超过 30 秒，请查看服务端日志。");
     }
 
-    internal const int WarmupSeconds=10;
     private int preparedPid;
 
-    public async Task<int> PreparePlayAsync(int displayedPid,Action<string,long?> progress,Func<bool> closing)
+    public async Task<int> PreparePlayAsync(int displayedPid,Action<string> progress,Func<bool> closing)
     {
         // 合包结束后仍重新核对组件。只把文件读取移出窗口线程，随后按实际进程和待提交状态决定。
         await Task.Run(RequireClient);
         if(closing())return 0;
         var before=Read();
-        if(!before.CanPrepare || before.Pid!=displayedPid || Mods.HasPending)
+        if(!before.CanPrepare || before.Pid!=displayedPid || Mods.LaunchBlocked)
             throw new InvalidOperationException("游戏或服务状态已变化，请稍候再试。");
         if(closing())return 0;
         int pid=before.Pid;
         if(before.CanStart)
         {
             preparedPid=0;
-            progress("正在启动本机服务",null);
-            pid=await StartAsync();
+            pid=await StartAsync(progress);
         }
+        else await VerifyRuntimeAsync(pid);
         if(closing())return 0;
         RequireService();
         SyncClientChannel();
-        if(preparedPid!=pid)
-        {
-            Log($"等待本机服务连续就绪 {WarmupSeconds} 秒，进程号 {pid}。");
-            long until=Environment.TickCount64+WarmupSeconds*1000;
-            int shown=0;
-            while(true)
-            {
-                if(closing())return 0;
-                var current=Read();
-                if(!current.CanPlay || current.Pid!=pid)
-                    throw new IOException("准备期间服务或游戏状态发生变化，已取消本次启动。请查看服务日志。");
-                long remaining=until-Environment.TickCount64;
-                if(remaining<=0)break;
-                int seconds=(int)((remaining+999)/1000);
-                if(seconds!=shown)
-                {
-                    shown=seconds;
-                    progress($"正在准备游戏 · 还需 {seconds} 秒",until);
-                }
-                // 既要持续核对服务进程，也要在下一秒边界及时刷新倒计时。
-                long nextSecond=remaining-(seconds-1)*1000;
-                await Task.Delay((int)Math.Min(250,nextSecond));
-            }
-            preparedPid=pid;
-        }
+        var current=Read();
+        if(!current.CanPlay || current.Pid!=pid)throw new IOException("准备期间服务或游戏状态发生变化，请重新准备。");
+        preparedPid=pid;
         return pid;
     }
 
     public async Task<string> PlayAsync(int expectedPid,string revision,Func<bool> closing,Action<bool> retryProgress)
     {
         var before=Read();
-        if(!before.CanPlay||before.Pid!=expectedPid||expectedPid<=0||preparedPid!=expectedPid||Mods.HasPending)
+        if(!before.CanPlay||before.Pid!=expectedPid||expectedPid<=0||preparedPid!=expectedPid||Mods.LaunchBlocked)
             throw new InvalidOperationException("游戏启动条件已变化，请稍后再试。");
         // 读文件和重算清单不占用窗口线程，避免卡住进度和关窗。Read 仍回原线程执行。
         await Task.Run(()=>
         {
             RequireClient();
             RequireService();
-            Mods.RequireApplied(revision);
+            if(ModManager.FeatureEnabled) Mods.RequireApplied(revision);
         });
         if(closing())return string.Empty;
         var now=Read();
-        if(!now.CanPlay||now.Pid!=expectedPid||preparedPid!=expectedPid||Mods.HasPending)
+        if(!now.CanPlay||now.Pid!=expectedPid||preparedPid!=expectedPid||Mods.LaunchBlocked)
             throw new IOException("服务端或游戏状态已变化，请稍后重试。");
         try
         {
@@ -380,7 +444,7 @@ internal sealed partial class GameRuntime
     public async Task<string> StopAsync(int expectedPid, bool manualBackup=false)
     {
         var now=Read();
-        if(!now.CanStop || now.Pid!=expectedPid || expectedPid<=0)
+        if(!now.CanStop || now.Pid!=expectedPid || expectedPid<=0 || !OwnsService(expectedPid))
             throw new InvalidOperationException("游戏或服务端状态已变化，本次没有停服。");
         using var parent=Process.GetProcessById(expectedPid);
         _=parent.Handle; // 持有原进程句柄到停服回读结束，与子命令核对同一实例。
@@ -420,6 +484,7 @@ internal sealed partial class GameRuntime
         Log("服务端已正常关闭。");
         preparedPid=0;
         managedService=null;
+        await ReleaseDatabaseAsync();
         if(!manualBackup)return "已正常保存并停服。";
         try { return "服务端已正常关闭。"+await SaveBackupAsync(); }
         catch(IOException ex)

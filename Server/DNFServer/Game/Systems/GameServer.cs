@@ -195,7 +195,15 @@ public sealed partial class GameServer
 			_ = Task.Run(() => PrepareEntryData(log));
 	}
 
+	internal GameServer(AppConfig cfg, CharStore store, FileLog log, AuthPending? pending,
+		ChannelTable? table, ChannelHandoff? handoff, StorageRuntime storageRuntime)
+		: this(cfg, store, log, pending, table, handoff)
+	{
+		_storageRuntime = storageRuntime ?? throw new ArgumentNullException(nameof(storageRuntime));
+	}
+
 	private static int _preparingEntries;
+	private readonly StorageRuntime? _storageRuntime;
 	private static void PrepareEntryData(FileLog log)
 	{
 		long start = Environment.TickCount64;
@@ -250,6 +258,17 @@ public sealed partial class GameServer
                 RemoteAddress = ((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString(),
 				GamePort = ((IPEndPoint)client.Client.LocalEndPoint).Port
 			};
+			if (_storageRuntime != null)
+			{
+				session.Peer = Interlocked.Increment(ref _peerCounter);
+				session.IsLoopback = IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
+				client.NoDelay = true;
+				session.Account = null;
+				session.Authed = false;
+				session.LoginClient = SoloLogin.GameClient(client.Client);
+				await HandleMySqlSessionAsync(stream, session, remote, _storageRuntime, ct);
+				return;
+			}
 			try
 			{
 				_ = 3;
@@ -7882,9 +7901,6 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-
-
 
 
 

@@ -72,6 +72,23 @@ internal sealed class MySqlSequenceExhaustedException : MySqlStorageException
 		: base("Sequence '" + scopeKey + "/" + sequenceName + "' does not have enough values left.") { }
 }
 
+internal class MySqlDomainException : MySqlStorageException
+{
+	public string Code { get; }
+
+	public MySqlDomainException(string code, string message, Exception innerException = null)
+		: base(code + ": " + message, innerException)
+	{
+		Code = code;
+	}
+}
+
+internal sealed class MySqlIdentityException : MySqlDomainException
+{
+	public MySqlIdentityException(string code, string message, Exception innerException = null)
+		: base(code, message, innerException) { }
+}
+
 internal enum MySqlCommitFailureKind
 {
 	DefiniteRollback,

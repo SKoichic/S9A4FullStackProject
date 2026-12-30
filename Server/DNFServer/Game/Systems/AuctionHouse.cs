@@ -211,6 +211,14 @@ public sealed partial class GameServer
         try
         {
             if (_auctionState != null) return _auctionState;
+            if (!_store.LegacyStateEnabled)
+            {
+                // MySQL mode keeps the legacy auction sidecar out of the packet
+                // view; the empty state is session-only until B7 migrates it.
+                _auctionState = new AuctionState();
+                _log.Write("DIAG auction-mysql-view empty");
+                return _auctionState;
+            }
             var path = AuctionFilePath();
             AuctionState st;
             try
@@ -248,6 +256,7 @@ public sealed partial class GameServer
 
     private bool SaveAuctionState(AuctionState st)
     {
+        if (!_store.LegacyStateEnabled) return true;
         try
         {
             var path = AuctionFilePath();

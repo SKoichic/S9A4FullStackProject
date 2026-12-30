@@ -37,7 +37,8 @@ public sealed class GmPipeHost
 	private Task? _loop;
 
     // Dedicated local sign-in, never dispatched as a GM action.
-    internal Func<SafePipeHandle, JsonElement, bool>? ProfileLogin { get; init; }
+    internal Func<SafePipeHandle, JsonElement, CancellationToken, Task<bool>>? ProfileLogin { get; init; }
+    internal Func<bool>? LocalHealth { get; init; }
 
 	public string StorePath => Path.Combine(_root, "state", "store.json");
 
@@ -170,10 +171,19 @@ public sealed class GmPipeHost
 			deadline.Token.ThrowIfCancellationRequested();
 		}
 		GmReply value;
+        if (gmRequest.Operation == "solo-runtime")
+        {
+            bool ok = LocalHealth?.Invoke() == true;
+            value = new GmReply(ok, new { pid = Environment.ProcessId, client = SoloLogin.ClientDirectory },
+                ok ? null : "本机 MySQL 服务尚未就绪。");
+            using var healthReply = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(value, Json), MaxResponseBytes, healthReply.Token);
+            return;
+        }
         if (gmRequest.Operation == "solo-profile-login")
         {
             bool ok = false;
-            try { ok = ProfileLogin?.Invoke(pipe.SafePipeHandle, gmRequest.Payload) == true; }
+            try { ok = ProfileLogin != null && await ProfileLogin(pipe.SafePipeHandle, gmRequest.Payload, ct).ConfigureAwait(false); }
             catch (Exception ex) { _log.Write("solo-profile verification failed: " + ex.GetType().Name); }
             _log.Write(ok ? "solo-profile verified" : "solo-profile rejected");
             value = new GmReply(ok, new { verified = ok }, ok ? null : "本机存档或启动来源未通过验证。");

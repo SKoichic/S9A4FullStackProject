@@ -15,9 +15,9 @@ pwsh -NoProfile -File .\build.ps1
 - 统一解决方案入口：`Server/S9A4.slnx`（服务端 + 启动器）；服务端独立入口：`Server/DNFServer/DNFServer.slnx`
 - 分目标构建：`build.ps1 -项目 服务端 | 启动器 | 入口 | 客户端组件 | 全部`
 - 离线 NuGet 源：`Tools/NuGetOfflinePackages/`；内嵌构建资源：`Tools/EmbeddedResources/`
-- 编译输出：`artifacts/程序/服务端/`（`核心`、`100CN典藏启动器`、`LaunchSingle.exe`，已被 `.gitignore` 忽略）
-- 编译入口与启动器后，可运行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestLauncherLayout.ps1` 检查发布布局、资源和入口交接，不启动游戏。
-- 编译启动器后，可运行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestLauncherMods.ps1` 检查内置修复模板、物品索引和回放格式校验。
+- 编译输出：`artifacts/DNF100CN/`（`LauncherUI/`、`Server/`、`DNFLocalLauncher.exe`；`Server/MySQL/` 需用 `-MySqlRoot` 指定 MySQL 8.4 x64 发行包才捆绑；已被 `.gitignore` 忽略）
+- 单机目录：登录器自动在 `Client/` 的 0–3 层内不区分大小写查找 `DNF.exe`，也可在首页自由选择任意客户端目录（选择存于 `LauncherUI/Settings/client.json`）
+- 编译入口与启动器后，可运行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestLauncherLayout.ps1`、`TestClientLocation.ps1`、`TestLauncherMods.ps1`、`TestLocalDatabase.ps1 -MySqlRoot <MySQL 8.4 目录>`、`TestLocalLauncher.ps1` 检查发布布局、路径发现、MOD、数据库与服务端启停，不进入游戏。
 - 服务端运行需自备程序旁 `Data/Pvf/Script.pvf` 等私有资源，仓库不包含客户端与 PVF
 
 ## 目录总览

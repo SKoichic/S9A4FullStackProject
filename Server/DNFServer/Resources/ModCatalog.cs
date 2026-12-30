@@ -144,9 +144,10 @@ internal static class ModCatalog
     private static ModRules Read()
     {
         string client=SoloLogin.ClientDirectory;
-        string home=Path.Combine(client,"extend","100CN管理");
-        if(File.Exists(Path.Combine(home,"待提交.json")))throw new InvalidDataException("上次作品切换中断，请先在 MOD 管理中恢复。");
-        string path=Path.Combine(home,"清单.json");
+        if(client.Length==0)return new();
+        string home=SoloLogin.ModHome();
+        if(File.Exists(Path.Combine(home,SoloLogin.LocalLayout?"pending.json":"待提交.json")))throw new InvalidDataException("上次作品切换中断，请先在 MOD 管理中恢复。");
+        string path=Path.Combine(home,SoloLogin.LocalLayout?"catalog.json":"清单.json");
         if(!File.Exists(path))return new();
         using var handle=File.OpenRead(path);
         using var doc=JsonDocument.Parse(handle);

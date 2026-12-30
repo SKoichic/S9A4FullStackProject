@@ -46,7 +46,7 @@ internal sealed partial class LauncherWindow
         }
         Place("桌面",Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory,Environment.SpecialFolderOption.DoNotVerify));
         if(Path.IsPathFullyQualified(home))Place("下载",Path.Combine(home,"Downloads"));
-        string authors=Path.Combine(root,"03-MOD开发","作品");
+        string authors=Path.Combine(root,"LauncherUI","Mods","Import");
         if(Directory.Exists(authors))Place("作者作品",authors);
         Place("单机目录",root);
         foreach(var disk in DriveInfo.GetDrives())

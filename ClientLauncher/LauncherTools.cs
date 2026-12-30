@@ -51,7 +51,9 @@ internal sealed partial class LauncherWindow
                 (keys.Revision=="default"?" · 典藏内辅使用默认键位":" · 典藏内辅配置可读"),wide.Valid?"通过":"注意");
         }
         catch(Exception){Row("游戏设置","请核对真宽屏、典藏内辅和按键配置，已保留原文件。","注意");}
-        if(game.Mods.HasPending)
+        if(!ModManager.FeatureEnabled)
+            Row("MOD 资源","MOD 功能重构中，已跳过检测、校验与合并。");
+        else if(game.Mods.HasPending)
             Row("MOD 资源","上次应用中断，请到 MOD 管理恢复。","异常");
         else
         {

@@ -23,7 +23,7 @@ internal sealed partial class ModManager
     {
         if(!ValidExtraTarget(target)||!ValidHash(hash))throw new InvalidDataException("原件记录格式错误。");
         string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.ToLowerInvariant())));
-        return Path.Combine(home,"媒体原件",key,hash+".bin");
+        return Path.Combine(home,"Media",key,hash+".bin");
     }
 
     private static void ValidateAvi(string path)
@@ -104,10 +104,7 @@ internal sealed partial class ModManager
                 if(!existing&&!File.Exists(originalFile))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(originalFile)!);
-                    var copy=Path.Combine(work,"媒体原件-"+NewId());
-                    File.Copy(live,copy);
-                    RequireHash(copy,originalHash);
-                    File.Move(copy,originalFile);
+                    SaveOriginal(live,originalFile,originalHash);
                 }
                 RequireHash(originalFile,originalHash);
             }
@@ -163,7 +160,7 @@ internal sealed partial class ModManager
         {
             string source=Path.Combine(work,"合并明细.txt");
             if(!File.Exists(source))return;
-            string dir=Path.Combine(home,"合并记录");
+            string dir=Path.Combine(home,"Reports");
             ModImport.CheckParents(dir);
             Directory.CreateDirectory(dir);
             File.Copy(source,Path.Combine(dir,revision+".txt"));

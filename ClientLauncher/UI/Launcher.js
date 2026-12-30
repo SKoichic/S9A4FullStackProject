@@ -1,74 +1,19 @@
 "use strict";
 (() => {
   const get = id => document.getElementById(id);
-  const all = selector => [...document.querySelectorAll(selector)];
-  const art = [
-    ["sirocco","无形之希洛克","50% 26%"],
-    ["black-crow","黑鸦之境","50% 35%"],
-    ["exile-mountain","流放者山脉","50% 40%"],
-    ["swordsman","鬼剑士","50% 24%"]
-  ];
-  // 浏览器只保存原画偏好。作品目录及开关以本机启动器返回的结果为准。
-  const storageKey="poe.100cn.desktop.v1";
-  let picture=2;
-  function save(){
-    try{
-      localStorage.setItem(storageKey,JSON.stringify({picture,wallEdition:3}));
-    }catch{
-      toast("无法保存原画偏好，本次选择仅在当前页面保留。");
-    }
+  const bridge = window.chrome?.webview;
+  let timer;
+  function toast(text){
+    clearTimeout(timer);
+    get("notice").textContent=text;
+    get("notice").hidden=false;
+    timer=setTimeout(()=>{get("notice").hidden=true;},4600);
   }
-  function restore(){
-    try{
-      const pref=JSON.parse(localStorage.getItem(storageKey));
-      if(pref?.wallEdition===3&&Number.isInteger(pref.picture)&&art[pref.picture])picture=pref.picture;
-      if(pref && Object.hasOwn(pref,"library"))
-        localStorage.setItem(storageKey,JSON.stringify({picture,wallEdition:3}));
-    }catch{ /* 无法使用本地偏好时，显示默认原画。 */ }
-  }
-  const imagePath = i => "Wallpapers/"+art[i][0]+".jpg";
-  function pickImage(i){
-    picture=i;
-    hallNav.paint(i);
-    const [,label,focus]=art[i];
-    for(const image of all(".wallpaper")){
-      if(image.getAttribute("src")!==imagePath(i))image.src=imagePath(i);
-      image.alt="DNF 官方原画 · "+label;
-      image.style.setProperty("--focus",focus);
-    }
-    for(const b of all("[data-image]"))b.setAttribute("aria-pressed",String(Number(b.dataset.image)===i));
-  }
-  for(const list of all(".filmstrip,.artgrid")){
-    art.forEach(([,label],i)=>{
-      const b=document.createElement("button");
-      b.dataset.image=i;b.setAttribute("aria-label",label);b.title=label;
-      const img=new Image();img.alt="";
-      // 原画选择框使用的是全尺寸图片，首次打开再读，首页只请求当前原画。
-      if(list.closest("#artDialog"))img.dataset.src=imagePath(i);
-      else img.src=imagePath(i);
-      b.append(img);
-      if(list.classList.contains("artgrid"))b.append(label);
-      b.onclick=()=>{
-        pickImage(i);save();
-        if(hallNav.fromLink!==null){
-          const next=new URL(location.href);
-          next.searchParams.delete("art");
-          try{history.replaceState(null,"",next.href)}catch{}
-        }
-        if(get("artDialog").open)get("artDialog").close();
-      };
-      list.append(b);
-    });
-  }
-  get("openArt").onclick=()=>{
-    const dialog=get("artDialog");
-    for(const img of dialog.querySelectorAll("img[data-src]")){
-      img.src=img.dataset.src;
-      delete img.dataset.src;
-    }
-    dialog.showModal();
+  window.launchAction=action=>{
+    if(!bridge){toast("请通过 DNFLocalLauncher.exe 打开登录器。");return;}
+    bridge.postMessage(action);
   };
-  for(const b of all("[data-close]"))b.onclick=()=>b.closest("dialog").close();
+  for(const b of document.querySelectorAll("[data-close]"))b.onclick=()=>b.closest("dialog").close();
   function notice(title,message,confirm,proceed){
     get("dtitle").textContent=title;
     get("message").textContent=message;
@@ -80,182 +25,132 @@
     };
     get("detail").showModal();
   }
-  if(!hallNav.tile)restore();
-  if(hallNav.fromLink!==null&&!hallNav.tile)picture=hallNav.fromLink;
+  get("gmInfo").onclick=()=>notice("GM 管理暂未开放","当前版本仅保留入口。MySQL 服务端完成迁移后再接入 GM 管理功能。");
+  get("logs").onclick=()=>window.showLauncherLog("logs");
+  get("serviceLogs").onclick=()=>window.showLauncherLog("serviceLogs");
 
-  const bridge=window.chrome?.webview;
-  let latest=null,backups=[],timer,view=null;
-  function toast(text){
-    clearTimeout(timer);
-    get("notice").textContent=text;get("notice").hidden=false;
-    timer=setTimeout(()=>{get("notice").hidden=true;},4600);
+  // 原画与图库分开加载。首屏只读当前背景，图库打开时才创建缩略图按钮。
+  const art=[...Array.from({length:18},(_,i)=>`bg${i+1}.webp`),
+    "sirocco.jpg","black-crow.jpg","exile-mountain.jpg","swordsman.jpg"];
+  const storageKey="dnf100cn.launcher.wallpaper";
+  let picture=17;
+  try{
+    const saved=art.indexOf(localStorage.getItem(storageKey));
+    if(saved>=0)picture=saved;
+    else{
+      const old=JSON.parse(localStorage.getItem("poe.100cn.desktop.v1"));
+      if(old?.wallEdition===3&&Number.isInteger(old.picture)&&old.picture>=0&&old.picture<4)picture=18+old.picture;
+    }
+  }catch{ /* 本地偏好不可读时仍应正常启动。 */ }
+  const cover=document.querySelector(".wallpaper"), grid=document.querySelector(".artgrid");
+  const artDialog=get("artDialog");
+  const number=i=>String(i+1).padStart(2,"0");
+  function markPicture(){
+    for(const b of grid.children)b.setAttribute("aria-pressed",String(Number(b.dataset.image)===picture));
   }
-  window.launchAction=action=>{
-    if(!bridge){toast("请双击工作区里的 100CN 启动器。");return}
-    bridge.postMessage(action);
-  };
-  const settings=get("openSettings"),perks=get("perkDialog"),perkHint=get("perkHint");
-  const room=get("pcRoom"),diamond=get("blackDiamond"),savePerks=get("savePerks");
-  let perkId=0,perkTimer,perkRevision,perkSaving=false;
-  function showDiamond(enabled){
-    diamond.setAttribute("aria-checked",String(enabled));
-    get("diamondState").textContent=enabled?"开启":"关闭";
-  }
-  function setPerkState(text,enabled=false,error=false){
-    perkHint.textContent=text;
-    perkHint.classList.toggle("error",error);
-    room.disabled=diamond.disabled=savePerks.disabled=!enabled;
-    for(const button of perks.querySelectorAll("[data-close]"))button.disabled=perkSaving;
-  }
-  function requestPerks(action){
-    const id=++perkId;
-    perkSaving=action!=="read";
-    setPerkState(perkSaving?"正在保存…":"正在读取设置…");
-    perkTimer=setTimeout(()=>{
-      if(id!==perkId||!perks.open)return;
-      ++perkId;
-      perkSaving=false;
-      setPerkState("未收到启动器回复，请重新打开设置确认。",false,true);
-    },5000);
-    window.launchAction("perks:"+id+":"+action);
-  }
-  settings.onclick=()=>{
-    room.selectedIndex=-1;
-    get("diamondState").textContent="";
-    diamond.setAttribute("aria-checked","false");
-    perks.showModal();
-    requestPerks("read");
-  };
-  const perkNotice="保存后，下次开始游戏生效。";
-  room.onchange=()=>{perkHint.textContent=perkNotice};
-  diamond.onclick=()=>{
-    showDiamond(diamond.getAttribute("aria-checked")!=="true");
-    perkHint.textContent=perkNotice;
-  };
-  get("perkForm").onsubmit=e=>{
-    e.preventDefault();
-    if(savePerks.disabled||settings.disabled||!perks.open)return;
-    const on=diamond.getAttribute("aria-checked")==="true";
-    requestPerks(["save",room.value,on?1:0,perkRevision].join(":"));
-  };
-  perks.oncancel=e=>{if(perkSaving)e.preventDefault()};
-  perks.onclose=()=>{if(!perks.open){clearTimeout(perkTimer);++perkId}};
-  function receivePerks(data){
-    if(!perks.open||data.id!==perkId)return;
-    clearTimeout(perkTimer);
-    perkSaving=false;
-    if(data.error){
-      setPerkState(data.error,false,true);
-      perks.querySelector("[data-close]").focus();
-    }else if(data.saved){
-      perks.close();
-      toast("设置已保存，下次开始游戏生效。");
-    }else{
-      perkRevision=data.revision;
-      room.value=String(data.pcRoom);
-      showDiamond(data.blackDiamond);
-      setPerkState((perkRevision==="new"?"当前为默认设置。":"")+perkNotice,true);
-      room.focus();
+  function pickImage(index,save=true){
+    picture=(index+art.length)%art.length;
+    const path="Wallpapers/"+art[picture];
+    cover.src=path;
+    get("management").style.setProperty("--scenery",`url("${path}")`);
+    get("artNumber").textContent=`${number(picture)} / ${art.length}`;
+    markPicture();
+    if(save){
+      try{localStorage.setItem(storageKey,art[picture]);}
+      catch{toast("无法保存原画偏好，本次选择仅在当前页面保留。");}
     }
   }
+  cover.onerror=()=>{
+    if(picture!==20)pickImage(20,false);
+    else cover.hidden=true;
+  };
+  cover.onload=()=>{cover.hidden=false;};
+  get("prevArt").onclick=()=>pickImage(picture-1);
+  get("nextArt").onclick=()=>pickImage(picture+1);
+  get("openArt").onclick=()=>{
+    if(!grid.childElementCount){
+      art.forEach((_,i)=>{
+        const b=document.createElement("button");
+        b.dataset.image=i;
+        b.setAttribute("aria-label","原画 "+number(i));
+        b.style.backgroundPosition=`${(i%6)*20}% ${Math.floor(i/6)*100/3}%`;
+        b.onclick=()=>{pickImage(i);artDialog.close();};
+        const label=document.createElement("span");
+        label.textContent=number(i);
+        b.append(label);
+        grid.append(b);
+      });
+    }
+    markPicture();
+    artDialog.showModal();
+    grid.children[picture].focus();
+  };
+
   const mods=mountModPanel(notice);
+  get("modInfo").onclick=()=>notice("MOD 功能重构中","当前版本暂时关闭 MOD 管理、检测、校验与合并，恢复后另行开放。");
   function route(){
-    for(const d of all("dialog[open]"))d.close();
-    const key=location.hash.slice(1);
-    view=key==="saves"||key==="mods"?key:"home";
-    get("stage").hidden=view!=="home";
-    get("management").hidden=view==="home";
-    get("mods").hidden=view!=="mods";
-    get("saves").hidden=view!=="saves";
-    document.body.classList.toggle("in-management",view!=="home");
-    hallNav.update(view);
-    if(view==="mods")mods.open();
-    if(view==="saves"){
-      window.refreshBackups(backups,latest?.canBackup===true);
-      window.launchAction("list");
-    }
+    for(const d of document.querySelectorAll("dialog[open]"))d.close();
+    // MOD 功能重构期间不开放管理页，旧的 #mods 入口直接留在首页。
+    const managing=false;
+    get("stage").hidden=managing;
+    get("management").hidden=get("mods").hidden=!managing;
+    document.body.classList.toggle("in-management",managing);
+    if(managing)mods.open();
     window.scrollTo(0,0);
   }
-  const warmupBar=get("warmup");
-  let warmupFrame;
-  function showWarmup(warmup){
-    cancelAnimationFrame(warmupFrame);
-    if(!warmup){
-      warmupBar.hidden=true;
-      warmupBar.value=0;
-      return;
-    }
-    // 每秒按启动器的剩余时间校准，进度条只展示进度，不能触发游戏启动。
-    const {totalMs,remainingMs}=warmup;
-    const deadline=performance.now()+remainingMs;
-    warmupBar.hidden=false;
-    function draw(){
-      const remaining=Math.max(0,deadline-performance.now());
-      warmupBar.value=Math.max(warmupBar.value,1-remaining/totalMs);
-      if(remaining>0)warmupFrame=requestAnimationFrame(draw);
-    }
-    draw();
+  const play=get("play"), choose=get("chooseClient"), auto=get("autoClient");
+  const start=get("startService"), stop=get("stopService"), path=get("clientPath");
+  let client="";
+  function lockActions(){
+    play.disabled=choose.disabled=auto.disabled=start.disabled=stop.disabled=true;
   }
-  let idleBackupAllowed=null;
+  function send(button,action){
+    if(!bridge||button.disabled)return;
+    lockActions();
+    window.launchAction(action);
+  }
+  choose.onclick=()=>send(choose,"chooseClient");
+  auto.onclick=()=>{
+    if(!client)send(auto,"autoClient");
+    else notice("恢复自动查找？","将改为在登录器旁的 Client 目录中查找 DNF.exe，不会移动客户端文件。","自动查找",()=>send(auto,"autoClient"));
+  };
+  start.onclick=()=>send(start,"startService");
+  stop.onclick=()=>send(stop,"stopService");
+  play.onclick=()=>send(play,client?"play":"chooseClient");
   function setState(data){
-    const backupChanged=latest?.canBackup!==data.canBackup;
-    // 进入页面已请求列表，备份完成由宿主直接送回新列表。查角色等短操作只刷新按钮。
-    const becameAvailable=idleBackupAllowed===false&&data.canBackup===true;
-    if(!data.busy)idleBackupAllowed=data.canBackup;
-    latest=data;
-    settings.disabled=!bridge||data.busy||data.launching||data.playing||!data.canNpk;
-    settings.title=settings.disabled?"请在游戏退出、启动器空闲时调整特权。":"";
-    if(settings.disabled&&perks.open&&!perkSaving){
-      perks.close();
-      toast(settings.title);
-    }
     mods.state(data);
     get("serverText").textContent=data.label;
     get("service").dataset.phase=data.busy?"pending":data.phase;
-    get("play").disabled=!data.canPlay;
-    get("life").textContent=data.tip||"";
-    get("life").hidden=!data.tip;
-    showWarmup(data.warmup);
-    get("play").title=data.canPlay?"启动独立单机游戏":data.tip;
-    get("play").querySelector("span").textContent=data.launching?"正在启动":data.playing?"游戏运行中":"开始游戏";
-    get("play").setAttribute("aria-busy",String(data.launching));
-    if(view==="saves"&&backupChanged){
-      window.refreshBackups(backups,data.canBackup);
-      if(becameAvailable)window.launchAction("list");
-    }
+    const running=data.canStopService||data.phase==="ready"||data.phase==="stopping";
+    start.hidden=Boolean(running);
+    stop.hidden=!running;
+    start.disabled=!data.canStartService;
+    stop.disabled=!data.canStopService;
+    client=data.clientPath||"";
+    path.textContent=client||"未找到 DNF.exe";
+    path.title=client;
+    choose.disabled=auto.disabled=!data.canChooseClient;
+    choose.title=choose.disabled?"请在客户端和服务退出、登录器空闲后选择目录。":"选择 DNF.exe 所在目录";
+    const selecting=!client&&!data.launching&&!data.playing;
+    play.disabled=selecting?!data.canChooseClient:!data.canPlay;
+    play.querySelector("span").textContent=data.launching?"正在启动":data.playing?"客户端运行中":selecting?"选择客户端":"启动客户端";
+    play.setAttribute("aria-busy",String(Boolean(data.launching)));
+    get("life").textContent=selecting&&data.canStopService?"请先停止本机服务，再选择客户端目录。":
+      data.tip||(selecting?"请选择 DNF.exe 所在目录，或使用自动查找。":"");
   }
-  get("logs").onclick=()=>window.showLauncherLog("logs");
-  get("serviceLogs").onclick=()=>window.showLauncherLog("serviceLogs");
-  get("play").onclick=()=>{
-    if(!latest?.canPlay||get("play").disabled)return;
-    get("play").disabled=true;
-    get("life").hidden=false;
-    get("life").textContent="正在准备游戏…";
-    window.launchAction("play");
-  };
-  bridge?.addEventListener("message",e=>{
-    const data=e.data;
+  bridge?.addEventListener("message",({data})=>{
     if(data.type==="state")setState(data);
-    if(data.type==="perks")receivePerks(data);
     if(data.type==="notice")toast(data.message);
     if(data.type==="mods")mods.receive(data);
-    if(data.type==="backups"){
-      backups=data.entries;
-      if(view==="saves")window.refreshBackups(backups,latest?.canBackup===true);
-    }
   });
-  pickImage(picture);
-  const cover=document.querySelector("#cinema .wallpaper");
-  Promise.race([cover.decode().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,700))])
-    .then(()=>{window.launchAction("ready");route();});
-  window.addEventListener("hashchange",route);
-  window.addEventListener("pageshow",e=>{
-    if(!e.persisted)return;
-    // 导航已清空宿主预览和操作票据。按当前路径重新打开页面并等待新状态。
-    latest=idleBackupAllowed=null;
-    backups=[];
-    settings.disabled=get("play").disabled=true;
+  function initialize(){
+    lockActions();
     window.launchAction("ready");
     route();
-  });
+  }
+  pickImage(picture,false);
+  // 不再等待壁纸解码或定时器，宿主可立即返回服务状态。
+  initialize();
+  window.addEventListener("hashchange",route);
+  window.addEventListener("pageshow",e=>{if(e.persisted)initialize();});
 })();

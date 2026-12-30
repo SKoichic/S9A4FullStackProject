@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -372,9 +373,13 @@ internal static class ModImport
             else if (kind == "replay") ModSkillReplay.Validate(dest);
             else if (textResource)
             {
-                string text = DecodeText(File.ReadAllBytes(dest), part);
+                // 从同一份落盘回读数据校验文本和摘要，避免每个脚本再开一次文件。
+                byte[] bytes = File.ReadAllBytes(dest);
+                string text = DecodeText(bytes, part);
                 if (kind=="pvf" && !Plain.Contains(Path.GetExtension(relative)) && text.Split(['\r', '\n'], 2)[0].Trim() != "#PVF_File")
                     throw new InvalidDataException($"「{part}」首行应为 #PVF_File，请提供导出的文本脚本。");
+                resources.Add(new ModFile(relative, kind, bytes.LongLength, Convert.ToHexString(SHA256.HashData(bytes))));
+                continue;
             }
             using var input = File.OpenRead(dest);
             resources.Add(new ModFile(relative, kind, input.Length, Convert.ToHexString(SHA256.HashData(input))));
@@ -388,16 +393,21 @@ internal static class ModImport
     private static void CopyBounded(SourceItem item, Stream output)
     {
         using var input = item.Open();
-        byte[] buffer = new byte[65536];
-        long left = item.Length;
-        while (left > 0)
+        // 大批内置修复多数是小文本，避免每份分配 64 KiB。
+        byte[] buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(item.Length,65536));
+        try
         {
-            int read = input.Read(buffer, 0, (int)Math.Min(left, buffer.Length));
-            if (read == 0) throw new InvalidDataException($"资源「{item.Relative}」内容不完整。");
-            output.Write(buffer, 0, read);
-            left -= read;
+            long left = item.Length;
+            while (left > 0)
+            {
+                int read = input.Read(buffer, 0, (int)Math.Min(left, buffer.Length));
+                if (read == 0) throw new InvalidDataException($"资源「{item.Relative}」内容不完整。");
+                output.Write(buffer, 0, read);
+                left -= read;
+            }
+            if (input.ReadByte() != -1) throw new InvalidDataException($"资源「{item.Relative}」实际大小与声明不一致。");
         }
-        if (input.ReadByte() != -1) throw new InvalidDataException($"资源「{item.Relative}」实际大小与声明不一致。");
+        finally {ArrayPool<byte>.Shared.Return(buffer,clearArray:true);}
     }
 
     private static string DecodeText(byte[] bytes, string name)

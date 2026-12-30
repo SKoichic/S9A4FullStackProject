@@ -171,6 +171,11 @@ public sealed partial class GameSession
 	internal long NextHorn;
 
 	public string Phase = "CharacterList";
+	// Explicit MySQL session snapshot published only after op4 commits; clearing
+	// it returns the connection to CharacterList without touching local-file state.
+	internal FreshRoot.MySqlSessionSnapshot? MySqlSession;
+	internal int MySqlSelectedCharacterId;
+	internal int MySqlLastMoveTick;
 	// 副本日志内存缓冲（Boss结算/回城/断线/上限才落档）。
 	internal FileLog.DungeonLogBuffer? DungeonLog;
 	internal bool DungeonLogSettlementFlushed;

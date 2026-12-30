@@ -27,7 +27,14 @@ internal static class MySqlMigrationCatalog
 		return new[]
 		{
 			Load(assembly, 1, "b0_foundation", "0001_b0_foundation.sql"),
-			Load(assembly, 2, "b0_object_revisions", "0002_b0_object_revisions.sql")
+			Load(assembly, 2, "b0_object_revisions", "0002_b0_object_revisions.sql"),
+			Load(assembly, 3, "b1_identity_roster", "0003_b1_identity_roster.sql"),
+			Load(assembly, 4, "b2_character_state", "0004_b2_character_state.sql"),
+			Load(assembly, 5, "b3_wallet_assets", "0005_b3_wallet_assets.sql"),
+			Load(assembly, 6, "b2b3_remaining", "0006_b2b3_remaining.sql"),
+			Load(assembly, 7, "b4_mail", "0007_b4_mail.sql"),
+			Load(assembly, 8, "b5_relations", "0008_b5_relations.sql"),
+			Load(assembly, 9, "b6_progress_rewards", "0009_b6_progress_rewards.sql")
 		};
 	}
 
@@ -240,6 +247,75 @@ internal sealed class MySqlSchemaValidator
 		"s9_object_revisions"
 	};
 
+	internal static readonly string[] RequiredB1Tables =
+	{
+		"s9_accounts",
+		"s9_cloud_identities",
+		"s9_account_bans",
+		"s9_account_roster",
+		"s9_characters",
+		"s9_character_names",
+		"s9_former_character_names",
+		"s9_roster_orders",
+		"s9_roster_order_items"
+	};
+
+	internal static readonly string[] RequiredB2Tables =
+	{
+		"s9_character_growth",
+		"s9_character_state",
+		"s9_character_skills",
+		"s9_character_quests",
+		"s9_character_documents",
+		"s9_account_documents"
+	};
+
+	internal static readonly string[] RequiredB3Tables =
+	{
+		"s9_account_wallets",
+		"s9_character_wallets",
+		"s9_character_containers",
+		"s9_account_assets",
+		"s9_character_items",
+		"s9_account_items",
+		"s9_account_materials",
+		"s9_account_skins",
+		"s9_premium_contracts",
+		"s9_character_pets"
+	};
+
+	internal static readonly string[] RequiredB4Tables =
+	{
+		"s9_character_mails",
+		"s9_mail_attachments"
+	};
+
+	internal static readonly string[] RequiredB5Tables =
+	{
+		"s9_guilds",
+		"s9_guild_members",
+		"s9_guild_applications",
+		"s9_guild_cargo_state",
+		"s9_character_friends",
+		"s9_account_blocks",
+		"s9_marriage_records",
+		"s9_marriage_active_members"
+	};
+
+	internal static readonly string[] RequiredB6Tables =
+	{
+		"s9_character_fatigue",
+		"s9_character_duel_records",
+		"s9_account_tutorial_flags",
+		"s9_adventure_groups",
+		"s9_character_counters",
+		"s9_character_reward_receipts"
+	};
+
+	internal static readonly string[] RequiredTables = RequiredB0Tables.Concat(RequiredB1Tables)
+		.Concat(RequiredB2Tables).Concat(RequiredB3Tables).Concat(RequiredB4Tables)
+		.Concat(RequiredB5Tables).Concat(RequiredB6Tables).ToArray();
+
 	private readonly MySqlConnectionFactory _factory;
 	private readonly IReadOnlyList<MySqlMigration> _migrations;
 
@@ -274,7 +350,7 @@ internal sealed class MySqlSchemaValidator
 				throw new MySqlSchemaValidationException("migration_pending",
 					"Migration " + migration.Version + " ('" + migration.Name + "') has not been applied.");
 		}
-		foreach (string table in RequiredB0Tables)
+		foreach (string table in RequiredTables)
 		{
 			using var command = new MySqlCommand(
 				"SELECT `ENGINE` FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = @schema AND `TABLE_NAME` = @table",
@@ -283,9 +359,9 @@ internal sealed class MySqlSchemaValidator
 			command.Parameters.AddWithValue("@table", table);
 			object engine = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
 			if (engine == null || engine == DBNull.Value)
-				throw new MySqlSchemaValidationException("table_missing", "Required B0 table '" + table + "' is missing.");
+				throw new MySqlSchemaValidationException("table_missing", "Required storage table '" + table + "' is missing.");
 			if (!string.Equals(Convert.ToString(engine, CultureInfo.InvariantCulture), "InnoDB", StringComparison.OrdinalIgnoreCase))
-				throw new MySqlSchemaValidationException("table_engine_invalid", "Required B0 table '" + table + "' is not InnoDB.");
+				throw new MySqlSchemaValidationException("table_engine_invalid", "Required storage table '" + table + "' is not InnoDB.");
 		}
 	}
 

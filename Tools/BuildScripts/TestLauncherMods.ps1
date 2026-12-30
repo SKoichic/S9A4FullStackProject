@@ -1,8 +1,9 @@
 #requires -Version 7.2
 # 调用发布程序集中的实际实现，不运行窗口、不生成或修改游戏 PVF。
+param([string]$LauncherAssembly)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$assembly=Join-Path $root 'artifacts/程序/服务端/100CN典藏启动器/100CN启动器.dll'
+$assembly=if($LauncherAssembly){(Resolve-Path -LiteralPath $LauncherAssembly).Path}else{Join-Path $root 'artifacts/DNF100CN/LauncherUI/LauncherUI.dll'}
 $dll=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($assembly))
 $type=$dll.GetType('ModManager',$true)
 $instance=[Reflection.BindingFlags]'Instance,NonPublic'
@@ -23,8 +24,17 @@ try{
     $log=[Action[string]]{ param($text) }
     $ctorArgs=[object[]]@([string]$temp,[string]"$temp/client",[string]$temp,$readState.PSObject.BaseObject,$log.PSObject.BaseObject)
     $manager=$type.GetConstructors()[0].Invoke($ctorArgs)
+    $ctorArgs[0]="$temp/移动 后"
+    $ctorArgs[1]="$temp/移动 后/CLIENT"
+    $moved=$type.GetConstructors()[0].Invoke($ctorArgs)
+    $ctorArgs[1]="$temp/其他 客户端"
+    $external=$type.GetConstructors()[0].Invoke($ctorArgs)
+    if([IO.Path]::GetRelativePath($temp,$manager.Home) -cnotmatch '^LauncherUI[\\/]Mods[\\/][0-9A-F]{32}$' -or
+       [IO.Path]::GetFileName($manager.Home) -cne [IO.Path]::GetFileName($moved.Home) -or
+       $moved.Home -eq $external.Home){throw '客户端或整体搬迁的 MOD 清单隔离错误'}
     $repairs=$type.GetMethod('ReadRepairs',$instance)
     $initial=$repairs.Invoke($manager,$null)
+    if(![object]::ReferenceEquals($initial,$repairs.Invoke($manager,$null))){throw '内置修复未复用已验证变体'}
     foreach($key in 'wide-seria-v1','joann-entry-v1','bag-expansion-cn-v1','roster-ticket-v1'){
         if($key -notin $initial.Key){throw "内置修复缺件：$key"}
     }
@@ -53,6 +63,26 @@ try{
     $id=[Guid]::NewGuid().ToString('N')
     $pack=$import.Invoke($null,@($src,"$temp/staged",$id))
     if($pack.Files.Count -ne 2 -or $pack.Enabled -or ($pack.Files | Where-Object Kind -ne 'replay')){throw '回放导入状态不正确'}
+    $null=$manager.Import([string[]]@($src))
+    $catalog=Join-Path $manager.Home 'catalog.json'
+    $load=$type.GetMethod('Load',$instance)
+    $saved=$load.Invoke($manager,$null)
+    if(![object]::ReferenceEquals($saved,$load.Invoke($manager,$null)) -or
+       !(Test-Path -LiteralPath (Join-Path $manager.Folder $saved.Packs[0].Id)) -or
+       ($external.ListJson()|ConvertFrom-Json).entries.Count -or (Test-Path "$temp/client/extend")){throw '导入副本、清单缓存或隔离错误'}
+    # 不改变长度、时间戳和版本号的损坏也须失效；恢复原内容后可再次读取。
+    $bytes=[IO.File]::ReadAllBytes($catalog)
+    $modified=[IO.File]::GetLastWriteTimeUtc($catalog)
+    $invalid=[Text.Encoding]::UTF8.GetBytes(([Text.Encoding]::UTF8.GetString($bytes) -creplace '"Hash":"[0-9A-F]','"Hash":"G'))
+    [IO.File]::WriteAllBytes($catalog,$invalid)
+    [IO.File]::SetLastWriteTimeUtc($catalog,$modified)
+    Reject { $load.Invoke($manager,$null) }
+    [IO.File]::WriteAllBytes($catalog,$bytes)
+    if(($manager.ListJson()|ConvertFrom-Json).entries.Count -ne 1){throw '恢复清单后条目缺失'}
+    $legacy=Join-Path $temp 'client/extend/100CN管理'
+    [void][IO.Directory]::CreateDirectory($legacy)
+    [IO.File]::WriteAllText((Join-Path $legacy '清单.json'),'{}')
+    try{$null=$manager.PlanForLaunch();throw '未拒绝旧清单'}catch{if($_.Exception.GetBaseException().Message -notlike '*旧版 MOD*'){throw}}
     if($target.Invoke($null,@('replay/intro/a.rep')) -cne 'Replay/Intro/a.rep' -or
        $target.Invoke($null,@('replay/skillreplay/job/b.rep')) -cne 'Replay/SkillReplay/job/b.rep'){throw '回放路径映射不正确'}
     Reject { $target.Invoke($null,@('replay/intro/../outside.rep')) }
@@ -60,7 +90,7 @@ try{
     $rep[0]=$rep[0] -bxor 1
     [IO.File]::WriteAllBytes("$src/replay/intro/a.rep",$rep)
     Reject { $import.Invoke($null,@($src,"$temp/invalid",$id)) }
-    Write-Host "launcher-mods PASS repairs=$($initial.Length) variants gm-items=$($index.Items.Count) replay paths crc"
+    Write-Host "launcher-mods PASS repairs=$($initial.Length) variants gm-items=$($index.Items.Count) replay paths crc client-isolation cache-invalidation legacy-guard"
 }finally{
     $actual=(Resolve-Path -LiteralPath $temp).Path
     if($actual -eq $temp -and (Split-Path $actual -Leaf) -match '^cn100-mods-[0-9a-f]{32}$'){

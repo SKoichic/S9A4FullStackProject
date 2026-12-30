@@ -7,6 +7,8 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace FreshRoot;
@@ -18,13 +20,34 @@ internal static class SoloLogin
     internal readonly record struct Client(int Id, int Parent, long Created);
     // 仅按在运行的本机程序定位同套组件。两个布局均保留全路径、父子关系和创建时间校验。
     private static readonly DirectoryInfo CoreDirectory = new(AppContext.BaseDirectory);
+    internal static readonly bool LocalLayout = CoreDirectory.Name.Equals("Core", StringComparison.OrdinalIgnoreCase) &&
+        CoreDirectory.Parent?.Name.Equals("Server", StringComparison.OrdinalIgnoreCase) == true;
     private static readonly bool ReleaseLayout = CoreDirectory.Name == "核心" && CoreDirectory.Parent?.Name == "服务端";
     private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
     private static readonly string Programs = ReleaseLayout ? Path.Combine(Root, "服务端") : Path.Combine(Root, "06-版本成品", "单机版本");
-    internal static readonly string ClientDirectory = ReleaseLayout ? Path.Combine(Root, "客户端") : Path.Combine(Root, "06-版本成品", "客户端-脱壳");
-    private static readonly string BridgePath = Path.Combine(Programs, "单机通信", "DnfBridge.exe");
-    private static readonly string LauncherPath = Path.Combine(Programs, "100CN典藏启动器", "100CN启动器.exe");
+    internal static readonly string ClientDirectory = LocalLayout ? ResolveLocalClient() :
+        ReleaseLayout ? Path.Combine(Root, "客户端") : Path.Combine(Root, "06-版本成品", "客户端-脱壳");
+    private static readonly string BridgePath = LocalLayout ? Path.Combine(Root, "Server", "Bridge", "DnfBridge.exe") : Path.Combine(Programs, "单机通信", "DnfBridge.exe");
+    private static readonly string LauncherPath = LocalLayout ? Path.Combine(Root, "LauncherUI", "LauncherUI.exe") : Path.Combine(Programs, "100CN典藏启动器", "100CN启动器.exe");
     private static readonly string GamePath = Path.Combine(ClientDirectory, "DNF.exe");
+
+    private static string ResolveLocalClient()
+    {
+        // 本次 run 固定客户端快照。未选客户端时允许单独启服，但禁止游戏鉴权。
+        string? path = Environment.GetEnvironmentVariable("DNF100CN_CLIENT");
+        return !string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : string.Empty;
+    }
+
+    internal static string ModHome()
+    {
+        if (!LocalLayout) return Path.Combine(ClientDirectory, "extend", "100CN管理");
+        string? path = Environment.GetEnvironmentVariable("DNF100CN_MOD_HOME");
+        string mods = Path.Combine(Root, "LauncherUI", "Mods");
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
+            !string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), mods, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("无效的单机 MOD 目录。");
+        return Path.GetFullPath(path);
+    }
 
     // 保留的是验证当时的进程句柄。组件在看到游戏窗口后可以正常退出。
     // 游戏必须在验证后、该组件退出前创建。即使系统重用了进程号也不能认错。
@@ -45,13 +68,14 @@ internal static class SoloLogin
     }
 
     internal static Bridge? VerifiedBridge(Socket? request) => FindBridge(request, BridgePath);
-    internal static Client? GameClient(Socket? connection) => FindClient(connection, GamePath);
+    internal static Client? GameClient(Socket? connection) => ClientDirectory.Length == 0 ? null : FindClient(connection, GamePath);
 
     // The named pipe already restricts callers to the server's Windows user.
     // Match the actual pipe client and its live child, never a PID on its own.
-    internal static bool AuthorizeProfile(SafePipeHandle pipe, JsonElement data, CharStore store, AuthPending pending)
+    internal static async Task<bool> AuthorizeProfile(SafePipeHandle pipe, JsonElement data, CharStore store,
+        AuthPending pending, StorageRuntime? storage, CancellationToken ct = default)
     {
-        if (!OperatingSystem.IsWindows() || !GetNamedPipeClientProcessId(pipe, out int pid) ||
+        if (ClientDirectory.Length == 0 || !OperatingSystem.IsWindows() || !GetNamedPipeClientProcessId(pipe, out int pid) ||
             pid <= 0 || data.ValueKind != JsonValueKind.Object) return false;
         string? account = data.GetProperty("account").GetString();
         string? proof = data.GetProperty("password").GetString();
@@ -67,8 +91,11 @@ internal static class SoloLogin
         {
             if (!ReadProcess(launcher, pid, LauncherPath, out var owner) ||
                 !ReadProcess(child, bridgeId, BridgePath, out var bridge) ||
-                bridge.Parent != owner.Id || bridge.Created < owner.Created ||
-                !store.VerifyLocalProfile(account, proof, create) ||
+                bridge.Parent != owner.Id || bridge.Created < owner.Created) return false;
+            bool verified = storage == null
+                ? store.VerifyLocalProfile(account, proof, create)
+                : await storage.VerifyLocalProfileAsync(account, proof, create, ct).ConfigureAwait(false);
+            if (!verified ||
                 !GetNamedPipeClientProcessId(pipe, out int current) || current != pid ||
                 WaitForSingleObject(launcher, 0) != 258 || WaitForSingleObject(child, 0) != 258) return false;
             pending.SetLocalProfile(account, new Bridge(bridgeId, child));

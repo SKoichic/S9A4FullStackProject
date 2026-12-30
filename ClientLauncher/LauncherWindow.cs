@@ -6,27 +6,25 @@ internal sealed partial class LauncherWindow : Form
 {
     private static readonly string DisplayVersion = Application.ProductVersion;
     private const string Host = "cn100.launcher.invalid";
-    private readonly GameRuntime game;
+    private GameRuntime game;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private bool pageReady;
     private long? launchSince;
-    private long? warmupUntil;
     private WebView2? browser;
     private GameState state = new("unknown",0,false,0);
     private bool busy, preparing, exitRequested, initialized, canClose;
     private string working="", lastError="";
     private string? lastJson;
-    private bool catalogStarted;
     // 只缓存已投递的显示字段，不缓存游戏状态读取或操作前置校验。
     private readonly record struct PageState(GameState State,bool Busy,bool Preparing,bool Exiting,
-        bool Pending,int? Queued,string Working,bool ReadFailed);
+        bool Pending,int? Queued,string Working,bool ReadFailed,bool HasClient);
     private PageState? sentState;
 
     public LauncherWindow(GameRuntime runtime,EventWaitHandle wake)
     {
         game=runtime;
         this.wake=wake;
-        Text=$"100CN 典藏端 {DisplayVersion}  ·  本地单机";
+        Text="DNF100CN · 精灵之诗";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor=Color.FromArgb(12,16,29);
         ForeColor=Color.AntiqueWhite;
@@ -64,7 +62,7 @@ internal sealed partial class LauncherWindow : Form
         if(!Uri.TryCreate(source,UriKind.Absolute,out var uri) || uri.Scheme!="https" ||
            uri.Host!=Host || !uri.IsDefaultPort || uri.UserInfo.Length!=0)return false;
         var path=Uri.UnescapeDataString(uri.AbsolutePath);
-        return path=="/Launcher.html" || (!mainOnly && path=="/GmAdmin.html");
+        return path=="/Launcher.html";
     }
     private async Task LoadView()
     {
@@ -74,8 +72,7 @@ internal sealed partial class LauncherWindow : Form
         try
         {
             string ui=PortableCheck.RequireInterface();
-            string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "100CN典藏端","启动器","本地界面");
+            string profile=Path.Combine(AppContext.BaseDirectory,"Cache","WebView2");
             var view=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=BackColor,Visible=false};
             browser=view;
             surface.Controls.Add(view);
@@ -116,37 +113,33 @@ internal sealed partial class LauncherWindow : Form
                 if(string.IsNullOrEmpty(action)||action.Length>320000)return;
                 bool main=Local(e.Source,true);
                 int sequence=loadSequence;
-                int visit=savePageVisit;
                 BeginInvoke(new Action(async ()=>{
                     if(IsDisposed||browser?.CoreWebView2!=core||sequence!=loadSequence||
                        !Local(core.Source)||Local(core.Source,true)!=main)return;
                     try
                     {
-                        if(action=="shellReady"&&!main){RevealPage();return;}
-                        if(!main && !exitRequested && action.StartsWith("gm:",StringComparison.Ordinal))
-                        {
-                            if(!pageReady)RevealPage();
-                            await ExecuteGmAsync(action[3..],sequence);
-                            return;
-                        }
                         if(!main||!Local(core.Source,true))return;
                         if(action=="ready"){initialized=true;RevealPage();PushState(true);await FlushModList();return;}
                         if(!initialized||exitRequested)return;
-                        if((action is "list" or "backup" or "openBackups" or "exportTransfer" or "importTransfer" or "undoTransfer"
-                            || action.StartsWith("saveEdit:",StringComparison.Ordinal)) && !CurrentSavePage(visit))return;
-                        if(action=="tools:center"){CenterLauncher(Screen.FromControl(this));return;}
-                        if(action.StartsWith("shortcuts:",StringComparison.Ordinal)){await HandleShortcutsAsync(action);return;}
-                        if(action.StartsWith("tools:",StringComparison.Ordinal)){await RunTools(action,sequence);return;}
-                        if(action.StartsWith("perks:",StringComparison.Ordinal)){
-                            Send(game.PerkSettings(action,state,!busy&&!preparing));
+                        if(action is "chooseClient" or "autoClient" or "startService" or "stopService" or "play")
+                        {
+                            await Execute(action);
                             return;
                         }
+                        if(action=="tools:center"){CenterLauncher(Screen.FromControl(this));return;}
+                        if(action.StartsWith("tools:",StringComparison.Ordinal)){await RunTools(action,sequence);return;}
                         if(action is "logs" or "serviceLogs"){await SendLogsAsync(action);return;}
                         if(action.StartsWith("picker:",StringComparison.Ordinal)){await HandlePickerAsync(action);return;}
-                        if(action.StartsWith("saveEdit:",StringComparison.Ordinal)){await HandleSaveEditAsync(action[9..],sequence);return;}
-                        if(action=="list"){await SendBackups();return;}
+                        if(!game.HasClient)
+                        {
+                            if(action.StartsWith("mods:",StringComparison.Ordinal))Send("{\"type\":\"mods\",\"unavailable\":true}");
+                            else if(action.StartsWith("shortcuts:",StringComparison.Ordinal))Send("{\"type\":\"shortcuts\",\"error\":\"请先选择客户端目录。\"}");
+                            else return;
+                            Notify("请先在首页选择客户端目录。",true);
+                            return;
+                        }
+                        if(action.StartsWith("shortcuts:",StringComparison.Ordinal)){await HandleShortcutsAsync(action);return;}
                         if(action.StartsWith("mods:",StringComparison.Ordinal)){await ExecuteMods(action[5..]);return;}
-                        if(action is "play" or "backup" or "openBackups" or "exportTransfer" or "importTransfer" or "undoTransfer")await Execute(action);
                     }
                     catch(Exception ex){Notify("本次操作未完成。"+ex.Message,true);}
                 }));
@@ -164,7 +157,7 @@ internal sealed partial class LauncherWindow : Form
             core.ProcessFailed+=(_,e)=>{
                 if(!IsDisposed&&browser?.CoreWebView2==core)FailPage("本地界面进程异常。"+e.ProcessFailedKind);
             };
-            core.Navigate($"https://{Host}/Launcher.html?v={DisplayVersion}&ui=20261226audit3");
+            core.Navigate($"https://{Host}/Launcher.html?v={DisplayVersion}&ui=20261230modoff");
         }
         catch(Exception ex)
         {
@@ -218,33 +211,32 @@ internal sealed partial class LauncherWindow : Form
     private void PushState(bool force=false)
     {
         if(IsDisposed||!pageReady||!initialized)return;
-        var current=new PageState(state,busy,preparing,exitRequested,modPending,queuedMods,working,lastError.Length!=0);
-        // 倒计时取实时钟，不可用静态显示字段截断。正常轮询仍每秒读取状态。
-        if(!force&&!warmupUntil.HasValue&&sentState==current)return;
+        var current=new PageState(state,busy,preparing,exitRequested,modPending,queuedMods,working,lastError.Length!=0,game.HasClient);
+        if(!force&&sentState==current)return;
         bool blocked=busy||exitRequested;
+        bool owned=state.Pid>0&&game.OwnsService(state.Pid);
         string label=exitRequested?"正在退出":preparing?"正在启动":state.Playing?"游戏运行中":state.Phase switch {
-            "ready"=>"本机服务已就绪","offline"=>"独立单机","stopping"=>"正在保存存档",
+            "ready"=>owned?"本机服务已就绪":"服务由其他进程管理","offline"=>"服务未启动","stopping"=>"正在停止服务",
             "legacy"=>"旧服务端运行中","pending"=>"本机服务准备中",_=>"服务状态未知"
         };
         string tip=working.Length!=0?working:modPending?"请先到 MOD 管理恢复上次操作":
-            state.Playing?"退出游戏后可调整 MOD 和备份存档":
+            state.Playing?"退出游戏后可调整 MOD 和客户端目录":
             state.Grace>0?$"游戏正在退出 · {state.Grace} 秒":
+            !current.HasClient?(game.ManualClient?"已选目录不可用，请重新选择或恢复自动查找":"请选择包含 DNF.exe 的目录"):
             queuedMods>0&&state.CanPrepare?$"{queuedMods} 项 MOD 改动将在开始游戏时应用":state.Phase switch{
                 "legacy"=>"请先退出旧服务端","offline"=>"","ready"=>"",
                 "unknown"=>"请查看服务日志，确认服务状态",_=>label
             };
         bool idle=!blocked&&lastError.Length==0;
         if(!state.CanStart||preparing||exitRequested)ResetSaveEditor();
-        const int totalMs=GameRuntime.WarmupSeconds*1000;
-        var warmup=preparing&&!exitRequested&&warmupUntil is long until
-            ?new {totalMs,remainingMs=Math.Clamp(until-Environment.TickCount64,0L,totalMs)}
-            :null;
+        bool clientIdle=idle&&current.HasClient;
         var json=JsonSerializer.Serialize(new {type="state",phase=state.Phase,label,tip,
-            busy=blocked,modPending,canNpk=idle&&state.CanNpk,canPvf=idle&&state.CanPrepare,
-            canApply=idle&&!modPending&&state.CanPvf,version=DisplayVersion,
-            canPlay=idle&&!modPending&&state.CanPrepare,canBackup=idle&&state.CanPrepare,
-            canSaveEdit=idle&&!preparing&&state.CanStart,
-            playing=state.Playing,launching=preparing&&!exitRequested,warmup});
+            busy=blocked,modPending,canNpk=clientIdle&&state.CanNpk,canPvf=clientIdle&&state.CanPrepare,
+            canApply=clientIdle&&!modPending&&state.CanPvf,version=DisplayVersion,
+            clientPath=current.HasClient?game.ClientPath:"",canChooseClient=idle&&!modPending&&state.CanStart,
+            canStartService=idle&&!modPending&&state.CanStart,canStopService=idle&&owned&&state.CanStop,
+            canPlay=clientIdle&&!modPending&&(state.CanStart||owned&&state.CanPlay),
+            playing=state.Playing,launching=preparing&&!exitRequested});
         if(force||lastJson!=json)
         {
             if(!PostToPage(json,true))
@@ -255,7 +247,7 @@ internal sealed partial class LauncherWindow : Form
             }
             lastJson=json;
         }
-        sentState=warmupUntil.HasValue?null:current;
+        sentState=current;
     }
 
     private void Notify(string message,bool error=false)
@@ -333,16 +325,15 @@ internal sealed partial class LauncherWindow : Form
             RefreshState();
         PushState();
         if(prev.Phase=="ready"&&state.Phase=="offline")
-            Notify("服务端已退出，请查看服务日志。",true);
-        else if(prev.Playing&&!state.Playing&&state.Phase=="ready")
-            Notify("游戏已退出。需要备份时请打开存档管理。");
-        await FlushModList();
-        // 主页投递状态后的空闲轮询才启动预读。把首次点击、待恢复的事务及前台操作放在前面。
-        if(!catalogStarted&&!busy&&!exitRequested&&!IsDisposed&&!modPending&&pageReady&&initialized&&sentState.HasValue)
         {
-            catalogStarted=true;
-            _=game.Mods.WarmCatalogAsync();
+            busy=true;
+            try {await game.ReleaseDatabaseAsync();Notify("服务端已退出，请查看服务日志。",true);}
+            catch(Exception ex){Notify(ex.Message,true);}
+            finally {busy=false;PushState(true);}
         }
+        else if(prev.Playing&&!state.Playing&&state.Phase=="ready")
+            Notify("客户端已退出。");
+        await FlushModList();
     }
 
     private void ShowFolder(string directory)
@@ -360,11 +351,39 @@ internal sealed partial class LauncherWindow : Form
             folder=directory,items=entries.Take(500),clipped=entries.Length>500}));
     }
 
-    private void ProgressText(string message,long? deadline=null)
+    private void ProgressText(string message)
     {
         working=message;
-        warmupUntil=deadline;
         PushState();
+    }
+
+    private async Task ChangeClientAsync(bool automatic)
+    {
+        if(!state.CanStart || modPending)throw new IOException("请先关闭服务和游戏，完成待恢复的 MOD 操作。");
+        string root=game.WorkspaceRoot;
+        string? directory=null;
+        if(!automatic)
+        {
+            using var dialog=new FolderBrowserDialog { Description="选择直接包含 DNF.exe 的目录",UseDescriptionForTitle=true,
+                ShowNewFolderButton=false,InitialDirectory=game.ClientPath??root };
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            directory=dialog.SelectedPath;
+        }
+        ProgressText("正在检查客户端目录");
+        if(ModManager.FeatureEnabled) await game.Mods.PauseCatalogAsync();
+        await game.ReleaseDatabaseAsync();
+        if(exitRequested || !game.Read().CanStart || game.Mods.LaunchBlocked)return;
+        var next=await Task.Run(()=>{
+            if(directory==null)ClientLocation.Reset(root);
+            else ClientLocation.Save(root,directory);
+            return new GameRuntime(root);
+        });
+        game.ReleaseDisplayWatch();
+        game=next;
+        lastReport=null;
+        queuedMods=null;
+        modListRequested=false;
+        Notify(game.HasClient?"客户端目录已更新。":"未在 Client 目录的三层范围内找到 DNF.exe，请手动选择。",!game.HasClient);
     }
 
     private async Task Execute(string action)
@@ -373,27 +392,33 @@ internal sealed partial class LauncherWindow : Form
         busy=true;
         try
         {
-            if(action=="play")game.Mods.AllowCatalogPreload(false);
-            if(action=="openBackups"){ShowFolder(game.Backups.Folder);return;}
             int displayedPid=state.Pid;
             if(!RefreshState())throw new InvalidOperationException("无法读取本机服务状态。"+lastError);
-            if(action=="play")
+            if(action is "chooseClient" or "autoClient")await ChangeClientAsync(action=="autoClient");
+            else if(action=="startService")
+            {
+                ProgressText("正在检查本机服务");
+                await game.StartAsync(ProgressText);
+                Notify("MySQL 与本机服务已就绪。");
+            }
+            else if(action=="stopService")
+            {
+                ProgressText("正在关闭本机服务");
+                Notify(await game.StopAsync(displayedPid));
+            }
+            else if(action=="play")
             {
                 if(modPending)throw new InvalidOperationException("上次 MOD 切换尚未完成，请先到 MOD 管理恢复。");
-                if(!state.CanPrepare||state.Pid!=displayedPid)
+                if(!state.CanPrepare||state.Pid!=displayedPid || displayedPid!=0&&!game.OwnsService(displayedPid))
                     throw new InvalidOperationException("游戏或服务状态已变化，请稍候再试。");
                 preparing=true;
+                ProgressText("正在检查客户端和通信组件");
+                await Task.Run(game.PrepareClient);
+                if(exitRequested)return;
                 var prepared=await PrepareModsForPlayAsync(displayedPid);
                 if(exitRequested)return;
-                void ShowPlayProgress(string text,long? deadline)
-                {
-                    // 仅在服务已就绪的既有倒计时内让未取消的预读继续。此处不创建新任务。
-                    if(deadline.HasValue)game.Mods.AllowCatalogPreload(true);
-                    ProgressText(text,deadline);
-                }
-                int pid=await game.PreparePlayAsync(prepared.ServicePid,ShowPlayProgress,()=>exitRequested||IsDisposed);
+                int pid=await game.PreparePlayAsync(prepared.ServicePid,ProgressText,()=>exitRequested||IsDisposed);
                 if(exitRequested||pid==0)return;
-                game.Mods.AllowCatalogPreload(false);
                 launchSince=Environment.TickCount64;
                 ProgressText("正在启动单机游戏");
                 var result=await game.PlayAsync(pid,prepared.Revision,()=>exitRequested||IsDisposed,waiting=>{
@@ -402,30 +427,11 @@ internal sealed partial class LauncherWindow : Form
                 });
                 if(!exitRequested)Notify(result);
             }
-            else if(action is "exportTransfer" or "importTransfer" or "undoTransfer")
-            {
-                await TransferAsync(action,displayedPid);
-            }
-            else if(action=="backup")
-            {
-                if(state.Pid!=displayedPid||!state.CanPrepare)
-                    throw new InvalidOperationException("请先退出游戏，等待存档写入完成。");
-                ProgressText("正在备份存档");
-                string result=state.CanStop ? await game.StopAsync(state.Pid,true) : await game.SaveBackupAsync();
-                Notify(result);
-                await SendBackups(changed:true);
-            }
         }
         catch(Exception ex){Notify(ex.Message,true);}
         finally
         {
-            if(action=="play")
-            {
-                // 合包或布局升级取消的预读由下一次空闲轮询重新建立，普通启动继续原进度。
-                game.Mods.AllowCatalogPreload(true);
-                if(game.Mods.CatalogPreloadCanceled)catalogStarted=false;
-            }
-            busy=preparing=false;working="";launchSince=warmupUntil=null;
+            busy=preparing=false;working="";launchSince=null;
             if(!IsDisposed&&!exitRequested)
             {
                 RefreshState();PushState(true);

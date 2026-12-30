@@ -33,6 +33,7 @@ public static class Program
 			FileLog fileLog = new FileLog(root);
 			string text = args.FirstOrDefault() ?? "status";
 			AppConfig appConfig = AppConfig.Load(root, fileLog);
+			appConfig.BindLauncherStorage(text, args.Contains("--launcher-managed"));
 			int ipArg = Array.IndexOf(args, "--game-ip");
 			if (ipArg >= 0 && args.ElementAtOrDefault(ipArg + 1) != "127.0.0.1")
 				throw new ArgumentException("本地单机版只支持 127.0.0.1");
@@ -219,23 +220,19 @@ public static class Program
 			case "stop":
 				return Stop(root, fileLog);
 			case "status":
-				return Status(root, appConfig, fileLog);
+				return await StatusAsync(root, appConfig, fileLog);
 			case "preflight":
-				return Preflight(root, appConfig, fileLog);
+				return await PreflightAsync(root, appConfig, fileLog);
 			case "initialize-db":
-			{
-				CharStore charStore3 = new CharStore(appConfig, fileLog, root);
-				var (flag2, text4) = charStore3.InitializeDb();
-				fileLog.Write("initialize-db " + (flag2 ? "PASS " : "FAIL ") + text4 + " backend=" + charStore3.Backend);
-				return (!flag2) ? 1 : 0;
-			}
+				return await StorageMigrateConfiguredAsync(appConfig, fileLog);
 			case "validate-db":
-			{
-				CharStore charStore2 = new CharStore(appConfig, fileLog, root);
-				var (flag, text3) = charStore2.ValidateDb();
-				fileLog.Write("validate-db " + (flag ? "PASS " : "FAIL ") + text3 + " backend=" + charStore2.Backend);
-				return (!flag) ? 1 : 0;
-			}
+				return await StorageValidateConfiguredAsync(appConfig, fileLog);
+			case "storage-migrate":
+				return await StorageMigrateConfiguredAsync(appConfig, fileLog);
+			case "storage-validate":
+				return await StorageValidateConfiguredAsync(appConfig, fileLog);
+			case "storage-status":
+				return await StorageStatusConfiguredAsync(appConfig, fileLog);
 			case "mysql-b0-migrate":
 				return await MySqlB0Commands.MigrateAsync();
 			case "mysql-b0-validate":
@@ -248,6 +245,24 @@ public static class Program
 				return MySqlT0Catalog.ValidateCommand();
 			case "mysql-b0-dryrun":
 				return await MySqlB0DryRun.RunAsync(args);
+			case "mysql-b1-migrate":
+				return await MySqlB1Commands.MigrateAsync();
+			case "mysql-b1-validate":
+				return await MySqlB1Commands.ValidateAsync();
+			case "mysql-b1-selftest":
+				return await MySqlB1Commands.SelfTestAsync();
+			case "mysql-b2-b3-migrate":
+				return await MySqlB2B3Commands.MigrateAsync();
+			case "mysql-b2-b3-validate":
+				return await MySqlB2B3Commands.ValidateAsync();
+			case "mysql-b2-b3-selftest":
+				return await MySqlB2B3Commands.SelfTestAsync();
+			case "mysql-b4-b6-migrate":
+				return await MySqlB4B5B6Commands.MigrateAsync();
+			case "mysql-b4-b6-validate":
+				return await MySqlB4B5B6Commands.ValidateAsync();
+			case "mysql-b4-b6-selftest":
+				return await MySqlB4B5B6Commands.SelfTestAsync();
 			case "create-account":
 			{
 				string[] array = args.Where((string a) => a != "--root" && a != root).ToArray();
@@ -257,6 +272,14 @@ public static class Program
 					return 1;
 				}
 				using var saveLock = LockState(root);
+				if (StorageRuntime.IsMySql(appConfig))
+				{
+					using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+					await using StorageRuntime runtime = await StorageRuntime.OpenAsync(appConfig, fileLog, cts.Token);
+					bool created = await runtime.RegisterLocalAsync(array[1], array[2], cts.Token);
+					fileLog.Write("create-account " + array[1] + " backend=mysql result=" + (created ? "created" : "already-exists"));
+					return created ? 0 : 1;
+				}
 				CharStore charStore = new CharStore(appConfig, fileLog, root);
 				charStore.CreateAccount(array[1], array[2]);
 				charStore.FlushPendingSave();
@@ -264,7 +287,7 @@ public static class Program
 				return 0;
 			}
 			default:
-				Console.WriteLine("Commands: run | start | stop | status | preflight | initialize-db | validate-db | mysql-b0-migrate | mysql-b0-validate | mysql-b0-selftest | mysql-b0-t0-export | mysql-b0-catalog-check | mysql-b0-dryrun | create-account <account> <password>");
+				Console.WriteLine("Commands: run | start | stop | status | preflight | storage-migrate | storage-validate | storage-status | mysql-b0-migrate | mysql-b0-validate | mysql-b0-selftest | mysql-b0-t0-export | mysql-b0-catalog-check | mysql-b0-dryrun | mysql-b1-migrate | mysql-b1-validate | mysql-b1-selftest | mysql-b2-b3-migrate | mysql-b2-b3-validate | mysql-b2-b3-selftest | mysql-b4-b6-migrate | mysql-b4-b6-validate | mysql-b4-b6-selftest | create-account <account> <password>");
 				Console.WriteLine("Options: --root <dir>  (100CN local only)");
 				return 1;
 			}
@@ -363,14 +386,85 @@ public static class Program
 		return (moved.Count == 0 ? table : new ChannelTable(table, moved), games);
 	}
 
+	private static async Task<int> StorageMigrateConfiguredAsync(AppConfig cfg, FileLog log)
+	{
+		try
+		{
+			MySqlConnectionFactory factory = StorageRuntime.CreateFactory(cfg);
+			IReadOnlyList<MySqlMigrationResult> results = await new MySqlMigrationRunner(factory).MigrateAsync();
+			await new MySqlSchemaValidator(factory).ValidateAsync();
+			foreach (MySqlMigrationResult result in results)
+				log.Write("storage-migrate version=" + result.Version + " name=" + result.Name + " applied=" + (result.Applied ? "true" : "false"));
+			log.Write("storage-migrate PASS backend=mysql scope=" + cfg.Storage.WriterScope);
+			Console.WriteLine("storage-migrate PASS backend=mysql applied=" + results.Count(r => r.Applied));
+			return 0;
+		}
+		catch (Exception ex)
+		{
+			log.Write("storage-migrate FAIL " + ex.GetType().Name + " " + ex.Message);
+			Console.Error.WriteLine("storage-migrate FAIL " + ex.Message);
+			return 1;
+		}
+	}
+
+	private static async Task<int> StorageValidateConfiguredAsync(AppConfig cfg, FileLog log)
+	{
+		try
+		{
+			await StorageRuntime.ValidateConfiguredAsync(cfg);
+			log.Write("storage-validate PASS backend=mysql scope=" + cfg.Storage.WriterScope);
+			Console.WriteLine("storage-validate PASS backend=mysql");
+			return 0;
+		}
+		catch (Exception ex)
+		{
+			log.Write("storage-validate FAIL " + ex.GetType().Name + " " + ex.Message);
+			Console.Error.WriteLine("storage-validate FAIL " + ex.Message);
+			return 1;
+		}
+	}
+
+	private static async Task<int> StorageStatusConfiguredAsync(AppConfig cfg, FileLog log)
+	{
+		string mode = StorageRuntime.IsMySql(cfg) ? "mysql" : "local-file";
+		bool connected = false;
+		bool schemaValid = false;
+		try
+		{
+			if (mode == "mysql")
+			{
+				await StorageRuntime.ValidateConfiguredAsync(cfg);
+				connected = true;
+				schemaValid = true;
+			}
+		}
+		catch (Exception ex)
+		{
+			log.Write("storage-status FAIL " + ex.GetType().Name + " " + ex.Message);
+		}
+		log.Write($"storage-status backend={mode} connected={connected} schemaValid={schemaValid} scope={cfg.Storage.WriterScope}");
+		Console.WriteLine(JsonSerializer.Serialize(new
+		{
+			backend = mode,
+			connected,
+			schemaValid,
+			writerScope = cfg.Storage.WriterScope
+		}));
+		return mode == "local-file" || (connected && schemaValid) ? 0 : 1;
+	}
+
 	private static async Task<int> RunAsync(string root, AppConfig cfg, FileLog log)
 	{
 		using var stateLock = LockState(root);
+		// Resolve and log the configured Script.pvf at startup. Opening the
+		// archive stays lazy until a catalog actually reads from it.
+		PvfResources.Initialize(cfg, log, root);
 		ModCatalog.LoadForSession(fileLog: log);
 		using var cts = new CancellationTokenSource();
 		var listeners = new List<TcpListener>();
 		var workers = new List<Task>();
 		GmPipeHost gm = null;
+		StorageRuntime storageRuntime = null;
 		string pid = Environment.ProcessId.ToString();
 		void OnCancel(object sender, ConsoleCancelEventArgs e)
 		{
@@ -384,10 +478,13 @@ public static class Program
 		Console.CancelKeyPress += OnCancel;
 		try
 		{
-			var store = new CharStore(cfg, log, root);
+			if (StorageRuntime.IsMySql(cfg))
+				storageRuntime = await StorageRuntime.OpenAsync(cfg, log, cts.Token);
+			var store = new CharStore(cfg, log, root, legacyStateEnabled: storageRuntime == null);
 			string script = Path.Combine(root, cfg.ChannelScriptPath);
 			if (!File.Exists(script)) throw new FileNotFoundException("缺少频道表", script);
-			var table = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
+			var table = ChannelTable.Load(script, log,
+				storageRuntime == null && store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
 			if (table.Endpoints.Count == 0) throw new InvalidDataException("频道表无可用频道");
 			var channel = Listen(cfg.ChannelPort, listeners);
 			var bound = BindGamePorts(cfg, table, log, listeners);
@@ -395,28 +492,33 @@ public static class Program
 			var games = bound.Games;
 			table.SetBoundGamePorts(games.Select(l => ((IPEndPoint)l.LocalEndpoint).Port));
 			var relay = Listen(cfg.RelayPort, listeners);
-			log.Write($"freshroot starting backend={store.Backend} channels={table.Channels.Count} public={cfg.PublicAddress} ports={string.Join(",", listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port))}");
+			string storageMode = storageRuntime != null ? "mysql" : "local-file";
+			log.Write($"freshroot starting backend={store.Backend} storage={storageMode} channels={table.Channels.Count} public={cfg.PublicAddress} ports={string.Join(",", listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port))}");
 			var pending = new AuthPending();
-			var game = new GameServer(cfg, store, log, pending, table, new ChannelHandoff(log));
-			var auth = new AuthHttpHost(store, log, pending);
+			var handoff = new ChannelHandoff(log);
+			var game = storageRuntime == null
+				? new GameServer(cfg, store, log, pending, table, handoff)
+				: new GameServer(cfg, store, log, pending, table, handoff, storageRuntime);
+			var auth = new AuthHttpHost(store, log, pending, storageRuntime);
 			workers.Add(auth.RunAsync(cts.Token));
-			gm = new GmPipeHost(root, new GmApplication(store, game, log, root), log)
+			gm = new GmPipeHost(root, new GmApplication(store, game, log, root, storageRuntime), log)
 			{
-				ProfileLogin = (pipe, payload) => SoloLogin.AuthorizeProfile(pipe, payload, store, pending)
+				LocalHealth = () => cfg.LauncherManaged && storageRuntime is { IsLost: false } && !cts.IsCancellationRequested,
+				ProfileLogin = (pipe, payload, token) => SoloLogin.AuthorizeProfile(pipe, payload, store, pending, storageRuntime, token)
 			};
 			gm.Start();
 			// GM 热更新通道（Linux/云端工作台用）：只绑 loopback + token。
 			// 绑定失败不挡游戏服启动，工作台会回退停服写入并明确提示。
-			if (GmHttpHost.Enabled)
+			if (!cfg.LauncherManaged && GmHttpHost.Enabled)
 			{
-				try { workers.Add(new GmHttpHost(root, new GmApplication(store, game, log, root), log).RunAsync(cts.Token)); }
+				try { workers.Add(new GmHttpHost(root, new GmApplication(store, game, log, root, storageRuntime), log).RunAsync(cts.Token)); }
 				catch (Exception ex) { log.Write("gm-http unavailable: " + ex.Message); }
 			}
 			workers.Add(new ChannelServer(cfg, table, log, _ => 0u).RunAsync(channel, cts.Token));
 			workers.Add(game.RunRelayAsync(relay, cts.Token));
 			workers.AddRange(games.Select(listener => game.RunAsync(listener, cts.Token)));
 			// A completed placeholder would immediately stop the server via Task.WhenAny.
-			if (GameServer.AuctionServicesEnabled)
+			if (storageRuntime == null && GameServer.AuctionServicesEnabled)
 			{
 				workers.Add(game.StartAuctionBot(cts.Token));
 				log.Write($"auction-services open items=1 consignment=1 bot={(GameServer.AuctionBotEnabled?1:0)}");
@@ -457,6 +559,7 @@ public static class Program
 			finally
 			{
 				foreach (var listener in listeners) listener.Stop();
+				if (storageRuntime != null) await storageRuntime.DisposeAsync();
 				File.Delete(StopPath(root));
 				File.Delete(PidPath(root));
 				log.Write("freshroot stopped");
@@ -490,6 +593,10 @@ public static class Program
 	{
 		string path = PidPath(root);
 		if (!File.Exists(path) || !int.TryParse(File.ReadAllText(path), out int pid)) return 1;
+		string[] args = Environment.GetCommandLineArgs();
+		int expected = Array.IndexOf(args, "--expected-pid");
+		if (expected >= 0 && (expected + 1 >= args.Length || !int.TryParse(args[expected + 1], out int requested) || requested != pid))
+			return 1;
 		// Only the server holding this save directory lock can consume this request.
 		string tmp = StopPath(root) + "." + Environment.ProcessId;
 		File.WriteAllText(tmp, pid.ToString());
@@ -503,7 +610,7 @@ public static class Program
 		return 1;
 	}
 
-	private static int Status(string root, AppConfig cfg, FileLog log)
+	private static async Task<int> StatusAsync(string root, AppConfig cfg, FileLog log)
 	{
 		string path = PidPath(root);
 		bool flag = false;
@@ -519,21 +626,57 @@ public static class Program
 			}
 		}
 		bool flag2 = flag && File.Exists(ReadyPath(root)) && File.ReadAllText(ReadyPath(root)) == File.ReadAllText(path);
-		log.Write($"status alive={flag} ready={flag2} channelPort={cfg.ChannelPort} gamePort={cfg.GamePort} log={log.Path}");
+		bool mysql = StorageRuntime.IsMySql(cfg);
+		bool storageConnected = false;
+		bool schemaValid = false;
+		if (mysql)
+		{
+			try
+			{
+				await StorageRuntime.ValidateConfiguredAsync(cfg);
+				storageConnected = true;
+				schemaValid = true;
+			}
+			catch (Exception ex)
+			{
+				log.Write("DIAG status storage check failed " + ex.GetType().Name);
+			}
+		}
+		string storageMode = mysql ? "mysql" : "local-file";
+		bool storageReady = mysql ? flag2 && storageConnected && schemaValid : flag2;
+		log.Write($"status alive={flag} ready={flag2} storage={storageMode} storageReady={storageReady} channelPort={cfg.ChannelPort} gamePort={cfg.GamePort} log={log.Path}");
 		Console.WriteLine(JsonSerializer.Serialize(new
 		{
 			alive = flag,
-			ready = flag2
+			ready = flag2,
+			storage = storageMode,
+			storageReady,
+			storageConnected,
+			schemaValid
 		}));
 		return (!flag) ? 1 : 0;
 	}
 
-	private static int Preflight(string root, AppConfig cfg, FileLog log)
+	private static async Task<int> PreflightAsync(string root, AppConfig cfg, FileLog log)
 	{
 		int fails = 0;
-		var store = new CharStore(cfg, log, root);
+		bool mysql = StorageRuntime.IsMySql(cfg);
+		if (mysql)
+		{
+			try
+			{
+				await StorageRuntime.ValidateConfiguredAsync(cfg);
+				Check("storage-mysql", true, "backend=mysql schemaValid=true scope=" + cfg.Storage.WriterScope);
+			}
+			catch (Exception ex)
+			{
+				Check("storage-mysql", false, ex.GetType().Name + ": " + ex.Message);
+			}
+		}
+		var store = new CharStore(cfg, log, root, legacyStateEnabled: !mysql);
 		var script = Path.Combine(root, cfg.ChannelScriptPath);
-		var channelTable = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
+		var channelTable = ChannelTable.Load(script, log,
+			!mysql && store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
 		Check("config", ok: true, $"channel={cfg.ChannelPort} game={cfg.GamePort} public={cfg.PublicAddress}");
 		Check("channel-script", File.Exists(script) && channelTable.Endpoints.Count > 0,
 			$"channels={channelTable.Channels.Count} endpoints={channelTable.Endpoints.Count}");
@@ -554,7 +697,7 @@ public static class Program
 		}
 		catch (IOException e) { Check("port-free", false, e.Message); }
 		finally { foreach (var listener in listeners) listener.Stop(); }
-		Check("local-file", !store.PostgresUp, store.StateDir);
+		if (!mysql) Check("local-file", !store.PostgresUp, store.StateDir);
 		return (fails != 0) ? 1 : 0;
 		void Check(string name, bool ok, string detail)
 		{

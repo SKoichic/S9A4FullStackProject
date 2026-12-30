@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -24,13 +24,16 @@ public sealed class AuthHttpHost
 
 	private readonly AuthPending _pending;
 
+	private readonly StorageRuntime? _storage;
+
 	private TcpListener? _listener;
 
-	public AuthHttpHost(CharStore store, FileLog log, AuthPending pending)
+	internal AuthHttpHost(CharStore store, FileLog log, AuthPending pending, StorageRuntime? storage = null)
 	{
 		_store = store;
 		_log = log;
 		_pending = pending;
+		_storage = storage;
 	}
 
 	// Bind synchronously. Do not mark the server ready while another app owns the login port.
@@ -103,11 +106,15 @@ public sealed class AuthHttpHost
 				object payload;
 				if (text2 == "/auth/register")
 				{
-					(status, payload) = Register(body);
+					(status, payload) = _storage == null
+						? Register(body)
+						: await RegisterMySqlAsync(body, ct).ConfigureAwait(false);
 				}
 				else
 				{
-					(status, payload) = Login(body, client.Client);
+					(status, payload) = _storage == null
+						? Login(body, client.Client)
+						: await LoginMySqlAsync(body, client.Client, ct).ConfigureAwait(false);
 				}
 				await WriteJsonAsync(stream, status, payload, ct);
 			}
@@ -145,6 +152,65 @@ public sealed class AuthHttpHost
 			ok = true,
 			account = text
 		});
+	}
+
+	private async Task<(int Status, object Payload)> RegisterMySqlAsync(byte[] body, CancellationToken ct)
+	{
+		var (text, password, _, text2) = ParseCredentials(body);
+		if (text2 != null)
+			return (400, new { ok = false, error = text2 });
+		bool created;
+		try
+		{
+			created = await _storage!.RegisterLocalAsync(text, password, ct).ConfigureAwait(false);
+		}
+		catch (MySqlIdentityException ex)
+		{
+			_log.Write("DIAG auth-register account=" + text + " result=rejected code=" + ex.Code);
+			return (400, new { ok = false, error = ex.Code == "invalid_account" ? "bad account" : "注册信息无效" });
+		}
+		if (!created)
+		{
+			_log.Write("DIAG auth-register account=" + text + " result=already-exists");
+			return (409, new { ok = false, error = "账号已存在，请直接登录" });
+		}
+		_log.Write("DIAG auth-register account=" + text + " result=created backend=mysql");
+		return (200, new { ok = true, account = text });
+	}
+
+	private async Task<(int Status, object Payload)> LoginMySqlAsync(byte[] body, Socket? request, CancellationToken ct)
+	{
+		var (text, password, mac, text2) = ParseCredentials(body);
+		if (text2 != null)
+			return (400, new { ok = false, error = text2 });
+		if (AuthPending.NormalizeMac(mac).Length == 0)
+		{
+			_log.Write("DIAG auth-login account=" + text + " result=missing-mac");
+			return (400, new { ok = false, error = "需要本机 MAC，请更新登录器" });
+		}
+		MySqlLoginDecision decision;
+		try
+		{
+			decision = await _storage!.LoginLocalAsync(text, password, ct).ConfigureAwait(false);
+		}
+		catch (MySqlIdentityException ex)
+		{
+			_log.Write("DIAG auth-login account=" + text + " result=rejected code=" + ex.Code);
+			return (401, new { ok = false, error = "账号或密码无效" });
+		}
+		if (!decision.Allowed)
+		{
+			_log.Write("DIAG auth-login account=" + text + " result=" + decision.Code);
+			if (decision.Code == "account_disabled")
+				return (403, new { ok = false, error = "账号已停用" });
+			if (decision.Code == "account_banned")
+				return (403, new { ok = false, error = "账号已被封禁" });
+			return (401, new { ok = false, error = "账号或密码错误" });
+		}
+		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified backend=mysql");
+		_pending.Set(text, mac, SoloLogin.VerifiedBridge(request),
+			(request?.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? "");
+		return (200, new { ok = true, account = text });
 	}
 
 	private (int Status, object Payload) Login(byte[] body, Socket? request)
@@ -294,11 +360,13 @@ public sealed class AuthHttpHost
 		byte[] body = Encoding.UTF8.GetBytes(s);
 		string value = status switch
 		{
-			200 => "OK", 
-			400 => "Bad Request", 
-			401 => "Unauthorized", 
-			404 => "Not Found", 
-			_ => "OK", 
+			200 => "OK",
+			400 => "Bad Request",
+			401 => "Unauthorized",
+			403 => "Forbidden",
+			404 => "Not Found",
+			409 => "Conflict",
+			_ => "OK",
 		};
 		string s2 = $"HTTP/1.1 {status} {value}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
 		await stream.WriteAsync(Encoding.ASCII.GetBytes(s2), ct);

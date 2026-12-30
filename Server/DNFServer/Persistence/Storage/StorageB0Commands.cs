@@ -147,16 +147,20 @@ internal static class MySqlB0Commands
 	{
 		var runner = new MySqlMigrationRunner(factory);
 		IReadOnlyList<MySqlMigrationResult> first = await runner.MigrateAsync().ConfigureAwait(false);
-		Assert(first.Count == 2 && first[0].Applied && first[0].Version == 1
-			&& first[1].Applied && first[1].Version == 2, "initial migrations apply in order");
+		Assert(first.Count == 9 && first[0].Applied && first[0].Version == 1
+			&& first[1].Applied && first[1].Version == 2
+			&& first[2].Applied && first[2].Version == 3
+			&& first[3].Applied && first[3].Version == 4
+			&& first[4].Applied && first[4].Version == 5, "initial migrations apply in order");
 		var validator = new MySqlSchemaValidator(factory);
 		await validator.ValidateAsync().ConfigureAwait(false);
 		IReadOnlyList<MySqlMigrationResult> second = await runner.MigrateAsync().ConfigureAwait(false);
-		Assert(second.Count == 2 && !second[0].Applied && !second[1].Applied, "repeated migration is a no-op");
+		Assert(second.Count == 9 && !second[0].Applied && !second[1].Applied && !second[2].Applied
+			&& !second[3].Applied && !second[4].Applied, "repeated migration is a no-op");
 		await validator.ValidateAsync().ConfigureAwait(false);
 		object historyCount = await ScalarAsync(factory,
-			"SELECT COUNT(*) FROM `s9_schema_migrations` WHERE `version` = 1").ConfigureAwait(false);
-		Assert(Convert.ToInt64(historyCount, CultureInfo.InvariantCulture) == 1, "one migration history row");
+			"SELECT COUNT(*) FROM `s9_schema_migrations` WHERE `version` BETWEEN 1 AND 9").ConfigureAwait(false);
+		Assert(Convert.ToInt64(historyCount, CultureInfo.InvariantCulture) == 9, "nine migration history rows");
 	}
 
 	private static async Task TestLeaseAsync(MySqlConnectionFactory factory)

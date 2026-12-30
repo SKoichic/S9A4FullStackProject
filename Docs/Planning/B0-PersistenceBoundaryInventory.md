@@ -1,6 +1,6 @@
 # B0 字段与代码边界清单
 
-> 本清单是 **B0 容器级盘点与路由基线**，不是各领域最终物理表设计。`FileDb` 的 34 个根属性、服务端生产代码内 104 处直接文件系统调用（含 2 处异步导出）和 34 个仍引用 Npgsql 的源码文件均被封账。全量静态叶字段、动态 JSON 键和参考到逻辑目标的映射已另由 [T0 目录与 G0 决策](B0-T0-G0-MappingAndDryRun.md) 固化（486 个类型化叶字段、160 个动态键、5 条参考映射）；B2–B6 开工时仍须按本文“聚合边界”规则把逻辑目标落实为物理表/受限 JSON 列，不能把 `StateJson` 整包作为最终不透明字段。
+> 本清单是 **B0 容器级盘点与路由基线**，不是各领域最终物理表设计。`FileDb` 的 34 个根属性、服务端生产代码内 106 处直接文件系统调用（含 2 处异步导出）和 34 个仍引用 Npgsql 的源码文件均被封账。全量静态叶字段、动态 JSON 键和参考到逻辑目标的映射已另由 [T0 目录与 G0 决策](B0-T0-G0-MappingAndDryRun.md) 固化（486 个类型化叶字段、160 个动态键、5 条参考映射）；B2–B6 开工时仍须按本文“聚合边界”规则把逻辑目标落实为物理表/受限 JSON 列，不能把 `StateJson` 整包作为最终不透明字段。
 
 ## 1. 机器门禁与权威文件
 
@@ -8,9 +8,9 @@
 - 校验入口：[audit_persistence.py](../../Tools/StorageAudit/audit_persistence.py)。运行 `python Tools/StorageAudit/audit_persistence.py`，当前输出：
 
 ```text
-[OK] persistence writes: 31 files, 98 unique lines, 104 hits covered
+[OK] persistence writes: 32 files, 100 unique lines, 106 hits covered
 [OK] FileDb fields: 34 fields matched by name and declared type
-[OK] legacy PostgreSQL: 34 files, 271 API lines still registered for later batches
+[OK] legacy PostgreSQL: 34 files, 266 API lines still registered for later batches
 B0 static persistence boundary audit passed.
 ```
 
@@ -74,7 +74,7 @@ B0 static persistence boundary audit passed.
 - `EpicPieces`（FileDb 根）与 `AdventureAccounts` 内同名/`JourneyDismantled` 是两套口径；B6 必须完成比较、选定唯一权威并保留迁移前审计证据。
 - `AccountFixedItems` 与 `NewCharCeraGranted` 仅作旧档输入/审计兼容，不获得新的运行时写入权；`AccountCubes` 与现行每次创角补足规则才是目标行为，B3 设计需引用具体消费者与回滚路径。
 
-## 4. 服务端直接写入点（31 文件 / 104 次）
+## 4. 服务端直接写入点（32 文件 / 106 次）
 
 `embedded-test` 是生产文件中内嵌自测的临时写入；`maintenance-tool` 是必须退出运行路径的旧档修复旁路。两者不能当成可继续扩展的持久化入口。逐行精确文本与次数以机器清单为准。
 
@@ -96,6 +96,7 @@ B0 static persistence boundary audit passed.
 | `Server/DNFServer/GmWeb/GmApplication.cs` | account-preference | 4 | GmApplication.Convenience；B2 角色界面/快捷设置：旧 convenience.json 按角色迁移为带版本的偏好记录，经 B2 服务提交。 |
 | `Server/DNFServer/GmWeb/GmPanelRates.cs` | operator-config | 4 | GmPanelRates；B7 全服运营配置域：全服与角色经营倍率，CAS 修订与审计流水同事务；资产变更通过 B3 领域接口。 |
 | `Server/DNFServer/Infrastructure/FileLog.cs` | diagnostic-log | 5 | Infrastructure/FileLog；非业务持久化：本地诊断日志轮转与读取，保留敏感数据脱敏约束，不迁移进 MySQL 玩家表。 |
+| `Server/DNFServer/Persistence/Storage/StorageB1Commands.cs` | embedded-test | 2 | Persistence/Storage/StorageB1Commands；B1 真实 MySQL 自测的临时运行目录创建和清理，只供隔离自测，不属于业务权威状态，不进入数据库。 |
 | `Server/DNFServer/Persistence/Storage/StorageB0DryRun.cs` | diagnostic-artifact | 2 | Persistence/Storage/MySqlB0DryRun；B0 全新空库干跑显式 `--report` 报告及目录创建；只写运维指定路径，不属于业务权威状态，不进入数据库。 |
 | `Server/DNFServer/Persistence/Storage/StorageT0Catalog.cs` | diagnostic-artifact | 1 | Persistence/Storage/MySqlT0Catalog；反射叶字段显式 `--output` 导出；只供 T0 目录重建，不属于业务权威状态，不进入数据库。 |
 | `Server/DNFServer/Persistence/CharStore.BladeSong.cs` | business-store | 3 | CharStore.BladeSong；B6 刃影之歌状态；当前写整份 store 的旁路必须改为领域写入 + B0 UnitOfWork，禁止保留整包文件为运行时第二权威。 |
@@ -114,7 +115,7 @@ B0 static persistence boundary audit passed.
 
 说明：`CharStore.cs` 同时含生产整根快照保存、临时自测写入；因此分类为混合。`GmApplication` 的 convenience 文件已确认是每角色 GM/快捷设置，归 B2 偏好，不是 GM 令牌；GM 令牌由 `GmHttpHost` 的受保护文件承担。
 
-## 5. 仍依赖 Npgsql 的旧代码边界（34 文件 / 271 API 行）
+## 5. 仍依赖 Npgsql 的旧代码边界（34 文件 / 266 API 行）
 
 此表不表示该文件的所有存储都已迁移，而是 B1–B8 需要逐步消除的 PG 兼容范围。新增 Npgsql 文件/API 行会使门禁失败，防止迁移过程中长出第二套长期后端。
 

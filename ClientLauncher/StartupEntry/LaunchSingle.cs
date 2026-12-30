@@ -6,13 +6,13 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("100CN 典藏端 · 启动单机")]
+[assembly: AssemblyTitle("DNF100CN · 精灵之诗")]
 [assembly: AssemblyVersion("1.3.0.0")]
 [assembly: AssemblyInformationalVersion("1.3")]
 
 internal static class StartSolo
 {
-    // 用 Windows 自带的 .NET Framework 4 启动。即使缺 .NET 10 也能提示安装桌面运行时。
+    // 使用 Windows 自带的 .NET Framework 4；只从入口同级加载随包桌面程序。
     [STAThread]
     private static int Main(string[] args)
     {
@@ -21,22 +21,11 @@ internal static class StartSolo
         try
         {
             var here=new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-            string developer=Path.Combine(here.FullName,@"06-版本成品\单机版本\100CN典藏启动器");
-            string packaged=Path.Combine(here.FullName,"100CN典藏启动器");
-            bool release=here.Name=="服务端";
-            // 工作区整体移动后，最外层目录也可能叫“服务端”。两套入口同时存在时不猜。
-            if(release && Directory.Exists(developer) && Directory.Exists(Path.Combine(here.FullName,@"01-单机运行\服务端")))
-            {
-                if(Directory.Exists(packaged) || Directory.Exists(Path.Combine(here.FullName,"核心")) ||
-                    Directory.Exists(Path.Combine(here.FullName,"单机通信")))
-                    throw new InvalidOperationException("此处同时存在两套目录。请从要使用的那一套 100CN典藏启动器 目录直接打开 100CN启动器.exe。");
-                release=false;
-            }
-            string folder=release ? packaged : developer;
-            string exe=Path.Combine(folder,"100CN启动器.exe");
+            string folder=Path.Combine(here.FullName,"LauncherUI");
+            string exe=Path.Combine(folder,"LauncherUI.exe");
             foreach(string suffix in new[]{".exe",".dll",".deps.json",".runtimeconfig.json"})
                 if(!File.Exists(Path.ChangeExtension(exe,suffix)))
-                    throw new FileNotFoundException("缺少 100CN启动器"+suffix+"。请完整解压，保留同级的「服务端」和「客户端」，恢复同版启动器。");
+                    throw new FileNotFoundException("缺少 LauncherUI"+suffix+"。请完整解压，保留入口旁的 LauncherUI 和 Server 目录。");
             var probe=new ProcessStartInfo(exe,"--check-runtime"){
                 UseShellExecute=false, WorkingDirectory=folder, CreateNoWindow=true,
                 RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8
@@ -63,7 +52,7 @@ internal static class StartSolo
                 error.GetAwaiter().GetResult();
                 if(child.ExitCode==20 && report.Length!=0)throw new InvalidOperationException(report);
                 if(child.ExitCode!=0 || report.Length==0)
-                    throw new InvalidOperationException("无法载入 100CN 启动器。请安装或修复 Microsoft .NET 10 桌面运行时（Windows Desktop Runtime x64，可用离线安装程序），再试一次。\n检查代码 "+child.ExitCode);
+                    throw new InvalidOperationException("无法载入 DNF100CN 登录器。请恢复 LauncherUI\\Runtime 中随包的 .NET 10 桌面运行时（x64）。\n检查代码 "+child.ExitCode);
             }
             if(check)Write(report);
             // 旧版没有接管信号。必须先收齐非空的成功报告并核对退出码。
@@ -73,7 +62,7 @@ internal static class StartSolo
         catch(Exception e)
         {
             if(check)Write(e.Message);
-            else MessageBox.Show(e.Message,"100CN 典藏端 · 启动检查",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            else MessageBox.Show(e.Message,"DNF100CN · 启动检查",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             return 1;
         }
     }

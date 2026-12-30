@@ -12,7 +12,7 @@ internal sealed partial class GameRuntime
     // 只传本次独立服务进程号与已核对的 MOD 清单版本。路径和服务地址由工作区固定。
     private async Task<int> LaunchOnceAsync(int servicePid,string revision,Func<bool> closing)
     {
-        string launcher=Path.Combine(AppContext.BaseDirectory,"100CN启动器.exe");
+        string launcher=Path.Combine(AppContext.BaseDirectory,"LauncherUI.exe");
         using var identity=WindowsIdentity.GetCurrent();
         bool elevated=new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         // 服务端按实际进程映像确认启动器。管理员用 dotnet 打开时也须交给同目录的正式宿主。
@@ -61,16 +61,16 @@ internal sealed partial class GameRuntime
                     while(!closing())
                     {
                         var now=Read();
-                        if(now.Playing||now.Phase!="ready"||now.Pid!=servicePid||preparedPid!=servicePid||Mods.HasPending)
+                        if(now.Playing||now.Phase!="ready"||now.Pid!=servicePid||preparedPid!=servicePid||Mods.LaunchBlocked)
                             throw new IOException("游戏或服务状态已变化，已取消自动重试。");
                         if(now.Grace==0)break;
                         await Task.Delay(150);
                     }
                     if(closing())return;
-                    await Task.Run(()=>Mods.RequireApplied(revision));
+                    if(ModManager.FeatureEnabled) await Task.Run(()=>Mods.RequireApplied(revision));
                     if(closing())return;
                     var retryState=Read();
-                    if(!retryState.CanPlay||retryState.Pid!=servicePid||preparedPid!=servicePid||Mods.HasPending)
+                    if(!retryState.CanPlay||retryState.Pid!=servicePid||preparedPid!=servicePid||Mods.LaunchBlocked)
                         throw new IOException("游戏或服务状态已变化，已取消自动重试。");
                     retryProgress(false);
                     Log($"正在重试一次，沿用服务进程 {servicePid} 与 MOD 清单 {revision}。");
@@ -89,7 +89,7 @@ internal sealed partial class GameRuntime
         {
             10=>"游戏或服务端状态已改变。请确认游戏已经退出，等服务端就绪后再试。",
             11=>"请使用创建本机存档的 Windows 用户，并确认独立单机存档和身份文件配套。",
-            12=>"本机通信组件没有就绪。请检查启动器同级的「单机通信」目录是否完整。",
+            12=>"本机通信组件没有就绪。请检查 Server/Bridge 目录是否完整。",
             13=>"首次建立单机档失败，已保留原有文件。请检查本机服务端是否就绪。",
             14=>"本机存档未能通过验证。请保留独立单机目录及配套备份。",
             15=>"本机档案已就绪，但游戏未能启动。请检查客户端文件及 Windows 授权。",
@@ -106,11 +106,11 @@ internal sealed partial class GameRuntime
         bool Current()
         {
             var now=Read();
-            return now.CanPlay&&now.Pid==servicePid&&!Mods.HasPending;
+            return now.CanPlay&&now.Pid==servicePid&&!Mods.LaunchBlocked;
         }
         int stage=10;
         // 直接将 --open-solo 传给运行时宿主也不应启动一次无法核准的通信组件。
-        if(!Matches(Environment.ProcessPath,Path.Combine(AppContext.BaseDirectory,"100CN启动器.exe")))return stage;
+        if(!Matches(Environment.ProcessPath,Path.Combine(AppContext.BaseDirectory,"LauncherUI.exe")))return stage;
         try
         {
             void CheckFiles()
@@ -126,7 +126,7 @@ internal sealed partial class GameRuntime
                 if(closing())return stage;
             }
             if(!Current())return stage;
-            await Task.Run(()=>Mods.RequireApplied(revision));
+            if(ModManager.FeatureEnabled) await Task.Run(()=>Mods.RequireApplied(revision));
             if(closing?.Invoke()==true||!Current())return stage;
             stage=11;
             var profile=SoloProfile.Open(state);
@@ -147,7 +147,7 @@ internal sealed partial class GameRuntime
                 if(closing?.Invoke()==true||!Current())return 10;
                 bool compatible=await Task.Run(()=>
                 {
-                    Mods.RequireApplied(revision);
+                    if(ModManager.FeatureEnabled) Mods.RequireApplied(revision);
                     return NeedsStartupScheduling();
                 });
                 if(closing?.Invoke()==true)return 10;

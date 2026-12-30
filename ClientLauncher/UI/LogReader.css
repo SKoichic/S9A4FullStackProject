@@ -125,17 +125,7 @@
 #bugReport .bug-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 #bugReport .bug-actions:has(>button[hidden]+button[hidden]){display:none}
 #bugReport .btn{border-radius:4px}
-@media(max-width:790px){
-  #cinema .utilities{right:4.5%;gap:12px}
-  #cinema .utilities button{gap:5px;font-size:13px}
-}
-@media(max-width:660px){
-  #cinema{padding-bottom:96px}
-  #cinema .utilities{display:grid;grid-template-columns:repeat(3,max-content);gap:2px 16px}
-}
 @media(max-width:400px){
-  #cinema{padding-bottom:130px}
-  #cinema .utilities{grid-template-columns:repeat(2,max-content)}
   #logReader .lr-head{gap:8px}
   #logReader [data-bug-collect]{padding:4px 7px;font-size:13px}
   #logReader [data-bug-collect] i{display:none}

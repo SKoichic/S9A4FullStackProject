@@ -510,3 +510,51 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 - T0/G0 固化：`Tools/StorageAudit/t0-persistence-catalog.json` 记录由服务端反射与持久化源码重建的 486 个类型化叶字段（覆盖 34/34 个 `FileDb` 根）、160 个动态 JSON 键（204 处源码位置、205 次引用）、5 条参考到目标映射及 190 个源文件指纹；未登记缺口为空。动态目标为 `s9_character_domain` 157 个、`s9_account_cargo` 3 个，均为后续批次须物理落实的逻辑目标，不能替换为整包不透明列。`g0-source-ledger.json` 按负责人确认记录父目录下开发组共享自有项目可复用，同时保留第三方 MySQL/依赖/游戏资源的分发边界。`StorageT0Catalog.cs` 与 `StorageB0Commands.cs` 将 T0/G0 接入程序集内嵌清单和 `mysql-b0-t0-export` / `mysql-b0-catalog-check` 门禁，`build_t0_catalog.py --check` 通过。
 - 全新空库干跑：`StorageB0DryRun.cs` 与 `mysql-b0-dryrun --report <path>` 只读取专用 `DNF_MYSQL_TEST_CONNECTION`，随机创建并确认目标为空库，顺序验证迁移/结构/重放、内嵌 T0/G0 门禁和事务基础设施烟雾，最后仅删除自建临时库。2026-12-29 在隔离便携 MySQL 8.4.10 实测输出 PASS（T0=486、dynamicKeys=160、G0=7、`legacyImport=false`），清理后临时库残留为 0，测试实例已停止并删除临时目录；未读取旧 JSON/旧数据库，未导入正式历史数据。
 - 边界：接口、失败语义与交接规则见 [MySQL B0 实现契约](../Planning/MySQLB0ImplementationContract.md)，T0/G0 与干跑细则见 [B0 T0/G0 映射与干跑契约](../Planning/B0-T0-G0-MappingAndDryRun.md)。本阶段未把 MySQL 接入 `run`/`stop`/`initialize-db`、现有 `CharStore` 或任何业务存档，未导入历史数据，未删除 Npgsql/JSON 分支，未移动或修改登录器；不将骨架完成等同于旧后端退场。当前目标为全新服务端，B0 中静态叶字段映射、G0 决策与全新空库干跑已完成；历史正式导入不在本次验收范围。按负责人指令暂停于 B1 之前，等待下一阶段指令。
+
+### MySQL B1 账号、角色与身份存储批（2026-12-29，阶段进展）
+
+- 按负责人指令在 B0 后继续 B1 的独立存储层：新增嵌入迁移 `0003_b1_identity_roster.sql`（版本 3），一次新增 9 张表（`s9_accounts`、`s9_cloud_identities`、`s9_account_bans`、`s9_account_roster`、`s9_characters`、`s9_character_names`、`s9_former_character_names`、`s9_roster_orders`、`s9_roster_order_items`），现共 16 张表；未改历史迁移 0001/0002，迁移校验和/重放语义保持。共享迁移清单、结构校验与 B0 回归自测计数同步到版本 3。
+- 存储 API 落在 [StorageIdentity.cs](../../Server/DNFServer/Persistence/Storage/StorageIdentity.cs)、[StorageRoster.cs](../../Server/DNFServer/Persistence/Storage/StorageRoster.cs)、[StorageB1Commands.cs](../../Server/DNFServer/Persistence/Storage/StorageB1Commands.cs)：PBKDF2-SHA256 密码散列、账号启停与修订、云身份预配/显式绑定、封禁与到期判定、登录决策；账号槽位容量 CAS、角色 ID 稳定序列分配、规范化名字唯一、改名旧名保留 180 天与历史追溯、排序普通/收藏命名空间 CAS、禁用账号写操作拒绝及角色删除清理。新增 CLI `mysql-b1-migrate` / `mysql-b1-validate` / `mysql-b1-selftest`。
+- 验证：Release 构建 0 警告 0 错误；在隔离的本地 MySQL 8.4 临时实例运行 `mysql-b1-selftest`，9/9 通过（身份规则与密码格式、本地账号认证、云身份预配绑定、封禁生命周期、名册容量 CAS、角色创建约束、改名保留、排序显示删除、并发名字与排序 CAS）；B0 `mysql-b0-selftest` 回归 9/9 通过（迁移 1–3 应用、结构校验、重放无操作）。测试临时库、进程和目录已清理，DNF 默认测试配置产物已删除。静态门禁：持久化边界审计通过（31 个文件/98 个唯一行/104 次命中；34 个根字段；旧 PostgreSQL 34 个文件/266 行登记）、T0 目录 `typed=486 dynamic=160`、`mysql-b0-catalog-check` 通过，opcode 对账 `MISSING 0`（B 独有文件 707，报告已同步）。
+- 当轮交接边界（随后由下节所述运行期接入取代）：[MySQL B1 实现契约](../Planning/MySQLB1IdentityRosterContract.md) 的独立存储批最初只冻结 schema 与仓储 API，当时尚未接入运行期 `run`/`stop`/`initialize-db`、现有登录/建档/名册/封禁处理器、`CharStore` 或云断言服务，旧 Npgsql/JSON 仍是当时运行权威；未导入历史数据、未改登录器。
+
+### MySQL B1 运行期接入、处理器与旧初始化归档（2026-12-30，阶段进展）
+
+- 旧 `CharStore` 中已无调用方的 PostgreSQL `SchemaSql`、`InitializeDb()`、`ValidateDb()` 原文已移到 `Server/DNFServer/Persistence/CharStoreArchive/LegacyPostgresInitialization.cs.txt` 并补充归档说明；活动代码不再携带旧 PG 建表/初始化定义，其他本地文件/Npgsql 业务分支未删除。
+- 运行期新增显式 `Storage` 配置和 [StorageRuntime.cs](../../Server/DNFServer/Persistence/Storage/StorageRuntime.cs)：开启 MySQL 时先校验 schema，再取得带 fencing 的世界写租约，后台续约，`run` 退出时释放；同一 scope 的第二实例被拒绝。`AuthHttpHost` 的本地注册/登录和 `GmPipeHost` 的 solo profile 入口在显式 MySQL 模式调用仓储，`storage-migrate`/`storage-validate`/`storage-status` 与 MySQL 模式 `create-account` 已接入；`initialize-db`/`validate-db` 复用 MySQL 实现；默认仍是 `local-file`，未静默回退。
+- B1 游戏会话与名册处理器已接入显式 MySQL 模式：[GameServer.MySql.cs](../../Server/DNFServer/Game/Systems/GameServer.MySql.cs) 处理 op1/3/5/6/8/585/684/295（登录、退出、建角、删角、名册/JT/items、登录报告、名字可用性、排序），[Packets.MySql.cs](../../Server/DNFServer/Network/Packets.MySql.cs) 适配名册封包；会话在 `StorageRuntime` 租约下操作 B1 仓储，且不初始化本地 `state/store.json`。op4（进入游戏）、op135（改名）及未登记玩法操作显式返回失败并记录 `DIAG mysql-*-unavailable`，不写旧 JSON/PG。
+- 验证：Release 构建 0 警告 0 错误；隔离本地 MySQL 8.4.13.1 临时实例下 `mysql-b1-selftest` 11/11 通过（前 10 项覆盖身份/名册/并发/显式 runtime 租约与认证，第 11 项 `runtime-roster-and-legacy-isolation` 覆盖运行期名册与旧存储隔离），`mysql-b0-selftest` 回归 9/9；`storage-migrate`/`storage-validate`/`storage-status`/`create-account` CLI、真实 `start`/`run`/`stop` 与本地 HTTP 认证烟雾通过。静态门禁通过（32 文件/100 唯一行/106 次写入；34 Npgsql 文件/266 行；T0 486/160；opcode `MISSING 0`）；临时实例、库和目录已清理。
+- 边界：B1 仅完成账号、角色、身份和名册运行路径；进入游戏、改名、玩法/社交/交易等业务存档（B2–B8）、GM 业务操作、云断言/T7、正式历史数据导入和启动器未迁入；默认 `local-file` 路径与旧 Npgsql/JSON 分支仍保留，不能宣称全量数据库迁移完成。按负责人指令暂停于 B2 之前，后续先迁单机登录器；待新单机架构与目录方案明确后再开工，现有固定/中文目录暂不调整，本轮不开始登录器迁移。
+
+### 单机登录器迁移（2026-12-30，阶段进展）
+
+- 按负责人给出的单机架构完成登录器迁移并固化发布布局 `DNF100CN/{LauncherUI,Server,Client(可选),DNFLocalLauncher.exe}`：`build.ps1` 产出 `artifacts/DNF100CN/`，`DNFLocalLauncher.exe`（.NET Framework 4 入口）只加载同级 `LauncherUI/LauncherUI.exe` 并做自检/接管；`LauncherUI` 随包私有 .NET 10 桌面运行时与 WebView2，界面资源、`UI/Wallpapers`（18 张 `bg*.webp` 新壁纸 + 4 张旧壁纸）、`LauncherUI/Mods` 与设置全部位于根内。
+- 目录/路径：`ClientLocation` 支持 `Client` 目录 0–3 层不区分大小写自动发现 `DNF.exe`，也支持首页自由选择任意目录（含中文/空格/外部卷）；手选持久化为相对路径或绝对路径，配置损坏/目标失效时不静默回退；整包移动保持可用。MOD 管理目录改到 `LauncherUI/Mods/<客户端标识>`，清单增加全字节校验缓存，PVF 原始备份与异卷部署先校验后原子发布。
+- 数据库与服务端控制：`LocalDatabase` 监督随包 MySQL 8.4（独立数据目录、DPAPI 凭据、随机 `dnf_runtime`/`dnf_migrate`/`dnf_shutdown` 账号、端口与 PID/实例 UUID 校验、Job Object 兜底、优雅 `SHUTDOWN`），或按 `Server/database.json` 使用外部 MySQL（只校验 UUID/版本/库，不启动/不关闭）；`GameRuntime` 依次执行准备目录、`storage-migrate`、`run`、PID/ready/管道 `solo-runtime` 核对、`stop`，拒绝旧 `state/store.json` 与 `local-file` 回退；凭据仅经一次性进程环境传递，不落配置或日志。
+- 界面与功能边界：首页改为 DNF100CN · 精灵之诗主题（`artifacts/pic/DNF.ico` 作为图标）；保留 MOD 管理、工具箱、启动/服务日志、原画切换、启动日志收集；GM 仅保留“GM 管理暂未开放”入口，待 MySQL 服务端迁移完成后重新接入；存档编辑/换机/旧 GM 页面不再挂到首页。
+- 验证：`pwsh -NoProfile -File .\build.ps1` 发布成功且服务端 Release 构建 0 警告 0 错误；`TestLauncherLayout.ps1`、`TestClientLocation.ps1`、`TestLauncherMods.ps1`、`TestLocalDatabase.ps1`（14 项：端口占用、未知数据保留、中文路径首启、密钥分离、DDL 拦截、外部实例不接管、优雅停机与幂等关闭）、`TestLocalLauncher.ps1`（真实本地 MySQL→迁移→服务端启停→端口冲突清理→无客户端→中文路径→重启→退出归属）全部通过；`audit_opcodes.py` 输出 `MISSING 0`。未验证项：真实 Windows 桌面交互、客户端拉起/注入及游戏内流程由负责人验收；云登录器、GM 业务对接与 B2–B8 仍未开始。
+
+### 新参考与实施顺序复核（2026-12-30，仅规划）
+
+- [迁移计划](../Planning/MySQLMigrationAndDualLauncherPlan.md) 第 2.5、8 节补充三套参考及先后依赖。建议延续 MySQL 8.4，先核对 op4 所需 B2/B3 数据，单机界面优化并行，GM 在 B8 验收后分批接线。参考 PostgreSQL 的角色槽位与 B1 不同，不能以同版本或页面齐全代替后端兼容性验证。
+- 此次仅调整计划，未执行参考 SQL、变更协议或开放玩法及 GM 操作；上节的客户端待验项不变。
+
+### P0 迁移交叉对账（2026-12-30，静态契约）
+
+- 完成 [P0 对账入口](../Planning/P0/README.md)：参考 PG 的 48 表/373 列、6 函数/2 触发器逐项映射到批次、T0 锚点、MySQL 8.4 处理及验收；101 条 GM 调用按原序映射请求、命令、权限/审计/防重与取舍。T0 反向索引覆盖 34 根、486 个类型叶、160 个动态键；创角 27 键补齐位置、决斗履历与疲劳日等扫描缺口，明确 B1 仅身份名册不足以开放 op4。
+- 核对普通选角、创角、退角/断线重登与 C135 的实际副作用：需联动 B2/B3 初始化、B4 邮件、B5 关系、B6 活动奖励和 B7 规则；未发现买卡写 `cash_rename_pending=true` 的生产路径，资格取得待确认。保留本项目槽位 0–99、同账号婚姻、红包账号日限、活动编号、点券补足与账号仓库容量公式等差异；B0/B1 仅 16 张实建表，参考表都是逻辑依据，不宣称新建或已接入。
+- 新增 `Tools/StorageAudit/audit_p0.py`。运行 `python -X utf8 Tools/StorageAudit/audit_p0.py` 与 `--reference artifacts/DNF100SP`：静态覆盖、DDL/CSV 顺序与定义、GM 101 条源行及快照摘要、27 个创角键、161 个文档链接和源码行锚点全部通过；`audit_opcodes.py` 为 A 325/B 433/common 283、A-only 42 有守卫、B-only 150、`MISSING 0`，持久化审计仍为 32 文件/100 唯一行/106 次写入、旧 PG 34 文件/266 行，T0 为 486/160。本轮未改业务代码，按文档规则不做编译、数据库或客户端验证；下一阶段为 B2/B3 实现，GM 与单机界面不在本轮开放。
+
+### MySQL B2/B3 第一批（2026-12-30，存储与创角事务）
+
+- 新增嵌入迁移版本 4 `0004_b2_character_state.sql`（`s9_character_growth/state/skills/quests/documents`、`s9_account_documents` 6 表）与版本 5 `0005_b3_wallet_assets.sql`（账号/角色钱包、容器、账号资产、角色/账号物品、材料、皮肤、会员 9 表），与 B0/B1 合计 31 张实建表；未改已发布 0001–0003。新增 `StorageB2.cs`、`StorageB3.cs`、`StorageCreationCatalog.cs` 与 `StorageB2B3Commands.cs`；`MySqlDomainException` 作为 B2/B3 领域错误基类，B1 `MySqlIdentityException` 继承之；`StorageMigrations` 目录与结构校验扩展至版本 5/31 表，B0/B1 自测迁移计数同步为 5。
+- 创角事务：`StorageRuntime.CreateCharacterAsync` 在 B1 建角后同一 UoW 内调用 B2 初始化（经验=等级阈值、位置 38/0/1677/222、教程 false、初始技能、空任务/文档）与 B3 初始化（账号仓库容量下限 240/点卷补足 1,000,000 不高扣不降级、角色金币 0、容器 0/0/16、静态职业表初始装备 6 件、全局物品实例序列 `b3.items/instance`）；任何失败整笔回滚。B2 提供成长/位置/教程/技能/任务/版本化文档仓储，B3 提供钱包/容器/物品增移删/账号仓库物品/材料/皮肤/会员仓储，均按账号→角色→聚合→序列锁序与修订 CAS。`GameServer.MySql.cs` 创角失败捕获扩展为 `MySqlDomainException`；op4/op135 与未登记操作仍显式拒绝。
+- 验证：Release 构建 0 警告 0 错误；隔离 MySQL 8.4.13.1 临时实例（端口 33409，测试后停止并清理目录）运行 `mysql-b2-b3-selftest` 9/9 通过（创角初始化/成长投影/状态文档/回滚与禁用账号/点卷仓库下限/钱包守恒/物品材料会员/删角级联/运行期创角）、`mysql-b0-selftest` 9/9、`mysql-b1-selftest` 11/11；`audit_persistence.py`（32 文件/100 行/106 次写入、34 个 Npgsql 文件/266 行）、`build_t0_catalog.py --check`（486/160）、`mysql-b0-catalog-check`、`audit_p0.py` 与 `audit_opcodes.py`（`MISSING 0`）通过。
+- 边界：仅第一批存储与创角事务，未改协议/opcode 分派或客户端；op4、C135、进入城镇、技能上限重算、任务奖励/邮件/社交/活动（B4–B7）、账号仓库物品转移、宠物与 GM 仍未接入，`local-file` 仍是默认模式；不能视为 B2/B3 全量完成或可进入游戏。接口见 [B2/B3 领域契约](../Planning/MySQLB2B3DomainContract.md)。
+
+### B2/B3 余项、B4–B6 与选角退出回读（2026-12-30）
+
+- 新增迁移 0006–0009（宠物实例、B4 邮件/附件、B5 公会/好友/黑名单/婚姻、B6 疲劳/决斗/教程/冒险团/计数器/奖励回执），共 48 张实建表；未改 0001–0005。
+- B4 投递/领取使用 `s9_receipts` 幂等，领取物品入 B3 背包、金币/点券入 B3 钱包，同事务写回执；B5 公会创建扣 30 万金币并与成员/仓库状态同事务，婚姻为同账号异职业 30 级、活跃成员占用与修订 CAS；B6 疲劳按 UTC+8 06:00 跨日补满一次，奖励回执防重，任务 6404 与 Lv.100 满级邮件随选角幂等发放。
+- `StorageRuntime` 新增 `SelectCharacterAsync`（成长校正、疲劳跨日、冒险团登录日、6404/满级邮件与全量快照）和 `SaveCharacterExitAsync`（B2 位置 + `last_public_town` 文档）；MySQL 会话接入 op4（ACK4 221 字节 + N36 + N1）、op35/623 位置、op7 返回名册与 C3 退出保存；op135 仍显式拒绝。
+- 验证：临时 MySQL 8.4.13.1 上 `mysql-b4-b6-selftest` 5/5（含新 `StorageRuntime` 重启回读）、B0 9/9、B1 11/11、B2/B3 9/9；服务端 Release 构建 0 警告 0 错误；`audit_persistence.py`、`build_t0_catalog.py --check`、`audit_p0.py`、`audit_opcodes.py`（`MISSING 0`）通过。未验证真实客户端 TownBurst/游戏内流程、op135、公会仓库存取、婚姻预约婚礼、拍卖交易、B7/B8 与云服务；`local-file` 仍为默认。
