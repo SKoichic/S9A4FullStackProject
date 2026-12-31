@@ -4819,7 +4819,26 @@ public sealed partial class GameServer
 				uint flagS1 = BitConverter.ToUInt32(body, 1);
 				if (flagS1 < 16)
 				{
-					bool addedS1 = _store.SetAccountFlag(s.Account, (byte)flagS1);
+					bool addedS1;
+					if (s.MySqlSession != null && _storageRuntime != null)
+					{
+						// B6 直写：先提交 s9_account_tutorial_flags 事务，再更新视图缓存并应答。
+						try
+						{
+							addedS1 = await _storageRuntime.SetAccountTutorialFlagAsync(
+								s.Account, flagS1.ToString(System.Globalization.CultureInfo.InvariantCulture));
+						}
+						catch (MySqlDomainException ex)
+						{
+							_log.Write("DIAG tutorial-flag143-direct-failed code=" + ex.Code);
+							addedS1 = false;
+						}
+						_store.SetAccountFlag(s.Account, (byte)flagS1, persist: false);
+					}
+					else
+					{
+						addedS1 = _store.SetAccountFlag(s.Account, (byte)flagS1);
+					}
 					_log.Write($"DIAG cutscene-flag143-scope1 account={s.Account} flag={flagS1} added={addedS1}");
 				}
 			}

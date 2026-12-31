@@ -617,6 +617,22 @@ internal static class MySqlB4B5B6Commands
 			&& System.Text.Json.Nodes.JsonNode.Parse(cargoJson)?["Gold"]?.GetValue<long>() == 150000,
 			"write-through persists the account cargo document for crash recovery");
 
+		// B6 direct write: fatigue and the duel record reach their MySQL rows at
+		// commit time, before exit, and the tutorial flag commits on its own.
+		runtime.CommitB6Direct(account, id, CharStore.NewState(0, 1, 1), finalStateJson);
+		MySqlCharacterFatigue directFatigue = await MySqlB6Repository
+			.LoadFatigueAsync(runtime.Factory, account, id).ConfigureAwait(false);
+		MySqlCharacterDuelRecord directDuel = await MySqlB6Repository
+			.LoadDuelRecordAsync(runtime.Factory, account, id).ConfigureAwait(false);
+		Assert(directFatigue.Fatigue == 100, "B6 direct write commits fatigue before exit");
+		Assert(directDuel.Wins == 7, "B6 direct write commits the duel record before exit");
+		Assert(await runtime.SetAccountTutorialFlagAsync(account, "3").ConfigureAwait(false),
+			"tutorial flag direct write applies the flag");
+		var directFlags = await MySqlB6Repository
+			.LoadAccountTutorialFlagsAsync(runtime.Factory, account).ConfigureAwait(false);
+		Assert(directFlags.TryGetValue("3", out bool directFlag3) && directFlag3,
+			"tutorial flag direct write commits s9_account_tutorial_flags");
+
 		// Exit reconcile: the final view is authoritative, structured domains
 		// absorb it and the temporary session_state document is cleaned up.
 		await runtime.ReconcileSessionExitAsync(snapshot, final, null,
@@ -651,6 +667,8 @@ internal static class MySqlB4B5B6Commands
 			Assert(restoredAssets.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == cargoItemId
 				&& i.Quantity == 3 && i.AttributesJson != null && i.AttributesJson.Contains("unsealed")),
 				"re-select keeps the account cargo items and attributes");
+			Assert(restored.AccountTutorialFlags.TryGetValue("3", out bool restoredFlag3) && restoredFlag3,
+				"re-select keeps the directly committed tutorial flag");
 		}
 	}
 

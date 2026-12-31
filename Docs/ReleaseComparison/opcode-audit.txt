@@ -1,7 +1,7 @@
 A dispatch cases: 325  B dispatch cases: 433  common: 283
 A only: 42  (B guard covered: 42  -> MISSING: 0)
 B only: 150
-A only .cs: 92  B only .cs: 730  A only resources: 1
+A only .cs: 92  B only .cs: 731  A only resources: 1
 
 MISSING opcodes (0): []
 GUARD-COVERED opcodes (42): [67, 68, 73, 126, 140, 151, 152, 153, 154, 155, 156, 158, 224, 247, 248, 249, 261, 262, 265, 303, 339, 346, 348, 349, 350, 351, 352, 365, 731, 732, 733, 734, 735, 736, 737, 753, 824, 1445, 1446, 1447, 1761, 1762]

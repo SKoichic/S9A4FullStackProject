@@ -257,7 +257,11 @@ public sealed partial class CharStore
                 // A MySQL session view is not durable by itself: mirror every
                 // committed state into the write-through pump immediately.
                 if (_mySqlViewActive)
+                {
                     _mySqlStateSink?.EnqueueSessionState(updated.AccountId, updated.Id, updated.StateJson, updated.Level);
+                    // B6 直写：疲劳/决斗履历变更在本次提交返回前写入 MySQL 行。
+                    _mySqlStateSink?.CommitB6Direct(updated.AccountId, updated.Id, expected.StateJson, updated.StateJson);
+                }
                 // 回传同步后（点券/晶体/灵魂镜像）的存档列。
                 return _file.Characters[index];
             }

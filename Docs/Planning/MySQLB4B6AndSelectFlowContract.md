@@ -58,6 +58,8 @@
 - `SaveCharacterExitAsync` 使用选角或最近一次已提交命令返回的 B2 快照；按账号→角色→状态→文档顺序加锁，状态与文档各自 CAS。实际位置与 `last_public_town` 分开：只接受本角色经频道、阶段、等级、任务和可行走区校验的公共位置，登录房或副本坐标不能替代公共位置。仅合并变化的已知字段，保留未知字段，不降级覆盖未知版本。文档冲突整笔回滚。
 - C7 成功保存且名册仍可访问才发 ACK7、N2、N1363；领域冲突只发失败并保留原会话阶段。C3 领域冲突拒绝并释放视图；断线尽力保存并记录异常，提交结果未知不从连接清理重复执行。旧会话不能自动提升期望修订覆盖新状态。
 
+- **B6 直写（2026-12-31 二批）**：`StorageSessionB6Direct.cs` 在 `CommitCharacterState` 提交点同步比对 `fatigue`、`duel_*` 并写入 `s9_character_fatigue`/`s9_character_duel_records`（协议应答前落库，回彻保留兜底）；op143 scope=1 账号指引标志先 `SetAccountTutorialFlagAsync` 提交再应答并更新视图缓存。计数器/奖励回执需先定 `DungeonCounts`→`s9_character_counters` 映射，尚未接入。
+
 ## 4. 验证
 
 - Windows 上先按仓库约定编译 Release，再用 PowerShell 7.6+ 在根目录执行 `pwsh -NoProfile -File .\Tools\BuildScripts\TestMySqlStorage.ps1 -MySqlRoot <MySQL 8.4 发行目录>`。[回归脚本](../../Tools/BuildScripts/TestMySqlStorage.ps1)只使用自建临时数据目录和随机回环端口，核对实例目录后依次执行目录检查和 B0–B6 真库自测，不连接现有业务库。
