@@ -551,17 +551,31 @@ public sealed partial class GameServer
 		return 0;
 	}
 
-	private void MarkTutorialFinished(GameSession s)
+	private async Task<bool> MarkTutorialFinished(GameSession s)
 	{
 		if ((object)s.Selected == null || s.Account == null || CharStore.IsTutorialFinished(s.Selected))
 		{
-			return;
+			return s.Selected != null && CharStore.IsTutorialFinished(s.Selected);
+		}
+		if (s.MySqlSession is {} selected)
+		{
+			if (_storageRuntime == null || IsInvalidMySqlTutorialSession(s, selected))
+				return false;
+			try
+			{
+				s.MySqlSession = await _storageRuntime.SetTutorialFinishedAsync(selected, true).ConfigureAwait(false);
+			}
+			catch (MySqlDomainException ex)
+			{
+				_log.Write("DIAG mysql-tutorial-finish-rejected code=" + ex.Code);
+				return false;
+			}
 		}
 		CharRow updated = _store.SetTutorialFinished(s.Account, s.Selected.Id);
 		if ((object)updated == null)
 		{
 			_log.Write($"DIAG tutorial-finished FAILED char={s.Selected.Id} name={s.Selected.Name}");
-			return;
+			return false;
 		}
 		s.Selected = updated;
 		int num = s.Roster.FindIndex((CharRow c) => c.Id == updated.Id);
@@ -570,7 +584,12 @@ public sealed partial class GameServer
 			s.Roster[num] = updated;
 		}
 		_log.Write($"DIAG tutorial-finished char={updated.Id} name={updated.Name} account={s.Account}");
+		return true;
 	}
+
+	private static bool IsInvalidMySqlTutorialSession(GameSession s, MySqlSessionSnapshot selected) =>
+		s.Selected == null || selected.Character.AccountId != s.Account
+		|| selected.Character.CharacterId != s.Selected.Id;
 
 	private bool PersistAcceptedQuests(GameSession s)
 	{
@@ -2316,7 +2335,10 @@ public sealed partial class GameServer
 		long remaining = item.Count - (adjustment ? 0 : 1);
 		// Selection windows do their own consumption when the player confirms.
 		// Never consume an equipment row or a crafting book on an opening click.
-        var saved = adjustment ? s.Selected : GoodsReplay(s, s.Selected.Id, 44, body) ? null : _store.UseBagConsumable(s.Selected, slot, item.ItemId, s.PotionReadyAt);
+        var saved = adjustment ? s.Selected : GoodsReplay(s, s.Selected.Id, 44, body) ? null
+            : s.MySqlSession != null && item.ItemId == StorageRuntime.TutorialPotionItem
+                ? await UseMySqlTutorialPotionAsync(s,slot,item.Count)
+                : _store.UseBagConsumable(s.Selected, slot, item.ItemId, s.PotionReadyAt);
 		if (saved == null)
 		{
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-savefail44");
@@ -4438,6 +4460,11 @@ public sealed partial class GameServer
 				break;
 			}
             if(num37==CharStore.EnlightenmentQuest||AwakeningDialogue.Handles((uint)num37)){await SendAsync(stream,s,1,32,Packets.Fail(7),"scroll-cant-giveup32");break;}
+            if (s.MySqlSession != null)
+            {
+                await HandleMySqlGiveUpQuestAsync(stream,s,(uint)num37);
+                break;
+            }
             var abandoned = s.Account == s.Selected.AccountId ? _store.AbandonRegularQuest(s.Selected, (uint)num37) : null;
             if (abandoned == null)
             {
@@ -4577,6 +4604,11 @@ public sealed partial class GameServer
             if (body.Length < 4) { await SendAsync(stream,s,1,34,Packets.Fail(7),"quest-short34"); break; }
             ushort id = BitConverter.ToUInt16(body, 2);
             ushort choice = body.Length >= 6 ? BitConverter.ToUInt16(body, 4) : ushort.MaxValue;
+            if (s.MySqlSession != null && id == StorageRuntime.EntryQuestId)
+            {
+                await HandleMySqlEntryHandInAsync(stream,s,choice);
+                break;
+            }
             if (await ResumeStoryEventAsync(stream,s,id) && CharStore.QuestRemaining(s.Selected,id)!=0)
             {
                 await SendAsync(stream,s,1,34,Packets.Fail(7),"story-next-step34");
@@ -6366,7 +6398,8 @@ public sealed partial class GameServer
                 break;
             }
             await CompleteNativeTutorialRoomAsync(stream,s);
-			if (!s.Op31Sent && s.DungeonId == 7115 && s.Room == 3 && Enumerable.Range(416,5).All(n=>killedInRoom.Contains((uint)n)))
+			if (!s.Op31Sent && s.DungeonId == 7115 && s.Room == 3 && Enumerable.Range(416,5).All(n=>killedInRoom.Contains((uint)n))
+				&& (s.MySqlSession == null || await MarkTutorialFinished(s)))
 			{
 				s.Op31Sent = true;
 				_log.Write($"DIAG op31 dungeon-clear room4 kills={s.RoomKills.Count}");
@@ -6705,7 +6738,7 @@ public sealed partial class GameServer
 			// live debugger read (gate() 0x1439b7b30, ASLR off).
 			if (TutorialCatalog.IsTutorial(s.DungeonId))
             {
-                if(s.DungeonId==7115||s.Op31Sent)MarkTutorialFinished(s);
+                if(s.DungeonId==7115||s.Op31Sent)await MarkTutorialFinished(s);
                 break;
             }
 			// DIAG fix-settle31: op46 SET_PLAY_RESULT. The client sends it
@@ -7202,7 +7235,11 @@ public sealed partial class GameServer
 			await TryIssueDamagedCompassMailAsync(s);
 			if (TutorialCatalog.IsTutorial(s.DungeonId))
 			{
-				MarkTutorialFinished(s);
+				if (!await MarkTutorialFinished(s) && s.MySqlSession != null)
+				{
+					await SendAsync(stream,s,1,42,Packets.Fail(20),"mysql-tutorial-save-pending42");
+					break;
+				}
 			}
 			if (s.Anton != null && s.Anton.Visit != null && AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId))
 			{
@@ -7906,12 +7943,5 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-
-
-
-
-
-
 
 

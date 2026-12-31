@@ -415,6 +415,69 @@ internal static class MySqlB2Repository
 		};
 	}
 
+	internal static async Task<MySqlCharacterB2Snapshot> AbandonEntryQuestAsync(
+		MySqlUnitOfWork unitOfWork, MySqlCharacterB2Snapshot expected, int questId, CancellationToken cancellationToken)
+	{
+		int id = expected.Character.CharacterId;
+		if (questId != StorageRuntime.EntryQuestId)
+			throw Error("quests_invalid", "Only the entry quest can be abandoned at this boundary.");
+		await LockActiveAccountAsync(unitOfWork, expected.Character.AccountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, expected.Character.AccountId, id, cancellationToken).ConfigureAwait(false);
+		var state = await LockStateAsync(unitOfWork, id, cancellationToken).ConfigureAwait(false);
+		if (state == null || state.Revision != expected.State.Revision)
+			throw Error("state_revision_conflict", "Character state revision does not match.");
+		if (expected.Quests.Any(q => q.QuestId == questId && q.QuestState == "completed"))
+			throw Error("quest_completed", "A completed quest cannot be abandoned.");
+		if (!expected.Quests.Any(q => q.QuestId == questId && q.QuestState == "accepted"))
+			throw Error("quest_not_active", "The quest is not accepted.");
+		await unitOfWork.ExecuteAsync(
+			"DELETE FROM `s9_character_quests` WHERE `character_id` = @id AND `quest_state` = 'accepted' "
+			+ "AND `quest_id` = @quest", p =>
+			{
+				p.AddWithValue("@id", id);
+				p.AddWithValue("@quest", questId);
+			}, cancellationToken).ConfigureAwait(false);
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_character_state` SET `revision` = `revision` + 1, `updated_at_utc` = UTC_TIMESTAMP(6) "
+			+ "WHERE `character_id` = @id", p => p.AddWithValue("@id", id), cancellationToken).ConfigureAwait(false);
+		return expected with
+		{
+			State = await LockStateAsync(unitOfWork, id, cancellationToken).ConfigureAwait(false),
+			Quests = expected.Quests.Where(q => q.QuestId != questId || q.QuestState != "accepted").ToArray()
+		};
+	}
+
+	internal static async Task<MySqlCharacterB2Snapshot> CompleteEntryQuestAsync(
+		MySqlUnitOfWork uow, MySqlCharacterB2Snapshot expected, CancellationToken ct)
+	{
+		int id = expected.Character.CharacterId;
+		const int quest = StorageRuntime.EntryQuestId;
+		var state = await LockStateAsync(uow, id, ct).ConfigureAwait(false);
+		if (state == null || state.Revision != expected.State.Revision)
+			throw Error("state_revision_conflict", "Character state revision does not match.");
+		if (expected.Quests.Any(q => q.QuestId == quest && q.QuestState == "completed"))
+			throw Error("quest_completed", "The entry quest was already completed.");
+		int position = expected.Quests.Where(q => q.QuestState == "completed")
+			.Select(q => q.Position).DefaultIfEmpty(-1).Max() + 1;
+		if (position >= MaxQuests) throw Error("quests_invalid", "Completed quest list is full.");
+		int changed = await uow.ExecuteAsync("UPDATE `s9_character_quests` SET `quest_state` = 'completed', `position` = @pos "
+			+ "WHERE `character_id` = @id AND `quest_id` = @quest AND `quest_state` = 'accepted'", p =>
+			{
+				p.AddWithValue("@id", id);
+				p.AddWithValue("@quest", quest);
+				p.AddWithValue("@pos", position);
+			}, ct).ConfigureAwait(false);
+		if (changed != 1) throw Error("quest_not_active", "The entry quest is not accepted.");
+		await uow.ExecuteAsync("UPDATE `s9_character_state` SET `revision` = `revision` + 1, `updated_at_utc` = UTC_TIMESTAMP(6) "
+			+ "WHERE `character_id` = @id", p => p.AddWithValue("@id", id), ct).ConfigureAwait(false);
+		return expected with
+		{
+			State = await LockStateAsync(uow, id, ct).ConfigureAwait(false),
+			Quests = expected.Quests.Where(q => q.QuestId != quest)
+				.Append(new MySqlCharacterQuest("completed", quest, position)).ToArray()
+		};
+	}
+
 	public static async Task<MySqlCharacterStateData> SetQuestsAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int characterId, ulong expectedStateRevision,
 		IReadOnlyList<int> accepted, IReadOnlyList<int> completed, CancellationToken cancellationToken = default)
@@ -694,7 +757,7 @@ internal static class MySqlB2Repository
 		return MapGrowth(reader);
 	}
 
-	private static async Task<MySqlCharacterStateData> LockStateAsync(
+	internal static async Task<MySqlCharacterStateData> LockStateAsync(
 		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
 	{
 		using MySqlCommand command = unitOfWork.CreateCommand(

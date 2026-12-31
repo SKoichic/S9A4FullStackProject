@@ -76,6 +76,11 @@ public sealed partial class CharStore
     internal QuestCompletion FinishRegularQuest(CharRow row, uint id, ushort choice,bool handIn=false)
         => FinishQuestWithCapacity(row, id, choice, handIn, out _);
 
+    // Reuse the gameplay calculation, not the legacy write path. The MySQL
+    // command validates and persists only 3145's typed deltas under its lease.
+    internal QuestCompletion PlanEntryQuestHandIn(CharRow row, ushort choice, out int missingEquipmentSlots)
+        => PlanAndCommitQuest(row, StorageRuntime.EntryQuestId, choice, out missingEquipmentSlots, preview: true);
+
     internal QuestCompletion FinishQuestWithCapacity(CharRow row, uint id, ushort choice, bool handIn,
         out int missingEquipmentSlots)
     {
@@ -132,7 +137,7 @@ public sealed partial class CharStore
 
     private QuestCompletion PlanAndCommitQuest(CharRow row, uint id, ushort choice, out int missingEquipmentSlots,
         bool mapStep = false, bool objectStep = false,bool handIn=false,
-        bool stageFragments=false, CharRow fragmentBase=null)
+        bool stageFragments=false, CharRow fragmentBase=null, bool preview=false)
     {
         missingEquipmentSlots = 0;
         var expected = fragmentBase ?? row;
@@ -360,6 +365,7 @@ public sealed partial class CharStore
                 items[0].Item != 10164800 || items[0].Count != 4) return null;
             return new QuestCompletion(row with { StateJson=state },0);
         }
+        if (preview) return new QuestCompletion(row with { StateJson = state, Level = level }, exp);
         var saved = CommitWithPassFact(expected,13,handIn ? 1 : 0,
             ()=>CommitQuestAndAdventure(expected,state,level,exp,id,leaves));
         return saved == null ? null : new QuestCompletion(saved, row.Level >= 100 ? 0u : exp,leaves,marks);

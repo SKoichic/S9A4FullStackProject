@@ -42,6 +42,28 @@ internal sealed partial class StorageRuntime
 		return selected with { B2 = next };
 	}
 
+	internal async Task<MySqlSessionSnapshot> SetTutorialFinishedAsync(
+		MySqlSessionSnapshot selected, bool finished, CancellationToken cancellationToken = default)
+	{
+		await using var uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		MySqlCharacterStateData state = await MySqlB2Repository.SetTutorialFinishedAsync(
+			uow, selected.Character.AccountId, selected.Character.CharacterId,
+			selected.B2.State.Revision, finished, cancellationToken).ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return selected with { B2 = selected.B2 with { State = state } };
+	}
+
+	public async Task<MySqlSessionSnapshot> AbandonEntryQuestAsync(
+		MySqlSessionSnapshot selected, CancellationToken cancellationToken = default)
+	{
+		await using var uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		var next = await MySqlB2Repository.AbandonEntryQuestAsync(
+			uow, selected.B2, EntryQuestId, cancellationToken).ConfigureAwait(false);
+		next = await SetEntryProgressAsync(uow, next, false, cancellationToken).ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return selected with { B2 = next };
+	}
+
 	public async Task<MySqlSessionSnapshot> SelectCharacterAsync(
 		string account, int characterId, DateTimeOffset? now = null, CancellationToken cancellationToken = default)
 	{

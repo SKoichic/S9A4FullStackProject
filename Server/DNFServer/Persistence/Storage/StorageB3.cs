@@ -79,6 +79,26 @@ internal static partial class MySqlB3Repository
 		if (character == null)
 			throw new ArgumentNullException(nameof(character));
 		await LockActiveAccountAsync(unitOfWork, character.AccountId, cancellationToken).ConfigureAwait(false);
+		await InitializeCharacterAssetRowsAsync(unitOfWork, character, true, cancellationToken).ConfigureAwait(false);
+	}
+
+	// A certified legacy completion must not mint a second creation allowance
+	// for an account that already has wallets or equipment. The caller has
+	// already locked the account/character and verified the missing batch.
+	internal static async Task InitializeLegacyCharacterAssetsAsync(
+		MySqlUnitOfWork unitOfWork, MySqlCharacter character, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		if (character == null)
+			throw new ArgumentNullException(nameof(character));
+		await InitializeCharacterAssetRowsAsync(unitOfWork, character, false, cancellationToken).ConfigureAwait(false);
+	}
+
+	private static async Task InitializeCharacterAssetRowsAsync(
+		MySqlUnitOfWork unitOfWork, MySqlCharacter character, bool grantCreationAllowance,
+		CancellationToken cancellationToken)
+	{
 		// Account assets and the cera floor are account-scoped and survive character deletion.
 		MySqlAccountAssets assets = await LockAccountAssetsAsync(unitOfWork, character.AccountId, cancellationToken)
 			.ConfigureAwait(false);
@@ -92,7 +112,7 @@ internal static partial class MySqlB3Repository
 					parameters.AddWithValue("@capacity", CreationAccountCargoCapacity);
 				}, cancellationToken).ConfigureAwait(false);
 		}
-		else if (assets.CargoCapacity < CreationAccountCargoCapacity)
+		else if (grantCreationAllowance && assets.CargoCapacity < CreationAccountCargoCapacity)
 		{
 			await unitOfWork.ExecuteAsync(
 				"UPDATE `s9_account_assets` SET `cargo_capacity` = @capacity, `revision` = `revision` + 1, "
@@ -115,7 +135,7 @@ internal static partial class MySqlB3Repository
 					parameters.AddWithValue("@balance", CreationCeraFloor);
 				}, cancellationToken).ConfigureAwait(false);
 		}
-		else if (cera.Balance < CreationCeraFloor)
+		else if (grantCreationAllowance && cera.Balance < CreationCeraFloor)
 		{
 			await unitOfWork.ExecuteAsync(
 				"UPDATE `s9_account_wallets` SET `balance` = @balance, `revision` = `revision` + 1, "
@@ -363,6 +383,31 @@ internal static partial class MySqlB3Repository
 			.ConfigureAwait(false);
 		return await InsertCharacterItemAsync(unitOfWork, characterId, container, slotIndex, itemId, quantity,
 			attributesJson, cancellationToken).ConfigureAwait(false);
+	}
+
+	internal static async Task<MySqlItemInstance> AdjustInventoryQuantityAsync(
+		MySqlUnitOfWork uow, string accountId, int characterId, ulong instanceId, ulong expectedRevision,
+		int delta, CancellationToken ct = default)
+	{
+		await LockActiveAccountAsync(uow, accountId, ct).ConfigureAwait(false);
+		await LockCharacterAsync(uow, accountId, characterId, ct).ConfigureAwait(false);
+		var item = await LockCharacterItemAsync(uow, characterId, instanceId, ct).ConfigureAwait(false);
+		if (item == null || item.Container != ContainerInventory)
+			throw Error("item_not_found", "Inventory item does not belong to this character.");
+		if (item.Revision != expectedRevision)
+			throw Error("item_revision_conflict", "Item instance revision does not match.");
+		long quantity = (long)item.Quantity + delta;
+		if (quantity is < 1 or > MaxQuantity)
+			throw Error("item_quantity_invalid", "Inventory quantity is outside the supported range.");
+		if (delta == 0) return item;
+		await uow.ExecuteAsync("UPDATE `s9_character_items` SET `quantity` = @qty, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `instance_id` = @instance AND `character_id` = @character", p =>
+			{
+				p.AddWithValue("@qty", quantity);
+				p.AddWithValue("@instance", instanceId);
+				p.AddWithValue("@character", characterId);
+			}, ct).ConfigureAwait(false);
+		return await LockCharacterItemAsync(uow, characterId, instanceId, ct).ConfigureAwait(false);
 	}
 
 	public static async Task<MySqlItemInstance> MoveCharacterItemAsync(
@@ -720,7 +765,7 @@ internal static partial class MySqlB3Repository
 			throw Error("slot_occupied", "Account item slot is already occupied.");
 	}
 
-	private static async Task<MySqlCharacterWallet> LockCharacterWalletAsync(
+	internal static async Task<MySqlCharacterWallet> LockCharacterWalletAsync(
 		MySqlUnitOfWork unitOfWork, int characterId, string currency, CancellationToken cancellationToken)
 	{
 		using MySqlCommand command = unitOfWork.CreateCommand(
@@ -750,7 +795,7 @@ internal static partial class MySqlB3Repository
 			reader.GetUInt64(3), Utc(reader.GetDateTime(4)));
 	}
 
-	private static async Task<MySqlCharacterContainers> LockContainersAsync(
+	internal static async Task<MySqlCharacterContainers> LockContainersAsync(
 		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
 	{
 		using MySqlCommand command = unitOfWork.CreateCommand(

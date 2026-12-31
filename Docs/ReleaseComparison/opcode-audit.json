@@ -270,11 +270,14 @@
   "CharStore.PassCommunity.cs",
   "CharStore.RaidRecovery.cs",
   "CharStore.RosterLayout.cs",
+  "CharStore.ShopPacking.cs",
   "CompletionTicketCatalog.AnyQuest.cs",
   "CompletionTicketCatalog.cs",
   "DestructionFragments.cs",
   "DungeonDropRules.cs",
   "ExpertStalls.cs",
+  "FiendWarField.cs",
+  "FiendWarMaps.cs",
   "FifthFragments.cs",
   "GameServer.AdventureHandoff.cs",
   "GameServer.AdventureWeekly.cs",
@@ -288,6 +291,7 @@
   "GameServer.EconomyCommit.cs",
   "GameServer.EconomyMail.cs",
   "GameServer.Elven.cs",
+  "GameServer.FiendField.cs",
   "GameServer.Fourth.cs",
   "GameServer.GaleBuff.cs",
   "GameServer.GearExchange.cs",
@@ -298,6 +302,7 @@
   "GameServer.PassCommunity.cs",
   "GameServer.PlayerTrade.cs",
   "GameServer.PotFragments.cs",
+  "GameServer.PreyBoard.cs",
   "GameServer.RaidReconnect.cs",
   "GameServer.RaidSearch.cs",
   "GameServer.Redemption.cs",
@@ -332,7 +337,7 @@
   "TownRobotSettings.cs",
   "WatcherBoxCatalog.cs"
  ],
- "B_only_cs_files_count": 722,
+ "B_only_cs_files_count": 728,
  "A_only_resources": [
   "v34-stackable-tabs.json"
  ]

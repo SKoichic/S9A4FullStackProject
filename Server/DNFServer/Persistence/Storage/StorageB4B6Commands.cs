@@ -180,10 +180,16 @@ internal static class MySqlB4B5B6Commands
 		var draft = new MySqlMailDraft(null, "赛丽亚", "补给", "test mail", null,
 			new[] { new MySqlMailAttachmentDraft("item", 777, 2), new MySqlMailAttachmentDraft("gold", 0, 500),
 				new MySqlMailAttachmentDraft("cera", 0, 300) });
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlMailRepository.SendMailAsync(
+			uow, account, id, "bad-sender", draft with { SenderCharacterId = 65536 }, now)), "mail_invalid");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlMailRepository.SendMailAsync(
+			uow, account, id, "bad-time", draft, -1)), "mail_expiry_invalid");
 		MySqlMailDelivery first = await RunUowAsync(lease, uow => MySqlMailRepository.SendMailAsync(
 			uow, account, id, "mail-1", draft, now));
 		Assert(first.Created && first.Mail.Attachments.Count == 3 && !first.Mail.IsRead && !first.Mail.IsDeleted,
 			"mail delivery creates inbox row and itemized attachments");
+		await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlMailRepository.ClaimAttachmentAsync(
+			uow, account, id, first.Mail.MailId, 0, "bad-claim-time", -1)), "mail_time_invalid");
 		MySqlMailDelivery replay = await RunUowAsync(lease, uow => MySqlMailRepository.SendMailAsync(
 			uow, account, id, "mail-1", draft, now));
 		Assert(!replay.Created && replay.Mail.MailId == first.Mail.MailId, "replayed delivery key returns the original mail");
@@ -395,6 +401,13 @@ internal static class MySqlB4B5B6Commands
 		Assert(!rewardReplay.Granted && rewardReplay.AddedItems == 0, "same reward receipt returns original result once");
 		await ExpectCodeAsync(async () => await RunUowAsync(lease, uow => MySqlB6Repository.GrantRewardAsync(
 			uow, account, id, "reward-1", "{\"id\":2}", Array.Empty<MySqlRewardItem>())), "reward_receipt_conflict");
+		foreach (var changed in new[] { (Item: new MySqlRewardItem(111, 2), Gold: 101, Cera: 50),
+			(Item: new MySqlRewardItem(111, 3), Gold: 100, Cera: 50),
+			(Item: new MySqlRewardItem(111, 2, "{\"flag\":true}"), Gold: 100, Cera: 50),
+			(Item: new MySqlRewardItem(111, 2), Gold: 100, Cera: 51) })
+			await ExpectCodeAsync(() => RunUowAsync(lease, uow => MySqlB6Repository.GrantRewardAsync(
+				uow, account, id, "reward-1", "{\"id\":1}", new[] { changed.Item }, changed.Gold, changed.Cera)),
+				"reward_receipt_conflict");
 		MySqlCharacterAssetSnapshot assets = await MySqlB3Repository.LoadCharacterAssetsAsync(factory, account, id);
 		MySqlAccountAssetSnapshot accountAssets = await MySqlB3Repository.LoadAccountAssetsAsync(factory, account);
 		Assert(assets.Wallets["gold"].Balance == 100 && accountAssets.Wallets["cera"].Balance == 1_000_050
@@ -656,8 +669,8 @@ internal static class MySqlB4B5B6Commands
 			&& saved.B2.State.PosY == 234, "town entry exit saved the Seria room position");
 		Assert(!saved.B2.Documents.ContainsKey(StorageRuntime.LastPublicTownDocumentKey),
 			"the login room must not create a public town document");
-		Assert(saved.B2.Quests.Count(q => q.QuestState == "accepted" && q.QuestId == 3145) == 1,
-			"entry quest survives roster return and view cleanup");
+		Assert(saved.B2.Quests.Count(q => q.QuestState == "completed" && q.QuestId == 3145) == 1,
+			"entry quest hand-in survives roster return and view cleanup");
 		Console.WriteLine(LogPrefix + "town-entry " + summary);
 	}
 

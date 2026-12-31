@@ -1,5 +1,7 @@
 # MySQL B2/B3 第一批：角色成长状态与钱包资产契约
 
+> **2026-12-31 暂停状态**：迁移计划已暂停，当前分支仅作为回退检查点。B2/B3 已验证的类型化读写不等于玩法实时持久化；实机出现的金库开启/扩容、经验与 SP、背包和账号资产回退问题仍未修复。
+
 > 状态：2026-12-30 完成 B2/B3 第一批 MySQL 存储与创角事务接入；B2/B3 余项（宠物实例与账号仓库双向转移，迁移版本 6）及 B4–B6/选角退出回读见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。本批为迁移版本 4、5（31 张实建表，真实 MySQL 8.4 自测 9/9）。后续迁移 6–9 将总数扩至 48 张表，并已接入 B2/B3 余项、B4–B6 与 MySQL op4 选角/退出；当前边界与 op135 仍拒绝的状态见 [MySQLB4B6AndSelectFlowContract.md](MySQLB4B6AndSelectFlowContract.md)。默认服务端模式仍是 `local-file`。总计划与字段依据见 [迁移计划](MySQLMigrationAndDualLauncherPlan.md) 与 [P0 对账](P0/README.md)。
 
 ## 1. 范围
@@ -27,7 +29,7 @@
   - `s9_character_items` / `s9_account_items`：`instance_id` 来自 B0 `s9_sequences` 的 `b3.items/instance` 全局序列，唯一 `(owner, container, slot_index)`，`attributes JSON`、`quantity >= 1`、修订；角色物品 FK 级联删除，账号物品随账号级联。
   - `s9_account_materials`（`(account_id, material_kind, material_id)` 主键，`kind ∈ {cube,soul,fixed}`）、`s9_account_skins`、`s9_premium_contracts`。
 
-已发布 0001–0003 未改动，迁移校验和与重放语义保持。`MySqlSchemaValidator` 当前要求 B0–B6 共 48 张表且为 InnoDB（本批时为 31 张）。
+已发布 0001–0003 未改动，迁移校验和与重放语义保持。`MySqlSchemaValidator` 当前要求 B0–B6 共 48 张表且为 InnoDB（本批时为 31 张），并核对列、键、外键和 CHECK；0001–0009 的结构指纹与校验规则见[运行契约](MySQLB4B6AndSelectFlowContract.md#2-仓储与不变量)。
 
 ## 3. 创角事务与默认值
 

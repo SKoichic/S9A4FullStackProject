@@ -10351,7 +10351,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Cutscenes.cs",
-        "sha256": "96b9ae18f9e33b77e80769c19edbf3a8c159ce8ec38da8ba04db18e671dae82b"
+        "sha256": "d4d59cfac8d191d35a36a7329e3f826eed8b67c9e2f428f354670cd3ecb029de"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DailyFatigue.cs",
@@ -10667,7 +10667,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
-        "sha256": "9240601bf5a44f5dad80ad4ba20b1a0baf816eea1fe801a089c60dec16a07bda"
+        "sha256": "bb331c9e3ecde75da53ef41c8e1eead4e9843d0066b5c6af79215bbda86621de"
+      },
+      {
+        "path": "Server/DNFServer/Persistence/CharStore.MySqlTutorialRewards.cs",
+        "sha256": "b81622983f78433e9bacf11b20fb778c8ef4042c7e73b375ff4ba5675b3d066a"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MythOptions.cs",
@@ -10731,7 +10735,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.QuestCompletion.cs",
-        "sha256": "8d0c709ab3f9a541544f6aff9ac56654ec93fe9664680d000b04af83aba81bfc"
+        "sha256": "fe12ba04366369f06207e53fe457dc907862158de4471b31c7c0bd33513bb8cb"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.QuestEssence.cs",

@@ -67,6 +67,8 @@ internal static class MySqlMigrationCatalog
 				throw new ArgumentException("Migration checksum must be SHA-256 hex.", nameof(migrations));
 			if (!versions.Add(migration.Version))
 				throw new ArgumentException("Duplicate migration version " + migration.Version + ".", nameof(migrations));
+			if (migration.Version != result.Count + 1)
+				throw new ArgumentException("Migration versions must be contiguous starting at 1.", nameof(migrations));
 			if (!names.Add(migration.Name))
 				throw new ArgumentException("Duplicate migration name '" + migration.Name + "'.", nameof(migrations));
 			result.Add(migration);
@@ -129,6 +131,7 @@ internal sealed class MySqlMigrationRunner
 			await EnsureHistoryTableAsync(connection, cancellationToken).ConfigureAwait(false);
 			Dictionary<int, AppliedMigration> applied = await ReadAppliedAsync(connection, cancellationToken).ConfigureAwait(false);
 			CheckAppliedAgainstCatalog(applied);
+			await MySqlSchemaContract.VerifyAsync(connection, _migrations.Take(applied.Count), cancellationToken);
 			var results = new List<MySqlMigrationResult>();
 			foreach (MySqlMigration migration in _migrations)
 			{
@@ -142,6 +145,9 @@ internal sealed class MySqlMigrationRunner
 				{
 					using (var applyCommand = new MySqlCommand(migration.Sql, connection))
 						await applyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+					// IF NOT EXISTS also accepts an unrelated or partially restored table.
+					// Do not certify such a schema in the history ledger.
+					await MySqlSchemaContract.VerifyAsync(connection, new[] { migration }, cancellationToken);
 					stopwatch.Stop();
 					using var recordCommand = new MySqlCommand(
 						"INSERT INTO `s9_schema_migrations` (`version`, `name`, `checksum`, `applied_at_utc`, `execution_ms`) "
@@ -155,7 +161,7 @@ internal sealed class MySqlMigrationRunner
 					if (recorded != 1)
 						throw new MySqlMigrationException("migration_record_failed", "Migration history insert affected " + recorded + " rows.");
 				}
-				catch (Exception ex) when (ex is not OperationCanceledException and not MySqlMigrationException)
+				catch (Exception ex) when (ex is not OperationCanceledException and not MySqlMigrationException and not MySqlSchemaValidationException)
 				{
 					throw new MySqlMigrationException("migration_execution_failed",
 						"Migration " + migration.Version + " ('" + migration.Name + "') failed: " + ex.Message, ex);
@@ -221,11 +227,14 @@ internal sealed class MySqlMigrationRunner
 	private void CheckAppliedAgainstCatalog(Dictionary<int, AppliedMigration> applied)
 	{
 		var catalog = _migrations.ToDictionary(m => m.Version);
+		int next = 1;
 		foreach (AppliedMigration existing in applied.Values.OrderBy(a => a.Version))
 		{
 			if (!catalog.TryGetValue(existing.Version, out MySqlMigration expected))
 				throw new MySqlMigrationException("migration_newer_unknown",
 					"Database has migration " + existing.Version + " ('" + existing.Name + "') which this binary does not know.");
+			if (existing.Version != next++)
+				throw new MySqlMigrationException("migration_history_gap", "Missing migration history before version " + existing.Version + ".");
 			if (!string.Equals(existing.Name, expected.Name, StringComparison.Ordinal)
 				|| !string.Equals(existing.Checksum, expected.Checksum, StringComparison.OrdinalIgnoreCase))
 				throw new MySqlMigrationException("migration_checksum_drift",
@@ -318,11 +327,13 @@ internal sealed class MySqlSchemaValidator
 
 	private readonly MySqlConnectionFactory _factory;
 	private readonly IReadOnlyList<MySqlMigration> _migrations;
+	private readonly string[] _requiredTables;
 
 	public MySqlSchemaValidator(MySqlConnectionFactory factory, IEnumerable<MySqlMigration> migrations = null)
 	{
 		_factory = factory ?? throw new ArgumentNullException(nameof(factory));
 		_migrations = MySqlMigrationCatalog.ValidateAndSort(migrations ?? MySqlMigrationCatalog.LoadDefault());
+		_requiredTables = migrations == null ? RequiredTables : null;
 	}
 
 	public async Task ValidateAsync(CancellationToken cancellationToken = default)
@@ -350,19 +361,7 @@ internal sealed class MySqlSchemaValidator
 				throw new MySqlSchemaValidationException("migration_pending",
 					"Migration " + migration.Version + " ('" + migration.Name + "') has not been applied.");
 		}
-		foreach (string table in RequiredTables)
-		{
-			using var command = new MySqlCommand(
-				"SELECT `ENGINE` FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = @schema AND `TABLE_NAME` = @table",
-				connection);
-			command.Parameters.AddWithValue("@schema", _factory.DatabaseName);
-			command.Parameters.AddWithValue("@table", table);
-			object engine = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-			if (engine == null || engine == DBNull.Value)
-				throw new MySqlSchemaValidationException("table_missing", "Required storage table '" + table + "' is missing.");
-			if (!string.Equals(Convert.ToString(engine, CultureInfo.InvariantCulture), "InnoDB", StringComparison.OrdinalIgnoreCase))
-				throw new MySqlSchemaValidationException("table_engine_invalid", "Required storage table '" + table + "' is not InnoDB.");
-		}
+		await MySqlSchemaContract.VerifyAsync(connection, _migrations, cancellationToken, _requiredTables);
 	}
 
 	private async Task<bool> TableExistsAsync(MySqlConnection connection, string table, CancellationToken cancellationToken)

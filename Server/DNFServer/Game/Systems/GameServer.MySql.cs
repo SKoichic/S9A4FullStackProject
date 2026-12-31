@@ -246,6 +246,117 @@ public sealed partial class GameServer
 		}
 	}
 
+	private async Task<CharRow> PersistMySqlEntryQuestClearAsync(GameSession s, SirocoQuestChain.Layout route)
+	{
+		if (_storageRuntime == null || s.MySqlSession is not {} selected || !CurrentPlayer(s)
+			|| s.Phase != "Dungeon" || s.DungeonId != route.Dungeon || s.MapId != route.Target
+			|| s.ActiveDungeonRoute != route || !s.KilledByMap.ContainsKey(s.MapId)) return null;
+		try
+		{
+			s.MySqlSession = await _storageRuntime.MarkEntryQuestRoomClearedAsync(selected).ConfigureAwait(false);
+			return _store.SetWisdomReady(s.Selected, StorageRuntime.EntryQuestId, true)
+				?? throw new InvalidDataException("Committed entry quest progress could not be projected.");
+		}
+		catch (MySqlDomainException ex)
+		{
+			_log.Write("DIAG mysql-entry-clear-rejected code=" + ex.Code);
+			return null;
+		}
+	}
+
+	private async Task HandleMySqlEntryHandInAsync(Stream stream, GameSession s, ushort choice)
+	{
+		const ushort quest = StorageRuntime.EntryQuestId;
+		var before = s.Selected;
+		if (_storageRuntime == null || s.MySqlSession is not {} selected || !CurrentPlayer(s)
+			|| !StorageRuntime.EntryQuestReady(selected.B2))
+		{
+			await SendAsync(stream,s,1,34,Packets.Fail(7),"mysql-entry-not-ready34");
+			return;
+		}
+		var basis = CharStore.MySqlEntryHandInBasis(before, selected.B2);
+		var plan = _store.PlanEntryQuestHandIn(basis, choice, out int missing);
+		if (plan == null)
+		{
+			await SendAsync(stream,s,1,34,Packets.Fail(7),"mysql-entry-handin-rejected34");
+			if (missing > 0) await ActivityFeedbackAsync(stream,s,$"装备栏还差 {missing} 格。任务进度已保留。");
+			return;
+		}
+		try
+		{
+			s.MySqlSession = await _storageRuntime.HandInEntryQuestAsync(selected, basis, plan).ConfigureAwait(false);
+		}
+		catch (MySqlDomainException ex)
+		{
+			_log.Write("DIAG mysql-entry-handin-rejected code=" + ex.Code);
+			await SendAsync(stream,s,1,34,Packets.Fail(7),"mysql-entry-handin-rejected34");
+			return;
+		}
+		var row = _store.PublishMySqlPlannedView(before, plan.Row)
+			?? throw new InvalidDataException("Committed entry quest hand-in could not be projected.");
+		ApplyTicketRow(s, row);
+		uint exp = basis.Level >= 100 ? 0 : plan.Experience;
+		if (exp > 0) await SendAsync(stream,s,0,37,Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
+			(ushort)AvailableSp(s,row.Level),DuelWinPointGain(s,row)),"mysql-entry-exp37");
+		if (row.Level != before.Level || row.Level != basis.Level) await SendLevelUpSkillsAsync(stream,s);
+		var ack = new List<byte> { 1 };
+		Wire.PutU16(ack,quest);
+		ack.Add(0);
+		Wire.PutU32(ack,exp);
+		ack.AddRange(new byte[3]);
+		await SendAsync(stream,s,1,34,ack.ToArray(),"mysql-entry-handin34");
+		await SendQuestInventoryChangesAsync(stream,s,before,row);
+		await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),
+			"mysql-entry-handin561","mysql-entry-handin342");
+		await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row,Activities)),"mysql-entry-next21");
+	}
+
+	private async Task HandleMySqlGiveUpQuestAsync(Stream stream, GameSession session, uint questId)
+	{
+		var selected = session.MySqlSession;
+		if (selected == null || _storageRuntime == null || session.Selected == null
+			|| session.Selected.Id != selected.Character.CharacterId
+			|| session.Account != selected.Character.AccountId
+			|| questId != StorageRuntime.EntryQuestId || EpicQuests.CannotAbandon(questId))
+		{
+			_log.Write("DIAG mysql-giveup-rejected reason=unsupported");
+			await SendMySqlAsync(stream, session, 1, 32, Packets.Fail(7), "mysql-giveup-rejected").ConfigureAwait(false);
+			return;
+		}
+		try
+		{
+			session.MySqlSession = await _storageRuntime.AbandonEntryQuestAsync(selected).ConfigureAwait(false);
+		}
+		catch (MySqlDomainException ex)
+		{
+			_log.Write("DIAG mysql-giveup-rejected code=" + ex.Code);
+			await SendMySqlAsync(stream, session, 1, 32, Packets.Fail(7), "mysql-giveup-rejected").ConfigureAwait(false);
+			return;
+		}
+		CharRow row = _store.AbandonRegularQuest(session.Selected, questId)
+			?? _store.ApplyMySqlQuestSnapshot(session.Selected, session.MySqlSession.B2);
+		if (row == null)
+		{
+			// The durable abandon succeeded. The view could not reflect it;
+			// do not publish a success packet over stale state. Never retry the commit.
+			_log.Write("DIAG mysql-giveup-view-stale");
+			await SendMySqlAsync(stream, session, 1, 32, Packets.Fail(20), "mysql-giveup-stale-view")
+				.ConfigureAwait(false);
+			return;
+		}
+		ApplyTicketRow(session, row);
+		session.PendingStoryWalk = null;
+		_log.Write("DIAG mysql-giveup-committed quest=" + questId);
+		await SendMySqlAsync(stream, session, 1, 32, Packets.GiveupQuestAck(questId), "mysql-giveup-ack32")
+			.ConfigureAwait(false);
+		await SendMySqlAsync(stream, session, 0, 345, new byte[20], "mysql-giveup-zero345").ConfigureAwait(false);
+		await SendQuestSnapshotAsync(stream, session, session.Selected, Packets.ActiveQuestList(
+			QuestCatalog.EffectiveAccepted(session.Selected, session.AcceptedQuests), session.Selected),
+			"mysql-giveup-active561", "mysql-giveup-snapshot342").ConfigureAwait(false);
+		await SendMySqlAsync(stream, session, 0, 21, Packets.QuestList(session.Selected.Level,
+			QuestCatalog.Available(session.Selected, Activities)), "mysql-giveup-list21").ConfigureAwait(false);
+	}
+
 	private async Task SaveMySqlExitAsync(GameSession session, StorageRuntime runtime, CancellationToken cancellationToken)
 	{
 		if (session.MySqlSession is not {} snapshot || session.Selected is not {} row
@@ -783,12 +894,28 @@ public sealed partial class GameServer
 			throw new InvalidOperationException("entry quest was not committed before leaving town");
 		var replay = await runtime.AcceptEntryQuestAsync(session.MySqlSession, cancellationToken);
 		if (replay.B2.State != afterQuest.State) throw new InvalidOperationException("quest replay changed the revision");
+		await Frame(32, new byte[] { 0x00, 0x00, 0x49, 0x0C }).ConfigureAwait(false);
+		var afterAbandon = await MySqlB2Repository.LoadCharacterStateAsync(
+			runtime.Factory, account, characterId, cancellationToken);
+		if (afterAbandon.Quests.Any(q => q.QuestState == "accepted" && q.QuestId == 3145)
+			|| afterAbandon.State.Revision != afterQuest.State.Revision + 1
+			|| session.MySqlSession.B2.State != afterAbandon.State
+			|| session.AcceptedQuests.Contains(3145u))
+			throw new InvalidOperationException("entry quest abandon was not persisted before success");
+		await Frame(31, new byte[] { 0x1F, 0x00, 0x49, 0x0C }).ConfigureAwait(false);
+		afterQuest = await MySqlB2Repository.LoadCharacterStateAsync(
+			runtime.Factory, account, characterId, cancellationToken);
+		if (afterQuest.Quests.Count(q => q.QuestState == "accepted" && q.QuestId == 3145) != 1
+			|| afterQuest.State.Revision != afterAbandon.State.Revision + 1
+			|| session.MySqlSession.B2.State != afterQuest.State)
+			throw new InvalidOperationException("entry quest could not be accepted again after abandon");
 		await Frame(143, new byte[] { 0x00, 0x24, 0x00, 0x00, 0x00, 0x01 }).ConfigureAwait(false);
 		await Frame(1256, new byte[] { 0x25, 0, 0, 0, 0, 0, 0, 0, 0xA8, 0xDC, 0x14, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0 })
 			.ConfigureAwait(false);
 		await Frame(433, new byte[] { 0x06, 1, 2, 3, 4, 5, 6 }).ConfigureAwait(false);
 		await Frame(140, new byte[] { 0, 0, 0, 0 }).ConfigureAwait(false);
 		await Frame(120, Array.Empty<byte>()).ConfigureAwait(false);
+		await MySqlTutorialRewardsSelfTestAsync(stream, session, runtime, cancellationToken);
 		long townBytes = stream.Length;
 		string beforeReturn = session.Phase;
 		var selected = session.MySqlSession;
@@ -811,13 +938,112 @@ public sealed partial class GameServer
 			ids, cancellationToken);
 		if (next.MySqlSession == null || next.AcceptedQuests.Count(q => q == 3145) != 1)
 			throw new InvalidOperationException("reselect did not restore the accepted entry quest");
+		AssertMySqlTutorialRewardsReselected(next);
+		var potion = next.MySqlSession.B3.Items.Single(i => i.ItemId == StorageRuntime.TutorialPotionItem);
+		byte[] use = new byte[15];
+		BinaryPrimitives.WriteUInt16LittleEndian(use, (ushort)potion.SlotIndex);
+		BinaryPrimitives.WriteUInt32LittleEndian(use.AsSpan(3), 1);
+		BinaryPrimitives.WriteUInt32LittleEndian(use.AsSpan(7), potion.ItemId);
+		await DispatchClientFrameAsync(reconnect,next,"selftest",44,use);
+		var consumed = await runtime.LoadSessionSnapshotAsync(account,characterId,cancellationToken:cancellationToken);
+		if (consumed.B3.Items.Any(i => i.InstanceId == potion.InstanceId) ||
+			CharStore.GetInventory(next.Selected).Any(i => i.ItemId == potion.ItemId) ||
+			!StorageRuntime.TutorialPotionSeen(consumed.B2.Documents))
+			throw new InvalidOperationException("tutorial potion use did not debit durably or erased its receipt");
+		var tutorialBefore = next.MySqlSession.B2.State;
+		if (!await MarkTutorialFinished(next).ConfigureAwait(false) || next.Selected == null
+			|| !CharStore.IsTutorialFinished(next.Selected))
+			throw new InvalidOperationException("tutorial completion was not reflected in the session");
+		var tutorialAfter = await MySqlB2Repository.LoadCharacterStateAsync(
+			runtime.Factory, account, characterId, cancellationToken);
+		if (!tutorialAfter.State.TutorialFinished
+			|| tutorialAfter.State.Revision != tutorialBefore.Revision + 1
+			|| next.MySqlSession.B2.State != tutorialAfter.State)
+			throw new InvalidOperationException("tutorial completion was not committed before publishing");
+		if (!await MarkTutorialFinished(next).ConfigureAwait(false)
+			|| next.MySqlSession.B2.State != tutorialAfter.State)
+			throw new InvalidOperationException("tutorial completion replay changed the durable state");
 		next.MySqlSession = beforeQuest;
 		ushort exitSeq = next.Seq;
 		rejected.SetLength(0);
 		if (await TryEndMySqlTownAsync(rejected, next, runtime, 3, cancellationToken) || _store.MySqlViewActive
 			|| next.MySqlSession != null || !rejected.ToArray().SequenceEqual(Wire.EncodeServer(1, 3, exitSeq, Packets.Fail(20))))
 			throw new InvalidOperationException("failed C3 must reject and release the town view");
+		await MySqlEntryHandInSelfTestAsync(runtime, account, characterId, ids, cancellationToken);
 		return "selectBytes=" + selectBytes + " townBytes=" + townBytes + " totalBytes=" + stream.Length;
+	}
+
+	private async Task MySqlEntryHandInSelfTestAsync(StorageRuntime runtime, string account, int id,
+		List<int> ids, CancellationToken ct)
+	{
+		using var stream = new MemoryStream();
+		var s = new GameSession { Account = account, Authed = true, Peer = 3, Stream = stream };
+		async Task Select()
+		{
+			await SendMySqlRosterAsync(stream,s,runtime,ids,ct);
+			await HandleMySqlSelectAsync(stream,s,runtime,BitConverter.GetBytes(checked((ushort)ids.IndexOf(id))),ids,ct);
+			if (s.MySqlSession == null) throw new InvalidOperationException("entry hand-in test selection failed");
+		}
+		await Select();
+		var start = s.MySqlSession;
+		var route = SirocoQuestChain.ForQuest(StorageRuntime.EntryQuestId)
+			?? throw new InvalidOperationException("entry quest layout missing");
+		byte[] body = [34, 0, 0x49, 0x0c];
+		await DispatchClientFrameAsync(stream,s,"selftest",34,body);
+		if (s.MySqlSession != start) throw new InvalidOperationException("unproven hand-in changed state");
+		s.ActiveDungeonRoute = route;
+		s.DungeonId = route.Dungeon;
+		s.Phase = "Dungeon";
+		s.MapId = route.Target;
+		await RecordStoryRoomAsync(stream,s,route);
+		if (StorageRuntime.EntryQuestReady(s.MySqlSession.B2)) throw new InvalidOperationException("empty room evidence credited 3145");
+		s.KilledByMap[route.Target] = Packets.BaseRoomMonsters(route.Target).Select(m => (uint)m.Item1).ToHashSet();
+		await RecordStoryRoomAsync(stream,s,route);
+		if (!StorageRuntime.EntryQuestReady(s.MySqlSession.B2)) throw new InvalidOperationException("verified 3145 room clear did not persist");
+		s.Phase = "Town";
+		await HandleMySqlReturnRosterAsync(stream,s,runtime,ids,ct);
+		await Select();
+		if (!StorageRuntime.EntryQuestReady(s.MySqlSession.B2)
+			|| CharStore.QuestRemaining(s.Selected,StorageRuntime.EntryQuestId) != 0)
+			throw new InvalidOperationException("selected quest did not restore the room objective");
+		var pending = s.MySqlSession;
+		var basis = CharStore.MySqlEntryHandInBasis(s.Selected,pending.B2);
+		var planned = _store.PlanEntryQuestHandIn(basis,ushort.MaxValue,out _)
+			?? throw new InvalidOperationException("entry quest fixture reward could not be planned");
+		int slot = CharStore.GetInventory(planned.Row).Single(i => i.ItemId == 10165055).Slot;
+		// Force a real late B3 conflict after quest/growth writes are staged.
+		MySqlItemInstance blocker;
+		await using (var uow = await runtime.Lease.BeginUnitOfWorkAsync(ct))
+		{
+			blocker = await MySqlB3Repository.AddCharacterItemAsync(uow,account,id,"inventory",slot,8474,cancellationToken:ct);
+			await uow.CommitAsync(ct);
+		}
+		await DispatchClientFrameAsync(stream,s,"selftest",34,body);
+		var failed = await runtime.LoadSessionSnapshotAsync(account,id,cancellationToken:ct);
+		if (s.MySqlSession != pending || failed.B2.State != pending.B2.State || failed.B2.Growth != pending.B2.Growth
+			|| !StorageRuntime.EntryQuestReady(failed.B2) || !failed.B2.Quests.SequenceEqual(pending.B2.Quests)
+			|| failed.B3.Items.Any(i => i.ItemId == 10165055))
+			throw new InvalidOperationException("entry hand-in did not roll back on a late bag conflict");
+		await using (var uow = await runtime.Lease.BeginUnitOfWorkAsync(ct))
+		{
+			await MySqlB3Repository.RemoveCharacterItemAsync(uow,account,id,blocker.InstanceId,blocker.Revision,ct);
+			await uow.CommitAsync(ct);
+		}
+		await DispatchClientFrameAsync(stream,s,"selftest",34,body);
+		var done = s.MySqlSession;
+		if (!done.B2.Quests.Any(q => q.QuestState == "completed" && q.QuestId == StorageRuntime.EntryQuestId)
+			|| StorageRuntime.EntryQuestReady(done.B2) || done.B2.Growth.Exp <= start.B2.Growth.Exp
+			|| !done.B3.Items.Any(i => i.Container == "inventory" && i.ItemId == 10165055 && i.Quantity == 1))
+			throw new InvalidOperationException("entry quest hand-in did not publish the committed reward");
+		await DispatchClientFrameAsync(stream,s,"selftest",34,body);
+		if (s.MySqlSession != done) throw new InvalidOperationException("entry quest duplicate changed durable state");
+		await HandleMySqlReturnRosterAsync(stream,s,runtime,ids,ct);
+		await Select();
+		if (s.MySqlSession.B2.Growth.Exp != done.B2.Growth.Exp || s.Selected.Level != done.Character.Level
+			|| !CharStore.GetCompletedQuests(s.Selected).Contains((uint)StorageRuntime.EntryQuestId)
+			|| CharStore.GetInventory(s.Selected).Where(i => i.ItemId == 10165055).Sum(i => i.Count) != 1)
+			throw new InvalidOperationException("entry hand-in rewards did not round-trip through a new view");
+		await HandleMySqlReturnRosterAsync(stream,s,runtime,ids,ct);
 	}
 
 	private static bool TryBuildMySqlRosterOrder(MySqlRosterSnapshot snapshot, IReadOnlyList<int> wire,

@@ -530,17 +530,6 @@ internal static class MySqlB6Repository
 			throw Error("reward_payload_invalid", "Reward has too many item entries.");
 		if (gold < 0 || cera < 0)
 			throw Error("reward_payload_invalid", "Reward currency cannot be negative.");
-		string payloadHash = SHA256Hex(payloadJson);
-		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
-		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
-		(string? ExistingHash, string? ExistingPayload) = await ReadRewardReceiptAsync(unitOfWork, characterId,
-			receiptKey, cancellationToken).ConfigureAwait(false);
-		if (ExistingHash != null)
-		{
-			if (!string.Equals(ExistingHash, payloadHash, StringComparison.Ordinal))
-				throw Error("reward_receipt_conflict", "Reward receipt key was already used with a different payload.");
-			return new MySqlRewardGrantResult(false, receiptKey, ExistingPayload ?? payloadJson, 0);
-		}
 		foreach (MySqlRewardItem item in items)
 		{
 			if (item == null || item.ItemId == 0 || item.Quantity < 1)
@@ -560,6 +549,23 @@ internal static class MySqlB6Repository
 					throw Error("reward_payload_invalid", "Reward item attributes are not valid JSON.");
 				}
 			}
+		}
+		string payloadHash = SHA256Hex(JsonSerializer.Serialize(new { Version = 2, Payload = payloadJson, Gold = gold, Cera = cera, Items = items }));
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		(string? ExistingHash, string? ExistingPayload) = await ReadRewardReceiptAsync(unitOfWork, characterId,
+			receiptKey, cancellationToken).ConfigureAwait(false);
+		if (ExistingHash != null)
+		{
+			// 6404 is the only pre-v2 runtime issuer. Its former hash omitted
+			// assets, but its original caller always granted this exact award.
+			bool legacyGuide = receiptKey == "guide-quest-6404" && payloadJson == "{\"quest\":6404}"
+				&& gold == 0 && cera == 0 && items.Count == 1
+				&& items[0] == new MySqlRewardItem(GuideQuest6404RewardItem, GuideQuest6404RewardQuantity)
+				&& ExistingHash == SHA256Hex(payloadJson);
+			if (ExistingHash != payloadHash && !legacyGuide)
+				throw Error("reward_receipt_conflict", "Reward receipt key was already used with a different grant.");
+			return new MySqlRewardGrantResult(false, receiptKey, ExistingPayload ?? payloadJson, 0);
 		}
 		var freeSlots = new Queue<int>(await FindFreeInventorySlotsAsync(unitOfWork, characterId, items.Count, cancellationToken)
 			.ConfigureAwait(false));
@@ -590,7 +596,16 @@ internal static class MySqlB6Repository
 				MySqlB3Repository.ContainerInventory, slot, item.ItemId, item.Quantity, item.AttributesJson,
 				cancellationToken).ConfigureAwait(false);
 		}
-		await unitOfWork.ExecuteAsync(
+		await InsertRewardReceiptAsync(unitOfWork, characterId, receiptKey, payloadJson, payloadHash, cancellationToken)
+			.ConfigureAwait(false);
+		return new MySqlRewardGrantResult(true, receiptKey, payloadJson, items.Count);
+	}
+
+	internal static Task RecordEntryHandInAsync(MySqlUnitOfWork uow, int characterId, string payloadJson, CancellationToken ct) =>
+		InsertRewardReceiptAsync(uow, characterId, "entry-quest-3145", payloadJson, SHA256Hex(payloadJson), ct);
+
+	private static Task<int> InsertRewardReceiptAsync(MySqlUnitOfWork unitOfWork, int characterId, string receiptKey,
+		string payloadJson, string payloadHash, CancellationToken cancellationToken) => unitOfWork.ExecuteAsync(
 			"INSERT INTO `s9_character_reward_receipts` (`character_id`, `receipt_key`, `payload_hash`, "
 			+ "`payload_json`, `granted_at_utc`) VALUES (@character, @key, @hash, @payload, UTC_TIMESTAMP(6))",
 			parameters =>
@@ -599,9 +614,7 @@ internal static class MySqlB6Repository
 				parameters.AddWithValue("@key", receiptKey);
 				parameters.AddWithValue("@hash", payloadHash);
 				parameters.AddWithValue("@payload", payloadJson);
-			}, cancellationToken).ConfigureAwait(false);
-		return new MySqlRewardGrantResult(true, receiptKey, payloadJson, items.Count);
-	}
+			}, cancellationToken);
 
 	// Guide quest 6404: completed quest + no receipt -> item 490014161 x2.
 	// A full inventory keeps the quest unclaimed (no receipt written).

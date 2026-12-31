@@ -53,10 +53,16 @@ public sealed partial class GameServer {
  }
 
  private async Task<bool> HandleTutorialPotionAsync(Stream stream,GameSession s,byte[] body){
+  if(body.Length!=6 || body[0]!=0 || body[5]!=1 || BitConverter.ToUInt32(body,1)!=38u)return false;
+  bool mysql = s.MySqlSession != null;
   if(s.Phase!="Dungeon" || !CurrentPlayer(s) || !TutorialCatalog.IsTutorial(s.DungeonId) ||
-     (s.DungeonId==7115 && s.Room!=2) || body.Length!=6 || body[0]!=0 || body[5]!=1 ||
-     BitConverter.ToUInt32(body,1)!=38u)return false;
-  var gift=_store.ReceiveTutorialPotion(s.Selected);
+     (s.DungeonId==7115 && s.Room!=2)){
+   if(!mysql)return false;
+   // An out-of-context flag must not be written as a generic watched cutscene.
+   await SendAsync(stream,s,1,143,new byte[]{1,0},"tutorial-potion-outside143");
+   return true;
+  }
+  var gift=mysql ? await ReceiveMySqlTutorialPotionAsync(s) : _store.ReceiveTutorialPotion(s.Selected);
   if(gift.Row==null){
    await SendAsync(stream,s,1,143,Packets.Fail(20),"tutorial-potion-full143");
    return true;
@@ -65,7 +71,7 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,143,new byte[]{1,0},"tutorial-potion-seen143");
    return true;
   }
-  ApplyTicketRow(s,gift.Row);
+  if(!mysql)ApplyTicketRow(s,gift.Row);
   var ack=(byte[])S100LogBytes.Op143_Room3_12.Clone();
   BitConverter.GetBytes((ushort)gift.Slot).CopyTo(ack,2);
   await SendAsync(stream,s,1,143,ack,"tutorial-potion143");
@@ -82,15 +88,21 @@ public sealed partial class GameServer {
   uint key=body.Length>=4?BitConverter.ToUInt32(body,0):0;
   // Match the two published Op38_Clear170 amounts and no other object.
   int amount=key switch {
-   415 when s.Room==2 && s.RoomKills.Contains(412u) => 18,
-   421 when s.Room==3 && s.RoomKills.Contains(416u) => 17,
+   415 when s.Room==2 && s.RoomKills.Contains(412u) => StorageRuntime.TutorialGoldAmount(key),
+   421 when s.Room==3 && s.RoomKills.Contains(416u) => StorageRuntime.TutorialGoldAmount(key),
    _ => 0
   };
   if(s.DungeonId!=7115 || amount==0 || s.Phase!="Dungeon" || !CurrentPlayer(s)){
    await SendAsync(stream,s,1,43,Packets.Fail(22),"no-published-drop43");
    return;
   }
-  if(!s.PickedDrops.Contains(key)){
+  if(s.MySqlSession!=null){
+   if(!await ReceiveMySqlTutorialGoldAsync(s,key)){
+    await SendAsync(stream,s,1,43,Packets.Fail(20),"tutorial-gold-pending43");
+    return;
+   }
+   if(s.PickedDrops.Add(key))s.Op43Count++;
+  }else if(!s.PickedDrops.Contains(key)){
    var row=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{key}",new(),gold:amount);
    if(row==null){
     await SendAsync(stream,s,1,43,Packets.Fail(20),"tutorial-gold-pending43");
@@ -122,7 +134,8 @@ public sealed partial class GameServer {
   var bossActors=room.Monsters.Where(m=>m.Length>3&&(m[3]==3||m[3]==8)).Select(m=>(uint)m[0]).ToArray();
   bool allBossesDead=bossActors.Length>0&&bossActors.All(a=>s.RoomKills.Contains(a));
   if(!allEnemiesDead&&!allBossesDead)return;
-  s.Op31Sent=true;s.SettlementStarted=true;MarkTutorialFinished(s);
+  if(!await MarkTutorialFinished(s))return;
+  s.Op31Sent=true;s.SettlementStarted=true;
   await SendAsync(stream,s,0,31,new byte[1],"tutorial-clear31");
  }
 }

@@ -95,6 +95,47 @@ public sealed partial class CharStore
         }
     }
 
+    // Used only when a committed MySQL quest change cannot be replayed through
+    // the legacy editor on the view. The database remains the source of truth.
+    internal CharRow? ApplyMySqlQuestSnapshot(CharRow expected, MySqlCharacterB2Snapshot b2)
+    {
+        lock (_gate)
+        {
+            if (!_mySqlViewActive) return null;
+            CharRow? owner = _file.Characters.Find(c => c.Id == expected.Id);
+            if (owner == null || owner.AccountId != expected.AccountId || owner.StateJson != expected.StateJson
+                || b2.Character.CharacterId != owner.Id) return null;
+            uint[] accepted = b2.Quests.Where(q => q.QuestState == "accepted")
+                .OrderBy(q => q.Position).Select(q => (uint)q.QuestId).ToArray();
+            uint[] completed = b2.Quests.Where(q => q.QuestState == "completed")
+                .OrderBy(q => q.Position).Select(q => (uint)q.QuestId).ToArray();
+            string state = WithCompletedQuests(WithAcceptedQuests(owner.StateJson, accepted), completed);
+            CharRow updated = owner with { StateJson = state, Level = b2.Character.Level };
+            _file.Characters[_file.Characters.FindIndex(c => c.Id == owner.Id)] = updated;
+            return updated;
+        }
+    }
+
+    internal CharRow? PublishMySqlPlannedView(CharRow before, CharRow planned)
+    {
+        if (!_mySqlViewActive) return null;
+        return CommitCharacterState(before, planned.StateJson, planned.Level);
+    }
+
+    internal static CharRow MySqlEntryHandInBasis(CharRow live, MySqlCharacterB2Snapshot b2)
+    {
+        // Unmigrated dungeon kill/settlement EXP may exist only in the view.
+        // It cannot become durable by being included in a 3145 hand-in.
+        var root = JsonNode.Parse(live.StateJson)!.AsObject();
+        root["exp"] = b2.Growth.Exp;
+        root["level"] = b2.Character.Level;
+        root["grow_type"] = b2.Character.GrowType;
+        root["skills"] = new JsonArray(b2.Skills.Where(s => s.SkillSet == "normal").OrderBy(s => s.SlotIndex)
+            .Select(s => (JsonNode)new JsonArray(s.SkillId, s.Level, s.SlotIndex)).ToArray());
+        root["sp_spent"] = b2.State.SpSpent;
+        return live with { Level = b2.Character.Level, Job = b2.Character.Job, StateJson = root.ToJsonString() };
+    }
+
     private static int ClampCera(long value) => (int)Math.Clamp(value, 0L, int.MaxValue);
 
     private string BuildMySqlLegacyState(MySqlCharacter character, MySqlSessionSnapshot? snapshot, long gold, int cera)
@@ -116,6 +157,8 @@ public sealed partial class CharStore
         root["pos_x"] = snapshot.B2.State.PosX;
         root["pos_y"] = snapshot.B2.State.PosY;
         root["tutorial_finished"] = snapshot.B2.State.TutorialFinished;
+        if (StorageRuntime.TutorialPotionSeen(snapshot.B2.Documents))
+            WriteWatchedCutscenes(root, [StorageRuntime.TutorialPotionFlag]);
         root["sp_spent"] = snapshot.B2.State.SpSpent;
 
         root["fatigue"] = snapshot.Fatigue.Fatigue;
@@ -134,6 +177,8 @@ public sealed partial class CharStore
             completed.Add(quest.QuestId);
         root["accepted_quests"] = accepted;
         root["completed_quests"] = completed;
+        if (StorageRuntime.EntryQuestReady(snapshot.B2))
+            root["wisdom_map_ready"] = new JsonObject { [StorageRuntime.EntryQuestId.ToString(CultureInfo.InvariantCulture)] = true };
 
         var skills = new JsonArray();
         var duelSkills = new JsonArray();

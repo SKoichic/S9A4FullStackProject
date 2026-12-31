@@ -114,7 +114,9 @@ public sealed partial class GameServer {
   } else {
    if(layout.Target==0 || layout.Target!=s.MapId || !s.AcceptedQuests.Contains(layout.Quest)
        || !CanCompleteStoryMap(s,layout) || CharStore.WisdomReady(s.Selected,layout.Quest))return;
-   var ready=_store.SetWisdomReady(s.Selected,layout.Quest,true);
+    var ready=s.MySqlSession != null && layout.Quest==StorageRuntime.EntryQuestId
+        ? await PersistMySqlEntryQuestClearAsync(s,layout)
+        : _store.SetWisdomReady(s.Selected,layout.Quest,true);
    if(ready==null)return;
    ApplyTicketRow(s,ready);
   }

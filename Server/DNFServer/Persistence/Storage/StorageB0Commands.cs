@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MySqlConnector;
@@ -50,6 +51,28 @@ internal static class MySqlB0Commands
 		}
 	}
 
+	public static async Task<int> CompleteLegacyCommandAsync()
+	{
+		try
+		{
+			MySqlConnectionFactory factory = CreateFactoryFromEnvironment();
+			await CompleteLegacyAndReportAsync(factory).ConfigureAwait(false);
+			return 0;
+		}
+		catch (Exception ex)
+		{
+			Console.Error.WriteLine(LogPrefix + "legacy-complete FAIL " + ex.Message);
+			return 1;
+		}
+	}
+
+	internal static async Task CompleteLegacyAndReportAsync(MySqlConnectionFactory factory)
+	{
+		MySqlLegacyCompletionResult result = await MySqlLegacyBootstrap.CompleteAsync(factory).ConfigureAwait(false);
+		Console.WriteLine(LogPrefix + "legacy examined=" + result.Examined
+			+ " character-assets=" + result.CharacterAssetsCompleted + " progress=" + result.ProgressCompleted);
+	}
+
 	public static async Task<int> SelfTestAsync()
 	{
 		string adminConnectionString = Environment.GetEnvironmentVariable(MySqlConnectionFactory.TestConnectionEnvironment);
@@ -95,7 +118,8 @@ internal static class MySqlB0Commands
 				("idempotent-receipts", () => TestIdempotencyAsync(factory)),
 				("outbox-lifecycle", () => TestOutboxAsync(factory)),
 				("jobs-lifecycle", () => TestJobsAsync(factory)),
-				("schema-drift-and-missing-table", () => TestSchemaFailuresAsync(factory))
+				("schema-drift-and-missing-table", () => TestSchemaFailuresAsync(factory)),
+				("legacy-upgrade-backfill-and-floor", () => TestLegacyUpgradeAsync(adminConnection))
 			};
 			foreach (var test in tests)
 			{
@@ -556,6 +580,56 @@ internal static class MySqlB0Commands
 		await ExpectAsync<MySqlSchemaValidationException>(() =>
 			new MySqlSchemaValidator(factory, new[] { drift }).ValidateAsync(),
 			ex => ex.Code == "migration_checksum_drift").ConfigureAwait(false);
+		async Task DdlAsync(string sql)
+		{
+			await using MySqlConnection connection = await factory.OpenAsync().ConfigureAwait(false);
+			await using var command = new MySqlCommand(sql, connection);
+			await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+		}
+		async Task ExpectDriftAsync(string sql, string code)
+		{
+			await DdlAsync(sql).ConfigureAwait(false);
+			await ExpectAsync<MySqlSchemaValidationException>(
+				() => new MySqlSchemaValidator(factory).ValidateAsync(), ex => ex.Code == code).ConfigureAwait(false);
+		}
+		await ExpectDriftAsync("ALTER TABLE `s9_characters` MODIFY `level` INT UNSIGNED NOT NULL DEFAULT 1",
+			"column_drift").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_characters` MODIFY `level` SMALLINT UNSIGNED NOT NULL DEFAULT 1")
+			.ConfigureAwait(false);
+		await ExpectDriftAsync("ALTER TABLE `s9_former_character_names` DROP INDEX `ix_s9_former_character_names_lookup`",
+			"index_drift").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_former_character_names` ADD INDEX `ix_s9_former_character_names_lookup` "
+			+ "(`name_key`, `created_at_utc`)").ConfigureAwait(false);
+		await ExpectDriftAsync("ALTER TABLE `s9_character_names` DROP FOREIGN KEY `fk_s9_character_names_character`",
+			"foreign_key_drift").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_character_names` ADD CONSTRAINT `fk_s9_character_names_character` "
+			+ "FOREIGN KEY (`character_id`) REFERENCES `s9_characters` (`character_id`) ON DELETE CASCADE")
+			.ConfigureAwait(false);
+		await ExpectDriftAsync("ALTER TABLE `s9_characters` DROP CHECK `ck_s9_characters_level`",
+			"check_missing").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_characters` ADD CONSTRAINT `ck_s9_characters_level` CHECK (`level` >= 1)")
+			.ConfigureAwait(false);
+		await ExpectDriftAsync("ALTER TABLE `s9_characters` ADD COLUMN `wrong_extra` INT NULL",
+			"unexpected_column").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_characters` DROP COLUMN `wrong_extra`").ConfigureAwait(false);
+		await new MySqlSchemaValidator(factory).ValidateAsync().ConfigureAwait(false);
+		// A future table must not be certified just because CREATE TABLE IF NOT EXISTS
+		// succeeded. Remove its ledger row, damage it, and verify the runner refuses it.
+		await DdlAsync("DELETE FROM `s9_schema_migrations` WHERE `version` = 9").ConfigureAwait(false);
+		await DdlAsync("ALTER TABLE `s9_character_reward_receipts` ADD COLUMN `wrong_extra` INT NULL")
+			.ConfigureAwait(false);
+		await ExpectAsync<MySqlSchemaValidationException>(
+			() => new MySqlMigrationRunner(factory).MigrateAsync(), ex => ex.Code == "unexpected_column")
+			.ConfigureAwait(false);
+		Assert(Convert.ToInt64(await ScalarAsync(factory,
+			"SELECT COUNT(*) FROM `s9_schema_migrations` WHERE `version` = 9").ConfigureAwait(false),
+			CultureInfo.InvariantCulture) == 0, "failed schema verification must not record migration 9");
+		await DdlAsync("ALTER TABLE `s9_character_reward_receipts` DROP COLUMN `wrong_extra`").ConfigureAwait(false);
+		IReadOnlyList<MySqlMigrationResult> repaired = await new MySqlMigrationRunner(factory).MigrateAsync()
+			.ConfigureAwait(false);
+		Assert(repaired.Count == 9 && repaired[8].Applied && repaired[8].Version == 9,
+			"correcting the pre-existing future table allows the pending migration to apply");
+		await new MySqlSchemaValidator(factory).ValidateAsync().ConfigureAwait(false);
 		await using (MySqlConnection connection = await factory.OpenAsync().ConfigureAwait(false))
 		{
 			await using var drop = new MySqlCommand("DROP TABLE `s9_jobs`", connection);
@@ -564,6 +638,152 @@ internal static class MySqlB0Commands
 		await ExpectAsync<MySqlSchemaValidationException>(() =>
 			new MySqlSchemaValidator(factory).ValidateAsync(),
 			ex => ex.Code == "table_missing").ConfigureAwait(false);
+		await DdlAsync("DELETE FROM `s9_schema_migrations` WHERE `version` = 4").ConfigureAwait(false);
+		await ExpectAsync<MySqlMigrationException>(() => new MySqlMigrationRunner(factory).MigrateAsync(),
+			ex => ex.Code == "migration_history_gap").ConfigureAwait(false);
+		await ExpectAsync<MySqlSchemaValidationException>(() => new MySqlSchemaValidator(factory).ValidateAsync(),
+			ex => ex.Code == "migration_pending").ConfigureAwait(false);
+	}
+
+	private static async Task TestLegacyUpgradeAsync(string adminConnection)
+	{
+		string databaseName = "s9a4_upgrade_selftest_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+		IReadOnlyList<MySqlMigration> all = MySqlMigrationCatalog.LoadDefault();
+		try
+		{
+			await using (var connection = new MySqlConnection(adminConnection))
+			{
+				await connection.OpenAsync().ConfigureAwait(false);
+				await using var create = new MySqlCommand(
+					"CREATE DATABASE `" + databaseName
+					+ "` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci", connection);
+				await create.ExecuteNonQueryAsync().ConfigureAwait(false);
+			}
+			var targetBuilder = new MySqlConnectionStringBuilder(adminConnection)
+			{
+				Database = databaseName,
+				Pooling = false
+			};
+			MySqlConnectionFactory factory = MySqlConnectionFactory.Create(targetBuilder.ConnectionString);
+			await new MySqlMigrationRunner(factory, all.Take(3)).MigrateAsync().ConfigureAwait(false);
+			await new MySqlSchemaValidator(factory, all.Take(3)).ValidateAsync().ConfigureAwait(false);
+			await using MySqlWriterLease lease = await MySqlWriterLease.AcquireAsync(
+				factory, "b0.legacy.upgrade", TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+			await RunLegacyUowAsync(lease, async uow =>
+			{
+				await MySqlIdentityRepository.CreateLocalAccountAsync(uow, "legacy-first", "password-123", 2)
+					.ConfigureAwait(false);
+				await MySqlIdentityRepository.CreateLocalAccountAsync(uow, "legacy-mid", "password-123", 2)
+					.ConfigureAwait(false);
+			}).ConfigureAwait(false);
+			MySqlCharacter first = await RunLegacyUowAsync(lease, uow =>
+				MySqlRosterRepository.CreateCharacterAsync(uow, "legacy-first", "LegacyFirst", 1, 0))
+				.ConfigureAwait(false);
+			await new MySqlMigrationRunner(factory, all.Take(6)).MigrateAsync().ConfigureAwait(false);
+			await new MySqlSchemaValidator(factory, all.Take(6)).ValidateAsync().ConfigureAwait(false);
+			MySqlCharacter middle = await RunLegacyUowAsync(lease, async uow =>
+			{
+				MySqlCharacter created = await MySqlRosterRepository.CreateCharacterAsync(
+					uow, "legacy-mid", "LegacyMid", 1, 0).ConfigureAwait(false);
+				await MySqlB2Repository.InitializeCharacterAsync(uow, created).ConfigureAwait(false);
+				await MySqlB3Repository.InitializeCharacterAssetsAsync(uow, created).ConfigureAwait(false);
+				return created;
+			}).ConfigureAwait(false);
+			await new MySqlMigrationRunner(factory).MigrateAsync().ConfigureAwait(false);
+			await new MySqlSchemaValidator(factory).ValidateAsync().ConfigureAwait(false);
+			MySqlCharacter modern = await RunLegacyUowAsync(lease, async uow =>
+			{
+				MySqlCharacter created = await MySqlRosterRepository.CreateCharacterAsync(
+					uow, "legacy-first", "Modern", 1, 1).ConfigureAwait(false);
+				await MySqlB2Repository.InitializeCharacterAsync(uow, created).ConfigureAwait(false);
+				await MySqlB3Repository.InitializeCharacterAssetsAsync(uow, created).ConfigureAwait(false);
+				await MySqlB6Repository.InitializeCharacterProgressAsync(uow, created).ConfigureAwait(false);
+				return created;
+			}).ConfigureAwait(false);
+			MySqlAccountWallet spent = await RunLegacyUowAsync(lease, uow =>
+				MySqlB3Repository.AdjustAccountWalletAsync(
+					uow, "legacy-first", MySqlB3Repository.CurrencyCera, -900_000, 1)).ConfigureAwait(false);
+			Assert(spent.Balance == 100_000 && spent.Revision == 2, "legacy fixture spent the account cera allowance");
+			MySqlCharacterB2Snapshot modernBefore = await MySqlB2Repository.LoadCharacterStateAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterAssetSnapshot modernAssetsBefore = await MySqlB3Repository.LoadCharacterAssetsAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterFatigue modernFatigueBefore = await MySqlB6Repository.LoadFatigueAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterDuelRecord modernDuelBefore = await MySqlB6Repository.LoadDuelRecordAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			DateTime completionNow = DateTime.UtcNow;
+			MySqlLegacyCompletionResult completed = await MySqlLegacyBootstrap.CompleteAsync(
+				factory, completionNow).ConfigureAwait(false);
+			Assert(completed.Examined == 3 && completed.CharacterAssetsCompleted == 1
+				&& completed.ProgressCompleted == 2, "only certified pre-migration batches are completed");
+			MySqlCharacterB2Snapshot firstState = await MySqlB2Repository.LoadCharacterStateAsync(
+				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
+			MySqlCharacterAssetSnapshot firstAssets = await MySqlB3Repository.LoadCharacterAssetsAsync(
+				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
+			MySqlCharacterFatigue firstFatigue = await MySqlB6Repository.LoadFatigueAsync(
+				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
+			MySqlCharacterDuelRecord firstDuel = await MySqlB6Repository.LoadDuelRecordAsync(
+				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
+			string gameDay = CharStore.FatigueDay(new DateTimeOffset(
+				DateTime.SpecifyKind(completionNow, DateTimeKind.Utc)));
+			Assert(firstState.Skills.Count == SkillBranches.Initial(0, 1, 1).Length
+				&& firstState.State.TownId == 38 && firstState.State.AreaId == 0
+				&& firstState.Growth.Exp == CharStore.TotalExpForLevel(1), "legacy B1 character gains its B2 baseline");
+			Assert(firstAssets.Items.Count == CharStore.NewCharacterEquipment(1, 0).Count()
+				&& firstAssets.Wallets["gold"].Balance == 0, "legacy B1 character gains its B3 baseline");
+			Assert(firstFatigue.Fatigue == 156 && firstFatigue.DayKey == gameDay && firstDuel.Grade == 20
+				&& firstDuel.WinPoint == 5000 && firstDuel.Wins == 100 && firstDuel.Losses == 0,
+				"legacy B1 character gains both B6 progress rows");
+			MySqlAccountAssetSnapshot account = await MySqlB3Repository.LoadAccountAssetsAsync(
+				factory, "legacy-first").ConfigureAwait(false);
+			Assert(account.Wallets["cera"].Balance == 100_000 && account.Wallets["cera"].Revision == 2
+				&& account.Assets.CargoCapacity == 240 && account.Assets.Revision == 1,
+				"legacy completion never raises an existing account allowance or revision");
+			MySqlCharacterAssetSnapshot middleAssets = await MySqlB3Repository.LoadCharacterAssetsAsync(
+				factory, "legacy-mid", middle.CharacterId).ConfigureAwait(false);
+			MySqlCharacterFatigue middleFatigue = await MySqlB6Repository.LoadFatigueAsync(
+				factory, "legacy-mid", middle.CharacterId).ConfigureAwait(false);
+			Assert(middleAssets.Items.Count == CharStore.NewCharacterEquipment(1, 0).Count()
+				&& middleAssets.Containers.Revision == 1 && middleFatigue.Fatigue == 156
+				&& middleFatigue.DayKey == gameDay, "legacy B2/B3 character completes only B6");
+			MySqlCharacterB2Snapshot modernAfter = await MySqlB2Repository.LoadCharacterStateAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterAssetSnapshot modernAssetsAfter = await MySqlB3Repository.LoadCharacterAssetsAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterFatigue modernFatigueAfter = await MySqlB6Repository.LoadFatigueAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			MySqlCharacterDuelRecord modernDuelAfter = await MySqlB6Repository.LoadDuelRecordAsync(
+				factory, "legacy-first", modern.CharacterId).ConfigureAwait(false);
+			Assert(modernAfter.Growth == modernBefore.Growth && modernAfter.State == modernBefore.State
+				&& modernAssetsAfter.Containers == modernAssetsBefore.Containers
+				&& modernAssetsAfter.Wallets["gold"] == modernAssetsBefore.Wallets["gold"]
+				&& modernFatigueAfter == modernFatigueBefore && modernDuelAfter == modernDuelBefore,
+				"modern characters and their revisions remain untouched");
+			MySqlLegacyCompletionResult replay = await MySqlLegacyBootstrap.CompleteAsync(
+				factory, completionNow).ConfigureAwait(false);
+			Assert(replay.Examined == 3 && replay.CharacterAssetsCompleted == 0 && replay.ProgressCompleted == 0,
+				"legacy completion is idempotent");
+			MySqlCharacter hole = await RunLegacyUowAsync(lease, uow =>
+				MySqlRosterRepository.CreateCharacterAsync(uow, "legacy-mid", "NewGap", 1, 1))
+				.ConfigureAwait(false);
+			await ExpectAsync<MySqlDomainException>(() => MySqlLegacyBootstrap.CompleteAsync(factory, completionNow),
+				ex => ex.Code == "legacy_initialization_not_eligible").ConfigureAwait(false);
+			await ExpectAsync<MySqlDomainException>(() => MySqlB2Repository.LoadCharacterStateAsync(
+				factory, "legacy-mid", hole.CharacterId), ex => ex.Code == "character_state_incomplete")
+				.ConfigureAwait(false);
+		}
+		finally
+		{
+			if (databaseName.StartsWith("s9a4_upgrade_selftest_", StringComparison.Ordinal))
+			{
+				await using var connection = new MySqlConnection(adminConnection);
+				await connection.OpenAsync().ConfigureAwait(false);
+				await using var drop = new MySqlCommand(
+					"DROP DATABASE IF EXISTS `" + databaseName + "`", connection);
+				await drop.ExecuteNonQueryAsync().ConfigureAwait(false);
+			}
+		}
 	}
 
 	private static async Task<object> ScalarAsync(
@@ -581,6 +801,23 @@ internal static class MySqlB0Commands
 	{
 		object value = await ScalarAsync(factory, sql, parameters).ConfigureAwait(false);
 		return value == null || value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+	}
+
+	private static async Task RunLegacyUowAsync(
+		MySqlWriterLease lease, Func<MySqlUnitOfWork, Task> operation)
+	{
+		await using MySqlUnitOfWork uow = await lease.BeginUnitOfWorkAsync().ConfigureAwait(false);
+		await operation(uow).ConfigureAwait(false);
+		await uow.CommitAsync().ConfigureAwait(false);
+	}
+
+	private static async Task<T> RunLegacyUowAsync<T>(
+		MySqlWriterLease lease, Func<MySqlUnitOfWork, Task<T>> operation)
+	{
+		await using MySqlUnitOfWork uow = await lease.BeginUnitOfWorkAsync().ConfigureAwait(false);
+		T result = await operation(uow).ConfigureAwait(false);
+		await uow.CommitAsync().ConfigureAwait(false);
+		return result;
 	}
 
 	private static void Assert(bool condition, string message)

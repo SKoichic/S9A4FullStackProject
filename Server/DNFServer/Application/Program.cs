@@ -235,6 +235,8 @@ public static class Program
 				return await StorageStatusConfiguredAsync(appConfig, fileLog);
 			case "mysql-b0-migrate":
 				return await MySqlB0Commands.MigrateAsync();
+			case "mysql-b0-legacy-complete":
+				return await MySqlB0Commands.CompleteLegacyCommandAsync();
 			case "mysql-b0-validate":
 				return await MySqlB0Commands.ValidateAsync();
 			case "mysql-b0-selftest":
@@ -287,7 +289,7 @@ public static class Program
 				return 0;
 			}
 			default:
-				Console.WriteLine("Commands: run | start | stop | status | preflight | storage-migrate | storage-validate | storage-status | mysql-b0-migrate | mysql-b0-validate | mysql-b0-selftest | mysql-b0-t0-export | mysql-b0-catalog-check | mysql-b0-dryrun | mysql-b1-migrate | mysql-b1-validate | mysql-b1-selftest | mysql-b2-b3-migrate | mysql-b2-b3-validate | mysql-b2-b3-selftest | mysql-b4-b6-migrate | mysql-b4-b6-validate | mysql-b4-b6-selftest | create-account <account> <password>");
+				Console.WriteLine("Commands: run | start | stop | status | preflight | storage-migrate | storage-validate | storage-status | mysql-b0-migrate | mysql-b0-validate | mysql-b0-selftest | mysql-b0-t0-export | mysql-b0-catalog-check | mysql-b0-dryrun | mysql-b0-legacy-complete | mysql-b1-migrate | mysql-b1-validate | mysql-b1-selftest | mysql-b2-b3-migrate | mysql-b2-b3-validate | mysql-b2-b3-selftest | mysql-b4-b6-migrate | mysql-b4-b6-validate | mysql-b4-b6-selftest | create-account <account> <password>");
 				Console.WriteLine("Options: --root <dir>  (100CN local only)");
 				return 1;
 			}
@@ -479,7 +481,14 @@ public static class Program
 		try
 		{
 			if (StorageRuntime.IsMySql(cfg))
+			{
 				storageRuntime = await StorageRuntime.OpenAsync(cfg, log, cts.Token);
+				// The launcher migration credential intentionally has no UPDATE
+				// permission. Do fenced legacy DML only under the runtime identity.
+				var legacy = await MySqlLegacyBootstrap.CompleteAsync(storageRuntime.Factory,
+					cancellationToken: cts.Token, onlyIncomplete: true);
+				if (legacy.Examined != 0) log.Write($"storage-legacy completed assets={legacy.CharacterAssetsCompleted} progress={legacy.ProgressCompleted}");
+			}
 			var store = new CharStore(cfg, log, root, legacyStateEnabled: storageRuntime == null);
 			string script = Path.Combine(root, cfg.ChannelScriptPath);
 			if (!File.Exists(script)) throw new FileNotFoundException("缺少频道表", script);

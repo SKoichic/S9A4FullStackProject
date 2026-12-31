@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,10 +20,13 @@ public sealed partial class CharStore
         // Keep history separate; never invent tutorial/story progress from level.
         return GetWatchedCutscenes(row);
     }
+    private static void WriteWatchedCutscenes(JsonObject state,IEnumerable<byte> seen) =>
+        state["watched_cutscenes"]=JsonSerializer.SerializeToNode(seen.Order().Select(k=>(int)k).ToArray());
+
     public CharRow MarkCutsceneSeen(CharRow expected,byte key)
     {
         var seen=GetWatchedCutscenes(expected);if(seen.Contains(key))return expected;
-        var state=JsonNode.Parse(expected.StateJson)!.AsObject();state["watched_cutscenes"]=JsonSerializer.SerializeToNode(seen.Append(key).Order().Select(k=>(int)k).ToArray());
+        var state=JsonNode.Parse(expected.StateJson)!.AsObject();WriteWatchedCutscenes(state,seen.Append(key));
         return CommitCharacterState(expected,state.ToJsonString());
     }
     // C143 flag 38 and the tutorial potion are one receipt. If inventory
@@ -58,7 +61,7 @@ public sealed partial class CharStore
             count = 1;
             inventory.Add((slot,8474,count));
         }
-        root["watched_cutscenes"] = JsonSerializer.SerializeToNode(seen.Append((byte)38).Order().Select(i=>(int)i).ToArray());
+        WriteWatchedCutscenes(root,seen.Append((byte)38));
         string? next = WriteReceivedItems(row,root.ToJsonString(),inventory);
         return (next == null ? null : CommitCharacterState(row,next),slot,count,available.Length==0);
     }
@@ -97,5 +100,4 @@ public sealed partial class CharStore
         return body;
     }
 }
-
 

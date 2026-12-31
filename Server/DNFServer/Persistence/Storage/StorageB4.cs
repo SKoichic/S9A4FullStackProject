@@ -72,8 +72,8 @@ internal static class MySqlMailRepository
 		deliveryKey = MySqlStorageValidation.AsciiToken(deliveryKey, nameof(deliveryKey), 128);
 		ValidateDraft(draft);
 		long now = nowUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-		if (draft.ExpiresAtUnix.HasValue && draft.ExpiresAtUnix.Value < now)
-			throw Error("mail_expiry_invalid", "Mail expiry must not precede creation.");
+		if (now < 0 || draft.ExpiresAtUnix.HasValue && draft.ExpiresAtUnix.Value < now)
+			throw Error("mail_expiry_invalid", "Mail creation must be nonnegative and expiry must not precede creation.");
 		string requestHash = HashDraft(draft);
 		string operationKey = characterId.ToString(CultureInfo.InvariantCulture) + ":" + deliveryKey;
 
@@ -259,6 +259,7 @@ internal static class MySqlMailRepository
 			throw new ArgumentOutOfRangeException(nameof(attachmentIndex));
 		requestKey = MySqlStorageValidation.AsciiToken(requestKey, nameof(requestKey), 64);
 		long now = nowUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		if (now < 0) throw Error("mail_time_invalid", "Mail claim time must be nonnegative.");
 		string operationKey = characterId.ToString(CultureInfo.InvariantCulture) + ":"
 			+ mailId.ToString(CultureInfo.InvariantCulture) + ":" + attachmentIndex.ToString(CultureInfo.InvariantCulture)
 			+ ":" + requestKey;
@@ -521,8 +522,8 @@ internal static class MySqlMailRepository
 
 	private static void ValidateDraft(MySqlMailDraft draft)
 	{
-		if (draft.SenderCharacterId.HasValue && draft.SenderCharacterId.Value < 1)
-			throw Error("mail_invalid", "Sender character ID must be positive.");
+		if (draft.SenderCharacterId is < 1 or > (int)MySqlIdentityRules.MaxCharacterId)
+			throw Error("mail_invalid", "Sender character ID must be 1-65535.");
 		if (string.IsNullOrWhiteSpace(draft.SenderName) || draft.SenderName.Length > 64
 			|| draft.SenderName.Any(char.IsControl))
 			throw Error("mail_invalid", "Sender name must be 1-64 non-control characters.");
