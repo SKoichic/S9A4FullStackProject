@@ -17,7 +17,7 @@
 | B5 | 好友/黑名单/婚姻 | `Social*.cs`、`Wedding*.cs`（`EditAccountFriends`/`AccountFriends`/`WeddingPartner` 等） | `_file.SocialAccounts`（视图未种子） | `MySqlB5Repository` 关系系列 |
 | B6 | 冒险团经济/档案/商店 | `AdventureEconomy.cs`、`CharStore.Adventure*.cs`（op1337/1395/1406/1491/1795-1805/1833-1836/186x…） | `_file.AdventureLedgers`/`AdventureAccounts` + 写穿账号文档 | 结构化或版本化文档命令 + 事务（当前写穿文档已保数据不丢） |
 | B6 | 疲劳/决斗 | 副本入口/结算、疲劳药、决斗结算等一切经 `CommitCharacterState` 的路径 | **已直写（2026-12-31 二批）**：提交点比对 `fatigue`、`duel_*` 并在返回前写 `s9_character_fatigue`/`s9_character_duel_records`；纯规则已迁到 `Persistence/FatigueRules.cs`，原 `CharStore.DailyFatigue.cs` 已归档 | 无（视图提交点 `RefreshDailyFatigue` 仍留作跨日归一） |
-| B6 | 计数器/奖励回执 | `CharStore.DungeonCounts.cs`（26 个日/周/prey 周字段：`oculus_*`、`fiend_*`、`ozma_*`、`prey_*`、`exile_*`、`blackcrow_*`、`sirocco_raid_*`、`cosmofiend_*`）、引导/活动奖励 | **计数器已直写（2026-12-31 三批）**：映射表见 `StorageSessionCounters.cs`，提交点直写 `s9_character_counters`，选角由快照回播当前周期值；奖励回执仍走旧路径 | `MySqlB6Repository.GrantRewardAsync` 奖励回执待接 |
+| B6 | 计数器/奖励回执 | `CharStore.DungeonCounts.cs`（26 个日/周/prey 周字段：`oculus_*`、`fiend_*`、`ozma_*`、`prey_*`、`exile_*`、`blackcrow_*`、`sirocco_raid_*`、`cosmofiend_*`）、引导/活动奖励 | **计数器已直写（2026-12-31 三批）**：映射表见 `StorageSessionCounters.cs`，提交点直写 `s9_character_counters`，选角由快照回播当前周期值；**奖励回执已直写+回播（2026-12-31 十六批）**：提交点把旧状态 `dungeon_reward_receipts` 新增键写入 `s9_character_reward_receipts`（`dungeon-reward:` 前缀），选角回播回旧字段 | 旧状态字段 `dungeon_reward_receipts` 退场（消费方改读类型化回执）；`GrantRewardAsync` 承接后续结构化奖励发放 |
 | B6 | 战令/赛季/恶魔契约/PC房/红宝石箱/收藏箱 | `BattlePass`、`Seasons`、`DevilServices`、`PcRoomClaims`、`RubyChests`、`SharedCollectBoxes` 等账号级字典 | `FileDb` 视图（**MySQL 会话未种子**） | MySQL 账号域表/文档；需先在选角种子并纳入回彻或直写 |
 | B3 | 装备/背包交互（穿戴、卸下、分解、强化、移动、出售、购买扩容、特殊栏位等） | `Bag*.cs`、`Equipment*.cs` 等（Inventory/Equipment 关键字约 280+ 处 `_store` 调用，全部经 `CommitCharacterState`） | **已直写（2026-12-31 四批）**：提交点 `CommitB3Direct` 比对金币、装备/背包/装扮/个人仓库物品、扩容阶段并同步 `s9_character_wallets`/`s9_character_items`/`s9_character_containers`；协议处理器本身仍读写视图缓存 | 后续把协议逐条改为直接调用 B3 仓储命令（去掉视图前提）后再归档对应 CharStore 片段 |
 | B3 | 账号金库（开启/扩容、存取金币、存取物品、共享展示） | `CharStore.AccountCargo*.cs`（C305/C306/C307/C308/C19 等） | **已直写（2026-12-31 四批）**：`EnqueueAccountCargoDocument` 三处提交点成功后同步 `SyncAccountCargoAsync`（容量/仓库金币/物品/属性），写穿 `account_cargo` 文档与退出回彻继续兜底 | 迁完 `AccountCargoSnapshot` 的 7 个视图读取方后归档 `CharStore.AccountCargo*.cs` |
@@ -88,7 +88,7 @@
 
 ## 4. 后续批次顺序（建议）
 
-1. ~~B6 疲劳/决斗/教程标志直写~~（二批已完成）；~~DungeonCounts 计数器映射接入 + 归档 DailyFatigue~~（三批已完成）；剩余奖励回执 `GrantRewardAsync` 待接。
+1. ~~B6 疲劳/决斗/教程标志直写~~（二批已完成）；~~DungeonCounts 计数器映射接入 + 归档 DailyFatigue~~（三批已完成）；~~奖励回执提交点直写 + 选角回播~~（十六批已完成）；剩余：旧状态字段 `dungeon_reward_receipts` 消费方改读类型化回执后归档。
 2. ~~**B3 直写**：背包/装备交互与金库操作改走 `MySqlB3Repository`；随后归档 `CharStore.AccountCargo*.cs`~~（已完成，见第九–十四批）。
 3. B4 邮箱：`AuctionHouse.cs` 邮件路径改 `MySqlMailRepository`，`AuctionState` 邮件字段退场。
 4. B5 社交/公会/婚姻：视图种子缺位，优先级高于单纯性能类改造；接 `MySqlB5Repository`。
@@ -144,3 +144,13 @@
 - `DNFServer.csproj` 移除 `Npgsql` 包引用；`legacy-postgres-baseline.json` 清空为 `files:{}`；`audit_persistence.py` 允许空基线并要求实际扫描 0 行；T0 目录重建（typed=486/dynamic=160 不变）。
 - 保留 `CharStore.PostgresUp` 属性恒 false 作为历史守卫条件（291 处 `if (PostgresUp) return …` 等），后续批次再批量清除。
 - 验证：Release 全量重建 0 警告 0 错误；`audit_persistence.py`（Npgsql 0 行）、`audit_opcodes.py` MISSING 0；隔离 MySQL 套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过；`build_t0_catalog.py --check`、`mysql-b0-catalog-check` 通过。
+
+### 第十六批（2026-12-31）：B6 玩法奖励回执直写 + 选角回播
+
+- 背景：玩法内奖励（翻牌/拾取/结算/故事卡/活动掉落等）仍把幂等键记在状态 JSON 字段 `dungeon_reward_receipts`；该字段随 `session_state` 写穿文档退出即删、结构化回彻不落，重选后回执丢失。`GrantRewardAsync`（`s9_character_reward_receipts`）此前只有选角引导 6404、教程金币与 3145 交付在用。
+- **表键映射**（`MySqlB6Repository`）：旧状态键加 `dungeon-reward:` 前缀写入同一张 `s9_character_reward_receipts`（与 `GrantRewardAsync` 的奖励键隔离）；旧键 ≤80 字符且全为可打印 ASCII 时保留可读形式，超长或含非 ASCII 时改用 `dungeon-reward:sha256:<64hex>`（≤96 字符），原始旧键保存在 `payload_json.key`，payload 标记 `legacy=dungeon_reward_receipts`。`EnsureLegacyRewardReceiptAsync` 先查后插（重复提交幂等返回 false）；`LoadLegacyRewardReceiptKeysAsync` 按主键前缀范围只读 `dungeon-reward:%` 行还原旧键。
+- **提交点直写**：`StorageSessionB6Direct.CommitB6Direct` 增加 `DiffLegacyRewardReceipts(before, after)` —— 对比提交前后 `dungeon_reward_receipts` 的新增键（该字段只追加不删除），与疲劳/决斗/计数器在同一个 UoW 内写入，协议应答前落库；重复提交（写穿重播/崩溃恢复）按幂等跳过。
+- **选角回播**：`MySqlSessionSnapshot` 增加 `LegacyRewardReceipts`（`LoadSessionSnapshotAsync` 载入）；`CharStore.BeginMySqlSessionView` 在 `ApplyMySqlSessionDocuments`（崩溃恢复文档）之后调用 `MergeMySqlRewardReceipts` 把数据库回执键并回选中角色的 `dungeon_reward_receipts`（纯函数 `MergeMySqlRewardReceiptStateJson`，已存在为 no-op），即使恢复文档较旧也不丢回执。
+- 状态字段 `dungeon_reward_receipts` 现阶段保留为视图投影（约 20 个玩法读点未逐个迁移）；其 MySQL 权威副本从本批起由 `s9_character_reward_receipts` 承担。
+- 自测：`TestProgressAsync` 断言可读/摘要两种键形式、`EnsureLegacyRewardReceiptAsync` 写一次与重放幂等、`LoadLegacyRewardReceiptKeysAsync` 还原 3 个旧键（含超长与非 ASCII）；`TestSessionWriteThroughAsync` 断言 `CommitB6Direct` 直写 2 个回执、重复提交幂等、重选 `LegacyRewardReceipts` 回播、`MergeMySqlRewardReceiptStateJson` 合并与 no-op。
+- 验证：Release 重建 0 警告 0 错误；隔离 MySQL 套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过；`audit_persistence.py`（0 Npgsql 行）与 `audit_opcodes.py` MISSING 0 通过；T0 目录重建（typed=486/dynamic=160 不变）、`build_t0_catalog.py --check` 与 `mysql-b0-catalog-check` 通过；FreshRoot.dll 部署 `dist/DNF100CN/Server/Core/`。

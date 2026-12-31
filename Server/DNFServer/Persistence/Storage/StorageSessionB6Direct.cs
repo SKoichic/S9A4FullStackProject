@@ -10,9 +10,10 @@ namespace FreshRoot;
 // B6 直写：会话视图每次提交（CommitCharacterState）时，把 B6 拥有的字段在该
 // 提交返回前同步写入 MySQL：疲劳 → s9_character_fatigue，决斗履历 →
 // s9_character_duel_records，DungeonCounts 计数字段 → s9_character_counters
-// （映射表见 StorageSessionCounters.cs）。MySQL 在协议应答前即为新值，不再
-// 依赖退出回彻兜底（回彻仍保留为校验/补漏）。账号指引标志（op143 scope=1）
-// 由协议处理器直接调用 SetAccountTutorialFlagAsync 提交。
+// （映射表见 StorageSessionCounters.cs），旧状态奖励回执 dungeon_reward_receipts
+// 新增键 → s9_character_reward_receipts（选角回播，见 LoadLegacyRewardReceiptKeysAsync）。
+// MySQL 在协议应答前即为新值，不再依赖退出回彻兜底（回彻仍保留为校验/补漏）。
+// 账号指引标志（op143 scope=1）由协议处理器直接调用 SetAccountTutorialFlagAsync 提交。
 internal sealed partial class StorageRuntime
 {
 	public void CommitB6Direct(string account, int characterId, string beforeStateJson, string afterStateJson)
@@ -34,10 +35,11 @@ internal sealed partial class StorageRuntime
 				duel = (grade.Value, point.Value, wins.Value, losses.Value);
 		}
 		var counters = DiffDungeonCounters(before, after, DateTimeOffset.UtcNow);
-		if (fatigue == null && duel == null && counters.Count == 0) return;
+		var receipts = DiffLegacyRewardReceipts(before, after);
+		if (fatigue == null && duel == null && counters.Count == 0 && receipts.Count == 0) return;
 		try
 		{
-			CommitB6DirectAsync(account, characterId, fatigue, duel, counters).GetAwaiter().GetResult();
+			CommitB6DirectAsync(account, characterId, fatigue, duel, counters, receipts).GetAwaiter().GetResult();
 		}
 		catch (Exception ex)
 		{
@@ -48,7 +50,8 @@ internal sealed partial class StorageRuntime
 
 	private async Task CommitB6DirectAsync(string account, int characterId,
 		int? fatigue, (int Grade, int WinPoint, int Wins, int Losses)? duel,
-		List<(string CounterKey, string PeriodKey, int Used)> counters)
+		List<(string CounterKey, string PeriodKey, int Used)> counters,
+		List<(string ReceiptKey, string PayloadJson)> receipts)
 	{
 		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(CancellationToken.None).ConfigureAwait(false);
 		await MySqlB2Repository.LockAccountRowAsync(uow, account, CancellationToken.None).ConfigureAwait(false);
@@ -85,8 +88,34 @@ internal sealed partial class StorageRuntime
 				CancellationToken.None).ConfigureAwait(false);
 			changed = true;
 		}
+		// 旧状态回执字段（dungeon_reward_receipts）新增键 → s9_character_reward_receipts，
+		// 与疲劳/决斗/计数器同一个事务提交；已存在的键（重播/回放）幂等跳过。
+		foreach ((string receiptKey, string payloadJson) in receipts)
+		{
+			if (await MySqlB6Repository.EnsureLegacyRewardReceiptAsync(uow, characterId, receiptKey, payloadJson,
+				CancellationToken.None).ConfigureAwait(false))
+				changed = true;
+		}
 		if (changed) await uow.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 		else await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+	}
+
+	// 玩法奖励回执（翻牌/拾取/结算/故事卡等）在旧状态里只追加不删除：
+	// 对比提交前后 dungeon_reward_receipts 的新增键，转成表键与载荷。
+	private static List<(string ReceiptKey, string PayloadJson)> DiffLegacyRewardReceipts(
+		JsonObject? before, JsonObject after)
+	{
+		var added = new List<(string, string)>();
+		if (after["dungeon_reward_receipts"] is not JsonObject afterReceipts) return added;
+		JsonObject? beforeReceipts = before?["dungeon_reward_receipts"] as JsonObject;
+		foreach (var pair in afterReceipts)
+		{
+			if (string.IsNullOrEmpty(pair.Key)) continue;
+			if (beforeReceipts != null && beforeReceipts.ContainsKey(pair.Key)) continue;
+			added.Add((MySqlB6Repository.LegacyRewardReceiptKey(pair.Key),
+				MySqlB6Repository.LegacyRewardReceiptPayload(pair.Key)));
+		}
+		return added;
 	}
 
 	private static List<(string CounterKey, string PeriodKey, int Used)> DiffDungeonCounters(

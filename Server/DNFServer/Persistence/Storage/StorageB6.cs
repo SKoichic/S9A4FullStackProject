@@ -658,6 +658,94 @@ internal static class MySqlB6Repository
 	internal static Task RecordEntryHandInAsync(MySqlUnitOfWork uow, int characterId, string payloadJson, CancellationToken ct) =>
 		InsertRewardReceiptAsync(uow, characterId, "entry-quest-3145", payloadJson, SHA256Hex(payloadJson), ct);
 
+	// 旧状态字段 dungeon_reward_receipts 的回执镜像：玩法奖励（翻牌/拾取/结算等）仍在
+	// 状态 JSON 里记回执键，提交点把新增键直写进同一张 s9_character_reward_receipts 表，
+	// 隔一个会话（选角重建视图）由 LoadLegacyRewardReceiptKeysAsync 回播到旧字段。
+	// 表键加 "dungeon-reward:" 前缀与 GrantRewardAsync 的奖励键隔离；超过 80 字符或
+	// 含非可打印 ASCII 的旧键改用 SHA-256 摘要键，原始键保存在 payload_json.key。
+	internal const string LegacyRewardReceiptPrefix = "dungeon-reward:";
+	internal const string LegacyRewardReceiptKind = "dungeon_reward_receipts";
+	private const int LegacyRewardReceiptRawMaxLength = 80;
+
+	internal static string LegacyRewardReceiptKey(string legacyKey)
+	{
+		if (string.IsNullOrEmpty(legacyKey))
+			throw new ArgumentException("legacyKey must not be empty.", nameof(legacyKey));
+		bool plain = legacyKey.Length <= LegacyRewardReceiptRawMaxLength
+			&& legacyKey.All(c => c >= '!' && c <= '~');
+		return plain ? LegacyRewardReceiptPrefix + legacyKey
+			: LegacyRewardReceiptPrefix + "sha256:" + SHA256Hex(legacyKey);
+	}
+
+	internal static string LegacyRewardReceiptPayload(string legacyKey) =>
+		"{\"legacy\":\"" + LegacyRewardReceiptKind + "\",\"key\":" + JsonSerializer.Serialize(legacyKey) + "}";
+
+	// 提交点直写入口：同一旧状态回执重复提交（写穿重播/崩溃恢复重放）只写一次。
+	internal static async Task<bool> EnsureLegacyRewardReceiptAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, string receiptKey, string payloadJson,
+		CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		ValidateCharacterId(characterId);
+		receiptKey = MySqlStorageValidation.AsciiToken(receiptKey, nameof(receiptKey), 96);
+		if (string.IsNullOrWhiteSpace(payloadJson) || Encoding.UTF8.GetByteCount(payloadJson) > 64 * 1024)
+			throw Error("reward_payload_invalid", "Reward payload is missing or too large.");
+		(string? existingHash, _) = await ReadRewardReceiptAsync(unitOfWork, characterId, receiptKey, cancellationToken)
+			.ConfigureAwait(false);
+		if (existingHash != null) return false;
+		await InsertRewardReceiptAsync(unitOfWork, characterId, receiptKey, payloadJson, SHA256Hex(payloadJson),
+			cancellationToken).ConfigureAwait(false);
+		return true;
+	}
+
+	// 选角回播：只读 dungeon-reward: 前缀的回执行（主键索引范围扫描），返回原始旧键。
+	public static async Task<IReadOnlyList<string>> LoadLegacyRewardReceiptKeysAsync(
+		MySqlConnectionFactory factory, string accountId, int characterId, CancellationToken cancellationToken = default)
+	{
+		if (factory == null)
+			throw new ArgumentNullException(nameof(factory));
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		ValidateCharacterId(characterId);
+		await using MySqlConnection connection = await factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+		using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+		await RequireCharacterAsync(connection, transaction, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		var keys = new List<string>();
+		using (MySqlCommand command = new MySqlCommand(
+			"SELECT CAST(`payload_json` AS CHAR) FROM `s9_character_reward_receipts` "
+			+ "WHERE `character_id` = @character AND `receipt_key` LIKE 'dungeon-reward:%' "
+			+ "ORDER BY `granted_at_utc`, `receipt_key`", connection, transaction))
+		{
+			command.Parameters.AddWithValue("@character", characterId);
+			using MySqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+			while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+			{
+				string? legacyKey = ReadLegacyRewardReceiptKey(reader.GetString(0));
+				if (legacyKey != null) keys.Add(legacyKey);
+			}
+		}
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return keys;
+	}
+
+	private static string? ReadLegacyRewardReceiptKey(string payloadJson)
+	{
+		try
+		{
+			using JsonDocument document = JsonDocument.Parse(payloadJson);
+			if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+			if (!document.RootElement.TryGetProperty("legacy", out JsonElement legacy)
+				|| legacy.ValueKind != JsonValueKind.String
+				|| !string.Equals(legacy.GetString(), LegacyRewardReceiptKind, StringComparison.Ordinal)) return null;
+			return document.RootElement.TryGetProperty("key", out JsonElement key)
+				&& key.ValueKind == JsonValueKind.String ? key.GetString() : null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
 	private static Task<int> InsertRewardReceiptAsync(MySqlUnitOfWork unitOfWork, int characterId, string receiptKey,
 		string payloadJson, string payloadHash, CancellationToken cancellationToken) => unitOfWork.ExecuteAsync(
 			"INSERT INTO `s9_character_reward_receipts` (`character_id`, `receipt_key`, `payload_hash`, "

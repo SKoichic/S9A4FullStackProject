@@ -431,6 +431,34 @@ internal static class MySqlB4B5B6Commands
 		MySqlCharacterAssetSnapshot guideAssets = await MySqlB3Repository.LoadCharacterAssetsAsync(factory, account, questChar.CharacterId);
 		Assert(guideAssets.Items.Count(i => i.ItemId == 490014161 && i.Quantity == 2) == 1,
 			"guide quest reward item exists once with quantity 2");
+		// B6 reward receipts: legacy dungeon_reward_receipts keys mirror into
+		// s9_character_reward_receipts under a namespaced key; over-long or
+		// non-ASCII legacy keys fall back to a SHA-256 key but keep the original
+		// key in payload_json for selection replay.
+		const string legacyKey = "pickup:638000000000000000:3";
+		string longLegacyKey = "blade-song-badge:400001401:" + new string('x', 90);
+		const string nonAsciiLegacyKey = "pickup:638000000000000000:\u4e2d\u6587";
+		Assert(MySqlB6Repository.LegacyRewardReceiptKey(legacyKey) == "dungeon-reward:" + legacyKey,
+			"short ASCII legacy receipt keys keep their readable form");
+		string hashedLong = MySqlB6Repository.LegacyRewardReceiptKey(longLegacyKey);
+		string hashedNonAscii = MySqlB6Repository.LegacyRewardReceiptKey(nonAsciiLegacyKey);
+		Assert(hashedLong.StartsWith("dungeon-reward:sha256:", StringComparison.Ordinal) && hashedLong.Length <= 96
+			&& hashedNonAscii.StartsWith("dungeon-reward:sha256:", StringComparison.Ordinal) && hashedNonAscii.Length <= 96,
+			"over-long or non-ASCII legacy keys use a bounded hashed receipt key");
+		foreach (string legacy in new[] { legacyKey, longLegacyKey, nonAsciiLegacyKey })
+		{
+			string receiptKey = MySqlB6Repository.LegacyRewardReceiptKey(legacy);
+			string payload = MySqlB6Repository.LegacyRewardReceiptPayload(legacy);
+			Assert(await RunUowAsync(lease, uow => MySqlB6Repository.EnsureLegacyRewardReceiptAsync(
+				uow, id, receiptKey, payload)).ConfigureAwait(false), "legacy reward receipt writes once");
+			Assert(!await RunUowAsync(lease, uow => MySqlB6Repository.EnsureLegacyRewardReceiptAsync(
+				uow, id, receiptKey, payload)).ConfigureAwait(false), "legacy reward receipt replay is idempotent");
+		}
+		IReadOnlyList<string> legacyReceipts = await MySqlB6Repository
+			.LoadLegacyRewardReceiptKeysAsync(factory, account, id).ConfigureAwait(false);
+		Assert(legacyReceipts.Count == 3 && legacyReceipts.Contains(legacyKey)
+			&& legacyReceipts.Contains(longLegacyKey) && legacyReceipts.Contains(nonAsciiLegacyKey),
+			"select replay returns every legacy reward key including hashed ones");
 	}
 
 	private static async Task TestSelectFlowAsync(string connectionString)
@@ -684,6 +712,25 @@ internal static class MySqlB4B5B6Commands
 			&& c.PeriodKey == CharStore.PreyWeek(counterNow) && c.Used == 3),
 			"B6 counter map writes raid weekly counters with the Saturday prey-week key");
 
+		// B6 reward receipts: newly added dungeon_reward_receipts keys commit to
+		// s9_character_reward_receipts at the commit point; replaying the same
+		// diff stays idempotent and a fresh select replays the keys.
+		const string legacyReceipt = "pickup:638000000000000000:10";
+		string longReceipt = "blade-song-badge:400001401:" + new string('y', 90);
+		var receiptState = System.Text.Json.Nodes.JsonNode.Parse(counterStateJson)!.AsObject();
+		receiptState["dungeon_reward_receipts"] = new System.Text.Json.Nodes.JsonObject
+		{
+			[legacyReceipt] = true,
+			[longReceipt] = true
+		};
+		string receiptStateJson = receiptState.ToJsonString();
+		runtime.CommitB6Direct(account, id, counterStateJson, receiptStateJson);
+		runtime.CommitB6Direct(account, id, counterStateJson, receiptStateJson);
+		IReadOnlyList<string> storedReceipts = await MySqlB6Repository
+			.LoadLegacyRewardReceiptKeysAsync(runtime.Factory, account, id).ConfigureAwait(false);
+		Assert(storedReceipts.Count == 2 && storedReceipts.Contains(legacyReceipt) && storedReceipts.Contains(longReceipt),
+			"B6 direct write stores legacy dungeon reward receipts");
+
 		// B3 account materials: shared cube/soul balances map onto s9_account_materials.
 		var cubeBalances = new long[CharStore.AccountCubesCubeCount];
 		cubeBalances[0] = 120;
@@ -732,6 +779,17 @@ internal static class MySqlB4B5B6Commands
 			Assert(restored.Counters.Any(c => c.CounterKey == "oculus_daily" && c.Used == 2)
 				&& restored.Counters.Any(c => c.CounterKey == "prey_weekly" && c.Used == 3),
 				"re-select keeps the mapped dungeon counters");
+			Assert(restored.LegacyRewardReceipts.Count == 2 && restored.LegacyRewardReceipts.Contains(legacyReceipt)
+				&& restored.LegacyRewardReceipts.Contains(longReceipt),
+				"re-select replays legacy dungeon reward receipts from MySQL");
+			string? mergedReceiptState = CharStore.MergeMySqlRewardReceiptStateJson(finalStateJson,
+				restored.LegacyRewardReceipts);
+			Assert(mergedReceiptState != null
+				&& System.Text.Json.Nodes.JsonNode.Parse(mergedReceiptState)?["dungeon_reward_receipts"]?[legacyReceipt]?.GetValue<bool>() == true
+				&& System.Text.Json.Nodes.JsonNode.Parse(mergedReceiptState)?["dungeon_reward_receipts"]?[longReceipt]?.GetValue<bool>() == true,
+				"select merges replayed receipts into the legacy dungeon_reward_receipts view field");
+			Assert(CharStore.MergeMySqlRewardReceiptStateJson(mergedReceiptState!, restored.LegacyRewardReceipts) == null,
+				"merging replayed receipts is a no-op once present");
 			var restoredMaterialAssets = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, account)
 				.ConfigureAwait(false);
 			Assert(restoredMaterialAssets.Materials.Any(m => m.MaterialKind == "soul"

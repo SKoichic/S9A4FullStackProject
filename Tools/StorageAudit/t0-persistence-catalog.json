@@ -8217,7 +8217,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
       "occurrences": [
         {
-          "line": 198,
+          "line": 202,
           "count": 1
         }
       ],
@@ -10690,7 +10690,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
-        "sha256": "71c2dc1499e7c8d804bb7a6e24ad51f07ee4900ce90166a5096f415bb2fd3648"
+        "sha256": "278dd57a1ea134ea2e04b665bec89eee175182a4d0443ce8cb68c2354ddbde1c"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlTutorialRewards.cs",

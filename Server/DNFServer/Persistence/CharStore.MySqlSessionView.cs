@@ -176,6 +176,10 @@ public sealed partial class CharStore
                 // session.Selected keeps matching _file.Characters exactly.
                 selectedRow = ApplyMySqlSessionDocuments(account, snapshot.Character.CharacterId, selectedRow, documents);
             }
+            // B6 奖励回执回播：s9_character_reward_receipts 里的旧状态回执键（dungeon-reward:）
+            // 并回 dungeon_reward_receipts；即使崩溃恢复文档比直写旧，也不会丢回执。
+            selectedRow = MergeMySqlRewardReceipts(selectedRow, snapshot.Character.CharacterId,
+                snapshot.LegacyRewardReceipts);
             return selectedRow;
         }
     }
@@ -305,6 +309,48 @@ public sealed partial class CharStore
     {
         if (!_mySqlViewActive) return null;
         return CommitCharacterState(before, planned.StateJson, planned.Level);
+    }
+
+    // 把 s9_character_reward_receipts 回播的旧回执键并进视图行的 dungeon_reward_receipts。
+    // 调用方持有 _gate。没有任何新增键时返回 null（调用方保持原行对象）。
+    internal static string? MergeMySqlRewardReceiptStateJson(string stateJson, IEnumerable<string> keys)
+    {
+        if (string.IsNullOrEmpty(stateJson) || keys == null) return null;
+        try
+        {
+            if (JsonNode.Parse(stateJson) is not JsonObject root) return null;
+            JsonObject? receipts = root["dungeon_reward_receipts"] as JsonObject;
+            bool changed = false;
+            foreach (string key in keys)
+            {
+                if (string.IsNullOrEmpty(key)) continue;
+                if (receipts != null && receipts.ContainsKey(key)) continue;
+                receipts ??= new JsonObject();
+                receipts[key] = true;
+                changed = true;
+            }
+            if (!changed) return null;
+            root["dungeon_reward_receipts"] = receipts;
+            return root.ToJsonString();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private CharRow MergeMySqlRewardReceipts(CharRow selectedRow, int selectedCharacterId,
+        IReadOnlyList<string> keys)
+    {
+        if (keys == null || keys.Count == 0) return selectedRow;
+        int index = _file.Characters.FindIndex(c => c.Id == selectedCharacterId);
+        if (index < 0) return selectedRow;
+        CharRow current = _file.Characters[index];
+        string? merged = MergeMySqlRewardReceiptStateJson(current.StateJson, keys);
+        if (merged == null) return selectedRow;
+        CharRow updated = current with { StateJson = merged };
+        _file.Characters[index] = updated;
+        return selectedRow.Id == selectedCharacterId ? updated : selectedRow;
     }
 
     internal static CharRow MySqlEntryHandInBasis(CharRow live, MySqlCharacterB2Snapshot b2)

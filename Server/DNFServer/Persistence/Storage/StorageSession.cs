@@ -21,7 +21,8 @@ internal sealed record MySqlSessionSnapshot(
 	IReadOnlyDictionary<string, bool> AccountTutorialFlags,
 	MySqlAdventureGroup AdventureGroup,
 	IReadOnlyList<MySqlCharacterCounter> Counters,
-	long SelectedAtUnix);
+	long SelectedAtUnix,
+	IReadOnlyList<string> LegacyRewardReceipts);
 
 // Selection and exit are the MySQL replacements for op4 / op7 / op3 persistence.
 // The write phase runs in one fenced unit of work; the readback snapshot is
@@ -161,8 +162,10 @@ internal sealed partial class StorageRuntime
 			?? throw new MySqlDomainException("adventure_group_missing", "Adventure group has not been initialized.");
 		IReadOnlyList<MySqlCharacterCounter> counters = await MySqlB6Repository.LoadCountersAsync(
 			Factory, account, characterId, cancellationToken).ConfigureAwait(false);
+		IReadOnlyList<string> legacyReceipts = await MySqlB6Repository.LoadLegacyRewardReceiptKeysAsync(
+			Factory, account, characterId, cancellationToken).ConfigureAwait(false);
 		return new MySqlSessionSnapshot(b2.Character, b2, b3, pets, mailbox, social, fatigue, duel, tutorial,
-			adventure, counters, at.ToUnixTimeSeconds());
+			adventure, counters, at.ToUnixTimeSeconds(), legacyReceipts);
 	}
 
 	private static async Task<MySqlCharacter> LockSelectableCharacterAsync(
