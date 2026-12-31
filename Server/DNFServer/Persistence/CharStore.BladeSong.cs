@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -186,26 +185,11 @@ public sealed partial class CharStore
     {
         account ??= "";
         BladeSongState state;
-        if (PostgresUp)
-        {
-            using var c = new NpgsqlConnection(_cfg.ConnectionString);
-            ((DbConnection)c).Open();
-            using var cmd = new NpgsqlCommand(
-                "SELECT body FROM settings WHERE account_id=@a AND kind=" + BladeSongSettingsKind, c);
-            cmd.Parameters.AddWithValue("a", account);
-            var bytes = ((DbCommand)cmd).ExecuteScalar() as byte[];
-            state = bytes == null
-                ? new BladeSongState { AccountId = account }
-                : JsonSerializer.Deserialize<BladeSongState>(bytes)!;
-        }
-        else
-        {
             lock (_gate)
                 state = _file.BladeSong.TryGetValue(account, out var found)
                     ? CopyBladeSong(found)
                     : new BladeSongState { AccountId = account };
-        }
-        state.AccountId = account;
+                state.AccountId = account;
         NormalizeBladeSong(state);
         return state;
     }
@@ -230,66 +214,6 @@ public sealed partial class CharStore
         NormalizeBladeSong(state);
         var saved = CopyBladeSong(state);
         saved.Revision = checked(saved.Revision + 1);
-        if (PostgresUp)
-        {
-            try
-            {
-                using var c = new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)c).Open();
-                using var tx = ((DbConnection)c).BeginTransaction();
-                using (var guard = new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE", c))
-                {
-                    ((DbCommand)guard).Transaction = tx;
-                    guard.Parameters.AddWithValue("a", state.AccountId);
-                    if (((DbCommand)guard).ExecuteScalar() == null) { tx.Rollback(); return false; }
-                }
-                byte[] existing = null;
-                using (var read = new NpgsqlCommand(
-                    "SELECT body FROM settings WHERE account_id=@a AND kind=" + BladeSongSettingsKind, c))
-                {
-                    ((DbCommand)read).Transaction = tx;
-                    read.Parameters.AddWithValue("a", state.AccountId);
-                    existing = ((DbCommand)read).ExecuteScalar() as byte[];
-                }
-                if ((existing == null ? 0 : JsonSerializer.Deserialize<BladeSongState>(existing)!.Revision) != state.Revision)
-                { tx.Rollback(); return false; }
-                if (expected != null)
-                {
-                    using var bound = new NpgsqlCommand(
-                        "SELECT state_json FROM characters WHERE account_id=@a AND id=@id FOR SHARE", c);
-                    ((DbCommand)bound).Transaction = tx;
-                    bound.Parameters.AddWithValue("a", state.AccountId);
-                    bound.Parameters.AddWithValue("id", boundId);
-                    if (((DbCommand)bound).ExecuteScalar() is not string json || ParseState(json).Level < 100)
-                    { tx.Rollback(); return false; }
-                    using var update = new NpgsqlCommand(
-                        "UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old", c);
-                    ((DbCommand)update).Transaction = tx;
-                    update.Parameters.AddWithValue("n", paid.StateJson);
-                    update.Parameters.AddWithValue("id", expected.Id);
-                    update.Parameters.AddWithValue("a", state.AccountId);
-                    update.Parameters.AddWithValue("old", expected.StateJson);
-                    if (((DbCommand)update).ExecuteNonQuery() != 1) { tx.Rollback(); return false; }
-                }
-                using (var write = new NpgsqlCommand(
-                    "INSERT INTO settings(account_id,kind,body) VALUES(@a," + BladeSongSettingsKind +
-                    ",@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", c))
-                {
-                    ((DbCommand)write).Transaction = tx;
-                    write.Parameters.AddWithValue("a", state.AccountId);
-                    write.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(saved));
-                    ((DbCommand)write).ExecuteNonQuery();
-                }
-                tx.Commit();
-                state.Revision = saved.Revision;
-                return true;
-            }
-            catch (Exception e)
-            {
-                _log.Write("DIAG blade-song database commit rejected: " + e.Message);
-                return false;
-            }
-        }
         lock (_gate)
         {
             _file.BladeSong.TryGetValue(state.AccountId, out var before);

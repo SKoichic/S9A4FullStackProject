@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -49,35 +48,12 @@ public sealed partial class CharStore
     private static PcClaimDay CurrentPcDay(PcClaimDay? saved,string day) =>
         saved==null || string.CompareOrdinal(saved.Day,day)<0 ? new(day) : saved;
 
-    private static PcClaimDay ReadPcDay(NpgsqlConnection c,NpgsqlTransaction? tx,string account,string day)
-    {
-        using var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10004",c,tx);
-        read.Parameters.AddWithValue("a",account);
-        var result=read.ExecuteScalar();
-        if (result==null) return new(day);
-        if (result is not byte[] bytes || JsonSerializer.Deserialize<PcClaimDay>(bytes) is not { Day.Length:8 } receipt)
-            throw new InvalidDataException("Malformed PC room receipt.");
-        return CurrentPcDay(receipt,day);
-    }
 
     internal PcClaimDay PcDay(string account,DateTimeOffset now)
     {
         string today=FatigueRules.FatigueDay(now);
-        if (!PostgresUp)
-        {
-            lock (_gate) return CurrentPcDay(_file.PcRoomClaims.GetValueOrDefault(account),today);
-        }
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            c.Open();
-            return ReadPcDay(c,null,account,today);
-        }
-        catch (Exception ex)
-        {
-            _log.Write("PC room receipt unavailable: "+ex.Message);
-            return new(today,true,true);
-        }
+                    lock (_gate) return CurrentPcDay(_file.PcRoomClaims.GetValueOrDefault(account),today);
+        
     }
 
     internal PcGrant? ClaimPcReward(CharRow expected,ushort op,DateTimeOffset now,SoloPerks perks)
@@ -98,9 +74,7 @@ public sealed partial class CharStore
                 : current with { RentalCharacters=[..current.RentalCharacters ?? [],expected.Id] };
             return new(planned,receipt,part.Slot,item,part.Count);
         }
-        if (!PostgresUp)
-        {
-            lock (_gate)
+                    lock (_gate)
             {
                 int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==account &&
                     c.StateJson==expected.StateJson);
@@ -112,32 +86,6 @@ public sealed partial class CharStore
                 try { SaveFile(next); return grant; }
                 catch (Exception) { return null; }
             }
-        }
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            c.Open();
-            using var tx=c.BeginTransaction();
-            using var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx);
-            guard.Parameters.AddWithValue("a",account);
-            if (guard.ExecuteScalar()==null || Prepare(ReadPcDay(c,tx,account,today)) is not { } grant) return null;
-            using var write=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx);
-            write.Parameters.AddWithValue("n",planned.StateJson);
-            write.Parameters.AddWithValue("old",expected.StateJson);
-            write.Parameters.AddWithValue("id",expected.Id);
-            write.Parameters.AddWithValue("a",account);
-            if (write.ExecuteNonQuery()!=1) return null;
-            using var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10004,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx);
-            save.Parameters.AddWithValue("a",account);
-            save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(grant.Receipt));
-            save.ExecuteNonQuery();
-            tx.Commit();
-            return grant;
-        }
-        catch (Exception ex)
-        {
-            _log.Write("PC room claim rejected: "+ex.Message);
-            return null;
-        }
+        
     }
 }

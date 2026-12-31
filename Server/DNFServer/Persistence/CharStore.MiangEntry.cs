@@ -2,7 +2,6 @@
 using System;
 using System.Linq;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -57,9 +56,7 @@ public sealed partial class CharStore
 
     private bool SaveMiangParty(CharRow[] before,CharRow[] after)
     {
-        if(!PostgresUp)
-        {
-            lock(_gate)
+                    lock(_gate)
             {
                 var staged=_file.StageRoster();
                 for(int i=0;i<before.Length;i++)
@@ -71,29 +68,6 @@ public sealed partial class CharStore
                 try { SaveFile(staged);return true; }
                 catch(Exception){return false;}
             }
-        }
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            c.Open();
-            using var tx=c.BeginTransaction();
-            foreach(int i in Enumerable.Range(0,before.Length).OrderBy(k=>before[k].Id))
-            {
-                using var cmd=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@owner AND level=@level AND state_json=@previous",c,tx);
-                cmd.Parameters.AddWithValue("next",after[i].StateJson);
-                cmd.Parameters.AddWithValue("id",before[i].Id);
-                cmd.Parameters.AddWithValue("owner",before[i].AccountId);
-                cmd.Parameters.AddWithValue("level",before[i].Level);
-                cmd.Parameters.AddWithValue("previous",before[i].StateJson);
-                if(cmd.ExecuteNonQuery()!=1)return false;
-            }
-            tx.Commit();
-            return true;
-        }
-        catch(Exception ex)
-        {
-            _log.Write($"DIAG miang-entry-save-rejected {ex.GetType().Name}");
-            return false;
-        }
+        
     }
 }

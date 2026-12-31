@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Npgsql;
 using static System.BitConverter;
 
 namespace FreshRoot;
@@ -180,7 +179,7 @@ public sealed partial class GameServer
             }
             await SendAsync(stream,s,1,op,run.Summary(result.Award,result.First),
                 $"adventure-result char={actor.Id} stage={run.Dungeon} outcome={value} first={result.First} token={result.Award}");
-        }catch(Exception e) when(e is IOException or JsonException or NpgsqlException or InvalidDataException or OverflowException){
+        }catch(Exception e) when(e is IOException or JsonException or InvalidDataException or OverflowException){
             _log.Write($"adventure-battle op={op} char={actor.Id} error={e.GetType().Name}");
             await Reject("store");
         }

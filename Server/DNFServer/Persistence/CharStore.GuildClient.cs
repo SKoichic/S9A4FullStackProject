@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -53,70 +52,27 @@ public sealed partial class CharStore
     {
         lock (_gate)
         {
-            if (!_startedOnPostgres)
+            var localBook = ReadGuildBook();
+            NormalizeGuildRanks(localBook);
+            AdvanceScores(localBook,DateTimeOffset.UtcNow);
+            var memberGuild = localBook.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
+            var result = mutate(localBook, memberGuild);
+            int credit=walletCredit?.Invoke(result.Value)??0;
+            if(credit==0) SaveGuildFile(actor,result.Row,localBook);
+            else
             {
-                var localBook = ReadGuildBook();
-                NormalizeGuildRanks(localBook);
-                AdvanceScores(localBook,DateTimeOffset.UtcNow);
-                var memberGuild = localBook.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
-                var result = mutate(localBook, memberGuild);
-                int credit=walletCredit?.Invoke(result.Value)??0;
-                if(credit==0) SaveGuildFile(actor,result.Row,localBook);
-                else
+                bool had=_file.AccountCera.TryGetValue(actor.AccountId,out int old);
+                if(credit<0 || old<0 || old>int.MaxValue-credit)throw new GuildOpException("点券余额超限");
+                _file.AccountCera[actor.AccountId]=old+credit;
+                try { SaveGuildFile(actor,result.Row,localBook); }
+                catch
                 {
-                    bool had=_file.AccountCera.TryGetValue(actor.AccountId,out int old);
-                    if(credit<0 || old<0 || old>int.MaxValue-credit)throw new GuildOpException("点券余额超限");
-                    _file.AccountCera[actor.AccountId]=old+credit;
-                    try { SaveGuildFile(actor,result.Row,localBook); }
-                    catch
-                    {
-                        if(had)_file.AccountCera[actor.AccountId]=old;
-                        else _file.AccountCera.Remove(actor.AccountId);
-                        throw;
-                    }
+                    if(had)_file.AccountCera[actor.AccountId]=old;
+                    else _file.AccountCera.Remove(actor.AccountId);
+                    throw;
                 }
-                return result;
             }
-            using var conn = new NpgsqlConnection(_cfg.ConnectionString);
-            conn.Open();
-            using var tx = conn.BeginTransaction();
-            GuildBook book;
-            using (var init = new NpgsqlCommand("CREATE TABLE IF NOT EXISTS fresh_guilds (world int PRIMARY KEY, registry text NOT NULL); INSERT INTO fresh_guilds VALUES(1,'{}') ON CONFLICT DO NOTHING;", conn, tx))
-            {
-                init.ExecuteNonQuery();
-                init.CommandText = "SELECT registry FROM fresh_guilds WHERE world=1 FOR UPDATE";
-                book = JsonSerializer.Deserialize<GuildBook>((string)init.ExecuteScalar()!) ?? new GuildBook();
-                NormalizeGuildRanks(book);
-                AdvanceScores(book,DateTimeOffset.UtcNow);
-            }
-            var own = book.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
-            if (own != null) GuildRewardRules.SettleGuildTimers(own, DateTimeOffset.UtcNow);
-            var (updated, value) = mutate(book, own);
-            int gain=walletCredit?.Invoke(value)??0;
-            if(gain!=0)
-            {
-                using var wallet=new NpgsqlCommand("UPDATE accounts SET cera=cera+@gain WHERE id=@account AND cera BETWEEN 0 AND @cap",conn,tx);
-                wallet.Parameters.AddWithValue("gain",gain);
-                wallet.Parameters.AddWithValue("account",actor.AccountId);
-                wallet.Parameters.AddWithValue("cap",int.MaxValue-Math.Max(0,gain));
-                if(gain<0 || wallet.ExecuteNonQuery()!=1)throw new GuildOpException("点券入账失败");
-            }
-            if (updated.StateJson != actor.StateJson)
-            {
-                using var cmd = new NpgsqlCommand("UPDATE characters SET state_json=@state, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@old", conn, tx);
-                cmd.Parameters.AddWithValue("state", updated.StateJson);
-                cmd.Parameters.AddWithValue("id", actor.Id);
-                cmd.Parameters.AddWithValue("account", actor.AccountId);
-                cmd.Parameters.AddWithValue("old", actor.StateJson);
-                if (cmd.ExecuteNonQuery() != 1) throw new GuildOpException("角色数据已变化，请重试");
-            }
-            using (var save = new NpgsqlCommand("UPDATE fresh_guilds SET registry=@book WHERE world=1", conn, tx))
-            {
-                save.Parameters.AddWithValue("book", JsonSerializer.Serialize(book));
-                if (save.ExecuteNonQuery() != 1) throw new GuildOpException("公会数据保存失败");
-            }
-            tx.Commit();
-            return (updated, value);
+            return result;
         }
     }
 

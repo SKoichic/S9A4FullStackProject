@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -93,14 +92,6 @@ public sealed partial class CharStore
             [new GiftCatalog.Reward(itemId, 1, "premium")]);
     }
 
-    private static void DebitInTransaction(NpgsqlConnection c, NpgsqlTransaction tx, string account, int cost)
-    {
-        using var q = new NpgsqlCommand(
-            "UPDATE accounts SET cera=cera-@cost WHERE id=@a AND cera>=@cost", c, tx);
-        q.Parameters.AddWithValue("a", account);
-        q.Parameters.AddWithValue("cost", cost);
-        if (cost <= 0 || q.ExecuteNonQuery() != 1) throw new InvalidOperationException("点券余额不足或账号不存在");
-    }
 
     internal static string PremiumSelfTest()
     {

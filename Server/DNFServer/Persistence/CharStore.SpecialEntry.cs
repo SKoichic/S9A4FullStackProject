@@ -1,4 +1,4 @@
-using System;using System.Text.Json.Nodes;using System.Linq;using System.Text.Json;using System.IO;using System.Data.Common;using Npgsql;
+using System;using System.Text.Json.Nodes;using System.Linq;using System.Text.Json;using System.IO;using System.Data.Common;
 namespace FreshRoot;
 public sealed partial class CharStore {
  // FIX-0017. theoculus.etc: the three resurrection modes share their
@@ -310,9 +310,6 @@ public sealed partial class CharStore {
  private CharRow[] CommitSpecialParty(CharRow[] rows,string[] plans){
   if(plans.Any(p=>p==null))return null;
   var next=rows.Select((r,i)=>r with{StateJson=plans[i]}).ToArray();
-  if(PostgresUp){try{using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)(object)c).Open();using var tx=((DbConnection)(object)c).BeginTransaction();
-   for(int i=0;i<rows.Length;i++){using var cmd=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c);((DbCommand)(object)cmd).Transaction=tx;cmd.Parameters.AddWithValue("next",plans[i]);cmd.Parameters.AddWithValue("id",rows[i].Id);cmd.Parameters.AddWithValue("a",rows[i].AccountId);cmd.Parameters.AddWithValue("old",rows[i].StateJson);if(((DbCommand)(object)cmd).ExecuteNonQuery()!=1){tx.Rollback();return null;}}
-   tx.Commit();return next;}catch(Exception e){_log.Write("DIAG special-party persistence rejected: "+e.Message);return null;}}
   lock(_gate)
   {
    var indices=rows.Select(r=>_file.Characters.FindIndex(c=>c.Id==r.Id&&c.AccountId==r.AccountId&&c.StateJson==r.StateJson)).ToArray();

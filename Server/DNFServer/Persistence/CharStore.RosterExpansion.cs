@@ -6,7 +6,6 @@ using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -24,23 +23,6 @@ public sealed partial class CharStore
     {
         int slots=_cfg.RosterSlots;
         if (slots!=AppConfig.RosterCapacity || string.IsNullOrEmpty(account)) return slots;
-        if (PostgresUp)
-        {
-            try
-            {
-                using var c=new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)c).Open();
-                using var cmd=new NpgsqlCommand("SELECT extra_roster_slots FROM accounts WHERE id=@a",c);
-                cmd.Parameters.AddWithValue("a",account);
-                int extra=((DbCommand)cmd).ExecuteScalar() is long value ? checked((int)value) : 0;
-                return extra>=0 && extra<=NativeRosterLimit-slots ? slots+extra : slots;
-            }
-            catch (Exception ex)
-            {
-                _log.Write("postgres roster slot read failed: "+ex.Message);
-                PostgresUp=false;
-            }
-        }
         lock (_gate)
         {
             int extra=_file.ExtraRosterSlots?.GetValueOrDefault(account) ?? 0;
@@ -107,8 +89,6 @@ public sealed partial class CharStore
         }
         else if (slot<3 || source!=RosterTicket && !RosterWrapper(source) ||
             !AllowedBagPosition(row,source,slot)) return null;
-        if (PostgresUp)
-            return ExpandRosterSlotPostgres(row,offer,slot,source,out capacity,out reason);
         lock (_gate)
         {
             string account=row.AccountId;
@@ -160,85 +140,6 @@ public sealed partial class CharStore
             }
             capacity=target;
             return next.Characters[index];
-        }
-    }
-
-    // PostgreSQL mode: debit the exact character state and increment the
-    // account's extra_roster_slots inside one row-locked transaction. Any
-    // failure rolls back both changes, so a rejected expansion never charges.
-    private CharRow? ExpandRosterSlotPostgres(CharRow row,CashShopCatalog.Offer? offer,
-        int slot,long source,out int capacity,out string reason)
-    {
-        capacity=0;
-        string account=row.AccountId;
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            ((DbConnection)c).Open();
-            using var tx=((DbConnection)c).BeginTransaction();
-            int extra;
-            using (var guard=new NpgsqlCommand("SELECT extra_roster_slots FROM accounts WHERE id=@a FOR UPDATE",c))
-            {
-                ((DbCommand)guard).Transaction=tx;
-                guard.Parameters.AddWithValue("a",account);
-                if (((DbCommand)guard).ExecuteScalar() is not long current)
-                { reason="账号不存在或角色栏状态已变化，请重新登录。"; tx.Rollback(); return null; }
-                extra=checked((int)current);
-            }
-            if (extra<0 || extra>=NativeRosterLimit-_cfg.RosterSlots)
-            {
-                reason=$"本账号已达到 {NativeRosterLimit} 个角色栏上限。";
-                tx.Rollback();
-                return null;
-            }
-            int target=_cfg.RosterSlots+extra+1;
-            long owned;
-            using (var count=new NpgsqlCommand("SELECT count(*) FROM characters WHERE account_id=@a",c))
-            {
-                ((DbCommand)count).Transaction=tx;
-                count.Parameters.AddWithValue("a",account);
-                owned=Convert.ToInt64(((DbCommand)count).ExecuteScalar());
-            }
-            int free=_cfg.RosterSlots+extra-checked((int)owned);
-            if (free<0 || target+free>ushort.MaxValue)
-            {
-                reason="可分配的角色编号不足，无法使用新角色栏。";
-                tx.Rollback();
-                return null;
-            }
-            var state=PrepareRosterState(row,offer,slot,source,extra,target,out _,out reason);
-            if (state==null) { tx.Rollback(); return null; }
-            int updated;
-            using (var write=new NpgsqlCommand(
-                "UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c))
-            {
-                ((DbCommand)write).Transaction=tx;
-                write.Parameters.AddWithValue("n",state);
-                write.Parameters.AddWithValue("id",row.Id);
-                write.Parameters.AddWithValue("a",account);
-                write.Parameters.AddWithValue("old",row.StateJson);
-                updated=((DbCommand)write).ExecuteNonQuery();
-            }
-            if (updated!=1) { reason="角色或余额已变化，请刷新后重试。"; tx.Rollback(); return null; }
-            using (var capacityWrite=new NpgsqlCommand(
-                "UPDATE accounts SET extra_roster_slots=@n WHERE id=@a AND extra_roster_slots=@old",c))
-            {
-                ((DbCommand)capacityWrite).Transaction=tx;
-                capacityWrite.Parameters.AddWithValue("n",extra+1);
-                capacityWrite.Parameters.AddWithValue("a",account);
-                capacityWrite.Parameters.AddWithValue("old",extra);
-                if (((DbCommand)capacityWrite).ExecuteNonQuery()!=1)
-                { reason="角色栏扩展未保存，请稍后重试。"; tx.Rollback(); return null; }
-            }
-            tx.Commit();
-            capacity=target;
-            return row with {StateJson=state};
-        }
-        catch (Exception ex)
-        {
-            _log.Write("postgres roster expansion rolled back: "+ex.Message);
-            reason="角色栏扩展未保存，请稍后重试。";
-            return null;
         }
     }
 }

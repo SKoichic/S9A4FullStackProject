@@ -4,7 +4,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -37,21 +36,7 @@ public sealed partial class CharStore
 {
     internal Guild? GuildMembership(int id)
     {
-        if (!PostgresUp)
-        {
-            lock (_gate) return _file.GuildRegistry.Guilds.SingleOrDefault(g => g.Members.ContainsKey(id));
-        }
-        try
-        {
-            using var db = new NpgsqlConnection(_cfg.ConnectionString);
-            db.Open();
-            using var cmd = new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text", db);
-            if (cmd.ExecuteScalar() is not string) return null;
-            cmd.CommandText = "SELECT registry FROM fresh_guilds WHERE world=1";
-            return cmd.ExecuteScalar() is string s
-                ? JsonSerializer.Deserialize<GuildBook>(s)!.Guilds.SingleOrDefault(g => g.Members.ContainsKey(id))
-                : null;
-        }
-        catch (Exception ex) { _log.Write("Guild read failed " + ex.GetType().Name); return null; }
+                    lock (_gate) return _file.GuildRegistry.Guilds.SingleOrDefault(g => g.Members.ContainsKey(id));
+        
     }
 }

@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -156,6 +155,7 @@ public sealed partial class CharStore
 	};
 
 	// The single-player build always keeps the active save in the selected local root.
+	// 2026-12-31 Npgsql 已整体移除：PostgresUp 恒为 false，仅保留为历史守卫条件（后续批次可清）。
 	public bool PostgresUp { get; private set; } = false;
 	// 兼容 poemtry 新模块的启动期存储模式判定；本仓库始终为本地文件存储。
 	private bool _startedOnPostgres => PostgresUp;
@@ -503,38 +503,6 @@ public sealed partial class CharStore
 		//IL_0029: Expected Obj, but got Unknown
 		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
 		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("INSERT INTO accounts(id,created) VALUES(@id,@c) ON CONFLICT (id) DO NOTHING", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						val2.Parameters.AddWithValue("c", (object)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-						((DbCommand)(object)val2).ExecuteNonQuery();
-						return;
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres ensure-account failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			if (!_file.Accounts.Any((AccountRow a) => a.Id == accountId))
@@ -555,41 +523,6 @@ public sealed partial class CharStore
 		//IL_0029: Expected Obj, but got Unknown
 		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
 		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT password_hash FROM accounts WHERE id=@id", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						object obj = ((DbCommand)(object)val2).ExecuteScalar();
-						if ((obj == null || obj is DBNull) ? true : false)
-						{
-							return (Exists: false, PasswordHash: null);
-						}
-						return (Exists: true, PasswordHash: obj as string);
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres get-account failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			AccountRow accountRow = _file.Accounts.FirstOrDefault((AccountRow a) => a.Id == accountId);
@@ -604,38 +537,6 @@ public sealed partial class CharStore
 		//IL_0042: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0048: Expected Obj, but got Unknown
 		byte[] bytes = Encoding.GetEncoding(54936).GetBytes(name ?? "");
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@id,1,@b) ON CONFLICT (account_id,kind) DO UPDATE SET body=@b", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						val2.Parameters.AddWithValue("b", (object)bytes);
-						((DbCommand)(object)val2).ExecuteNonQuery();
-						return;
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres set-adventure-group failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
             var next = _file.Stage();
@@ -650,40 +551,6 @@ public sealed partial class CharStore
 		//IL_001c: Expected Obj, but got Unknown
 		//IL_0028: Unknown result type (might be due to invalid IL or missing references)
 		//IL_002e: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@id AND kind=1", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						if (((DbCommand)(object)val2).ExecuteScalar() is byte[] bytes)
-						{
-							return Encoding.GetEncoding(54936).GetString(bytes);
-						}
-						return null;
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres get-adventure-group failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			string value;
@@ -697,7 +564,6 @@ public sealed partial class CharStore
     {
         lock (_gate)
         {
-            if (PostgresUp) return false;
             var row = GetAccount(account);
             if (!row.Exists)
             {
@@ -722,39 +588,6 @@ public sealed partial class CharStore
 		//IL_003c: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0042: Expected Obj, but got Unknown
 		string text = HashPassword(password);
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("INSERT INTO accounts(id,created,password_hash) VALUES(@id,@c,@h) ON CONFLICT (id) DO UPDATE SET password_hash=@h", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						val2.Parameters.AddWithValue("c", (object)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-						val2.Parameters.AddWithValue("h", (object)text);
-						((DbCommand)(object)val2).ExecuteNonQuery();
-						return true;
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres create-account failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			var next = _file.Stage();
@@ -772,37 +605,6 @@ public sealed partial class CharStore
 		//IL_0029: Expected Obj, but got Unknown
 		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
 		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT password_hash FROM accounts WHERE id=@id", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						string stored = ((DbCommand)(object)val2).ExecuteScalar() as string;
-						return CheckPassword(password, stored);
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres login check failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		AccountRow accountRow = _file.Accounts.FirstOrDefault((AccountRow a) => a.Id == accountId);
 		if ((object)accountRow != null)
 		{
@@ -817,51 +619,6 @@ public sealed partial class CharStore
 		//IL_0029: Expected Obj, but got Unknown
 		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
 		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters WHERE account_id=@id ORDER BY slot", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							List<CharRow> list = new List<CharRow>();
-							while (((DbDataReader)(object)val3).Read())
-							{
-								string stateJson = ((DbDataReader)(object)val3).GetString(4);
-								var (level, job) = ParseState(stateJson);
-								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
-							}
-							return list;
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres list failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 			return DisplayRoster(accountId);
 	}
@@ -1130,50 +887,6 @@ public sealed partial class CharStore
 		//IL_001c: Expected Obj, but got Unknown
 		//IL_0028: Unknown result type (might be due to invalid IL or missing references)
 		//IL_002e: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters ORDER BY account_id,slot,id", val);
-					try
-					{
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							List<CharRow> list = new List<CharRow>();
-							while (((DbDataReader)(object)val3).Read())
-							{
-								string stateJson = ((DbDataReader)(object)val3).GetString(4);
-								var (level, job) = ParseState(stateJson);
-								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
-							}
-							return list;
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres list-all failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		// Every roster writer publishes a new list. Pin one committed version
 		// under the same lock, then sort it without holding up other readers.
 		List<CharRow> roster;
@@ -1189,50 +902,6 @@ public sealed partial class CharStore
 		//IL_0029: Expected Obj, but got Unknown
 		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
 		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT account_id,slot,name,state_json FROM characters WHERE id=@id", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return null;
-							}
-							string stateJson = ((DbDataReader)(object)val3).GetString(3);
-							var (level, job) = ParseState(stateJson);
-							return new CharRow(charId, ((DbDataReader)(object)val3).GetString(0), ((DbDataReader)(object)val3).GetInt32(1), ((DbDataReader)(object)val3).GetString(2), level, job, stateJson);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres find-char failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
         // 和多角色入场、活动消费共用发布锁，重连只读取已经提交的名单。
         lock (_gate)
         {
@@ -1262,29 +931,6 @@ public sealed partial class CharStore
 		//IL_002f: Expected Obj, but got Unknown
 		//IL_003a: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0044: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					long num = (long)((DbCommand)new NpgsqlCommand("SELECT count(*) FROM accounts", val)).ExecuteScalar();
-					long num2 = (long)((DbCommand)new NpgsqlCommand("SELECT count(*) FROM characters", val)).ExecuteScalar();
-					return (Accounts: (int)num, Characters: (int)num2);
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres counts failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 			return (Accounts: _file.Accounts.Count, Characters: _file.Characters.Count);
 	}
@@ -1297,72 +943,6 @@ public sealed partial class CharStore
 		//IL_0042: Expected Obj, but got Unknown
 		//IL_00d1: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00d8: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						string arg = null;
-						int slot = 0;
-						string name = null;
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return null;
-							}
-							slot = ((DbDataReader)(object)val3).GetInt32(0);
-							name = ((DbDataReader)(object)val3).GetString(1);
-							arg = ((DbDataReader)(object)val3).GetString(2);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-						string text = mutate(arg);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
-						try
-						{
-							val4.Parameters.AddWithValue("st", (object)text);
-							val4.Parameters.AddWithValue("id", (object)charId);
-							val4.Parameters.AddWithValue("a", (object)accountId);
-							if (((DbCommand)(object)val4).ExecuteNonQuery() == 0)
-							{
-								return null;
-							}
-							var (level, job) = ParseState(text);
-							return new CharRow(charId, accountId, slot, name, level, job, text);
-						}
-						finally
-						{
-							((IDisposable)val4)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres mutate-state failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = IndexOfRosterRowLocked(charId, accountId);
@@ -2807,72 +2387,6 @@ public sealed partial class CharStore
 		//IL_0042: Expected Obj, but got Unknown
 		//IL_00d1: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00d8: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						string stateJson = null;
-						int slot = 0;
-						string name = null;
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return null;
-							}
-							slot = ((DbDataReader)(object)val3).GetInt32(0);
-							name = ((DbDataReader)(object)val3).GetString(1);
-							stateJson = ((DbDataReader)(object)val3).GetString(2);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-						string text = WithAcceptedQuests(stateJson, quests);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
-						try
-						{
-							val4.Parameters.AddWithValue("st", (object)text);
-							val4.Parameters.AddWithValue("id", (object)charId);
-							val4.Parameters.AddWithValue("a", (object)accountId);
-							if (((DbCommand)(object)val4).ExecuteNonQuery() == 0)
-							{
-								return null;
-							}
-							var (level, job) = ParseState(text);
-							return new CharRow(charId, accountId, slot, name, level, job, text);
-						}
-						finally
-						{
-							((IDisposable)val4)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres set-accepted-quests failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = IndexOfRosterRowLocked(charId, accountId);
@@ -2946,72 +2460,6 @@ public sealed partial class CharStore
 		//IL_0042: Expected Obj, but got Unknown
 		//IL_00d0: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00d7: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						string stateJson = null;
-						int slot = 0;
-						string name = null;
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return null;
-							}
-							slot = ((DbDataReader)(object)val3).GetInt32(0);
-							name = ((DbDataReader)(object)val3).GetString(1);
-							stateJson = ((DbDataReader)(object)val3).GetString(2);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-						string text = WithTutorialFinished(stateJson);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
-						try
-						{
-							val4.Parameters.AddWithValue("st", (object)text);
-							val4.Parameters.AddWithValue("id", (object)charId);
-							val4.Parameters.AddWithValue("a", (object)accountId);
-							if (((DbCommand)(object)val4).ExecuteNonQuery() == 0)
-							{
-								return null;
-							}
-							var (level, job) = ParseState(text);
-							return new CharRow(charId, accountId, slot, name, level, job, text);
-						}
-						finally
-						{
-							((IDisposable)val4)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres set-tutorial-finished failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = IndexOfRosterRowLocked(charId, accountId);
@@ -3045,24 +2493,8 @@ public sealed partial class CharStore
     internal bool IsCharacterNameAvailable(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
-        if (!PostgresUp)
-        {
-            lock (_gate) return !FileCharacterNameTaken(name);
-        }
-        try
-        {
-            using var db = new NpgsqlConnection(_cfg.ConnectionString);
-            db.Open();
-            using var check = new NpgsqlCommand(
-                "SELECT NOT EXISTS (SELECT 1 FROM characters WHERE lower(name COLLATE \"C\") = lower(@n COLLATE \"C\"))", db);
-            check.Parameters.AddWithValue("n", name);
-            return check.ExecuteScalar() is true;
-        }
-        catch (Exception ex)
-        {
-            _log.Write("postgres character name check failed: " + ex.GetType().Name);
-            return false;
-        }
+                    lock (_gate) return !FileCharacterNameTaken(name);
+        
     }
 
     // Called under _gate by both C5 and paid character slot expansion.
@@ -3084,39 +2516,6 @@ public sealed partial class CharStore
 		if (slot < 0 || slot >= RosterSlotsFor(accountId))
 		{
 			return null;
-		}
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("INSERT INTO characters(account_id,slot,name,state_json) VALUES(@a,@s,@n,@st) RETURNING id", val);
-					try
-					{
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						val2.Parameters.AddWithValue("s", (object)slot);
-						val2.Parameters.AddWithValue("n", (object)name);
-						val2.Parameters.AddWithValue("st", (object)NewState(job, growType: growType));
-						return new CharRow((int)((DbCommand)(object)val2).ExecuteScalar(), accountId, slot, name, 1, job, NewState(job, growType: growType));
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres create-char failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
 		}
 		lock (_gate)
 		{
@@ -3180,46 +2579,6 @@ public sealed partial class CharStore
 		//IL_0030: Expected Obj, but got Unknown
 		//IL_003c: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0042: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					using (NpgsqlCommand probe = new NpgsqlCommand("SELECT state_json FROM characters WHERE id=@id AND account_id=@a", val))
-				{
-					probe.Parameters.AddWithValue("id", (object)charId);
-					probe.Parameters.AddWithValue("a", (object)accountId);
-					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && BladeSongDeleteBlocked(accountId, charId, probeState))
-					{
-						return false;
-					}
-				}
-				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						return ((DbCommand)(object)val2).ExecuteNonQuery() > 0;
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres delete-char failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
             return SaveRosterRemoval(_file.Characters.FindIndex(c => c.Id == charId && c.AccountId == accountId));
@@ -3232,50 +2591,6 @@ public sealed partial class CharStore
 		//IL_0030: Expected Obj, but got Unknown
 		//IL_003c: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0042: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					using (NpgsqlCommand probe = new NpgsqlCommand("SELECT id,state_json FROM characters WHERE account_id=@a AND name=@n", val))
-				{
-					probe.Parameters.AddWithValue("a", (object)accountId);
-					probe.Parameters.AddWithValue("n", (object)name);
-					using NpgsqlDataReader probeReader = probe.ExecuteReader();
-					if (((DbDataReader)(object)probeReader).Read() && BladeSongDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
-					{
-						return null;
-					}
-				}
-				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE account_id=@a AND name=@n AND (@expected=-1 OR id=@expected) RETURNING id", val);
-                    val2.Parameters.AddWithValue("expected", expectedId ?? -1);
-					try
-					{
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						val2.Parameters.AddWithValue("n", (object)name);
-						object obj = ((DbCommand)(object)val2).ExecuteScalar();
-						bool flag = ((obj == null || obj is DBNull) ? true : false);
-						return flag ? ((int?)null) : new int?((int)obj);
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres delete-char-by-name failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.AccountId == accountId && string.Equals(c.Name, name, StringComparison.Ordinal));
@@ -3297,69 +2612,6 @@ public sealed partial class CharStore
 		//IL_0044: Expected Obj, but got Unknown
 		//IL_00e9: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00f0: Expected Obj, but got Unknown
-		string stateJson = null;
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return (Level: 1, TotalExp: 0uL);
-							}
-							((DbDataReader)(object)val3).GetInt32(0);
-							((DbDataReader)(object)val3).GetString(1);
-							stateJson = ((DbDataReader)(object)val3).GetString(2);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-						(int Level, ulong TotalExp) tuple = AddExpToState(stateJson, amount);
-						int item = tuple.Level;
-						ulong item2 = tuple.TotalExp;
-						string text = WithExpAndLevel(stateJson, item2, item);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
-						try
-						{
-							val4.Parameters.AddWithValue("st", (object)text);
-							val4.Parameters.AddWithValue("id", (object)charId);
-							val4.Parameters.AddWithValue("a", (object)accountId);
-							((DbCommand)(object)val4).ExecuteNonQuery();
-							return (Level: item, TotalExp: item2);
-						}
-						finally
-						{
-							((IDisposable)val4)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres add-exp failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = IndexOfRosterRowLocked(charId, accountId);
@@ -3458,67 +2710,6 @@ public sealed partial class CharStore
 		//IL_0044: Expected Obj, but got Unknown
 		//IL_00d8: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00df: Expected Obj, but got Unknown
-		string stateJson = null;
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT state_json FROM characters WHERE id=@id AND account_id=@a", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)charId);
-						val2.Parameters.AddWithValue("a", (object)accountId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							if (!((DbDataReader)(object)val3).Read())
-							{
-								return (Remaining: 156, Used: 0);
-							}
-							stateJson = ((DbDataReader)(object)val3).GetString(0);
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-						var tuple = ChargeFatigueInState(stateJson, amount, DateTimeOffset.UtcNow);
-						int item = tuple.Remaining;
-						int item2 = tuple.Used;
-						string text = tuple.State;
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
-						try
-						{
-							val4.Parameters.AddWithValue("st", (object)text);
-							val4.Parameters.AddWithValue("id", (object)charId);
-							val4.Parameters.AddWithValue("a", (object)accountId);
-							((DbCommand)(object)val4).ExecuteNonQuery();
-							return (Remaining: item, Used: item2);
-						}
-						finally
-						{
-							((IDisposable)val4)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres charge-fatigue failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
 		lock (_gate)
 		{
 			int num = IndexOfRosterRowLocked(charId, accountId);

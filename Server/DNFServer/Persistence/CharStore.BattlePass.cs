@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;using System;using System.IO;using System.Linq;using System.Text.Json;using System.Data.Common;using Npgsql;
+﻿using System.Collections.Generic;using System;using System.IO;using System.Linq;using System.Text.Json;using System.Data.Common;
 
 namespace FreshRoot;
 
@@ -54,7 +54,6 @@ public sealed partial class CharStore
     private static BattlePassState CopyPass(BattlePassState value) =>
         JsonSerializer.Deserialize<BattlePassState>(JsonSerializer.SerializeToUtf8Bytes(value))!;
     public BattlePassState GetBattlePass(string account){
-        if(PostgresUp){using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)c).Open();using var cmd=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-2520",c);cmd.Parameters.AddWithValue("a",account);var bytes=((DbCommand)cmd).ExecuteScalar() as byte[];return bytes==null?new(){AccountId=account}:JsonSerializer.Deserialize<BattlePassState>(bytes)!;}
         lock(_gate)return _file.BattlePass.TryGetValue(account,out var state)?CopyPass(state):new(){AccountId=account};
     }
     // Progress/claims and every awarded item share the same durable commit.
@@ -99,13 +98,6 @@ public sealed partial class CharStore
         if(ceraCost>0)next=next with{StateJson=WithCera(next.StateJson,GetCera(expected)-ceraCost)};
         var saved=CopyPass(state);
         saved.Revision=checked(saved.Revision+1);
-        if(PostgresUp){try{using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)c).Open();using var tx=((DbConnection)c).BeginTransaction();
-            using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c)){((DbCommand)guard).Transaction=tx;guard.Parameters.AddWithValue("a",state.AccountId);if(((DbCommand)guard).ExecuteScalar()==null){tx.Rollback();return null;}}
-            byte[] existing=null;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-2520",c)){((DbCommand)read).Transaction=tx;read.Parameters.AddWithValue("a",state.AccountId);existing=((DbCommand)read).ExecuteScalar() as byte[];}
-            if((existing==null?0:JsonSerializer.Deserialize<BattlePassState>(existing)!.Revision)!=state.Revision){tx.Rollback();return null;}
-            using(var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c)){((DbCommand)update).Transaction=tx;update.Parameters.AddWithValue("n",next.StateJson);update.Parameters.AddWithValue("id",expected.Id);update.Parameters.AddWithValue("a",expected.AccountId);update.Parameters.AddWithValue("old",expected.StateJson);if(((DbCommand)update).ExecuteNonQuery()!=1){tx.Rollback();return null;}}
-            using(var write=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,-2520,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c)){((DbCommand)write).Transaction=tx;write.Parameters.AddWithValue("a",state.AccountId);write.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(saved));((DbCommand)write).ExecuteNonQuery();}tx.Commit();state.Revision=saved.Revision;return next;
-        }catch(Exception e){_log.Write("DIAG battlepass database commit rejected: "+e.Message);return null;}}
         lock(_gate){int index=_file.Characters.FindIndex(r=>r.Id==expected.Id&&r.AccountId==expected.AccountId&&r.StateJson==expected.StateJson);_file.BattlePass.TryGetValue(state.AccountId,out var before);if(index<0||(before?.Revision??0)!=state.Revision)return null;
             // Debit the shared wallet and store pass progress in one transaction.
             var staged = _file.StageRoster();

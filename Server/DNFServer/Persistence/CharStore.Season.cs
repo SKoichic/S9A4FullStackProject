@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text.Json;
-using Npgsql;
 namespace FreshRoot;
 
 public sealed partial class CharStore
@@ -174,24 +173,11 @@ public sealed partial class CharStore
     private static SeasonState CopySeason(SeasonState value) => JsonSerializer.Deserialize<SeasonState>(JsonSerializer.Serialize(value))!;
     public SeasonState GetSeason(string account)
     {
-        if (!PostgresUp)
-        {
-            lock (_gate)
-                return _file.Seasons.TryGetValue(account, out var state)
-                    ? CopySeason(state) : new() { AccountId = account };
-        }
-        using var c = new NpgsqlConnection(_cfg.ConnectionString);
-        c.Open();
-        return ReadSeason(c, account);
+        lock (_gate)
+            return _file.Seasons.TryGetValue(account, out var state)
+                ? CopySeason(state) : new() { AccountId = account };
     }
 
-    private static SeasonState ReadSeason(NpgsqlConnection c, string account)
-    {
-        using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-4182", c);
-        cmd.Parameters.AddWithValue("a", account);
-        var bytes = cmd.ExecuteScalar() as byte[];
-        return bytes == null ? new() { AccountId = account } : JsonSerializer.Deserialize<SeasonState>(bytes)!;
-    }
 
     // Save the character inventory and account counters under the same revision check.
     internal CharRow SaveSeason(CharRow expected, SeasonState state, List<(int Slot, long ItemId, long Count)> inventory)
@@ -207,45 +193,6 @@ public sealed partial class CharStore
         if(cost!=0){_log.Write($"DIAG season cost unsupported in S9A4 compatible layer cost={cost}");return null;}
         var saved = CopySeason(state);
         saved.Revision = checked(saved.Revision + 1);
-        if (PostgresUp)
-        {
-            try
-            {
-                using var c = new NpgsqlConnection(_cfg.ConnectionString);
-                c.Open();
-                using var tx = c.BeginTransaction();
-                using (var guard = new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE", c, tx))
-                {
-                    guard.Parameters.AddWithValue("a", state.AccountId);
-                    if (guard.ExecuteScalar() == null) return null;
-                }
-                if (ReadSeason(c, state.AccountId).Revision != state.Revision) return null;
-                using (var update = new NpgsqlCommand(
-                    "UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old", c, tx))
-                {
-                    update.Parameters.AddWithValue("n", next.StateJson);
-                    update.Parameters.AddWithValue("id", expected.Id);
-                    update.Parameters.AddWithValue("a", expected.AccountId);
-                    update.Parameters.AddWithValue("old", expected.StateJson);
-                    if (update.ExecuteNonQuery() != 1) return null;
-                }
-                using (var write = new NpgsqlCommand(
-                    "INSERT INTO settings(account_id,kind,body) VALUES(@a,-4182,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", c, tx))
-                {
-                    write.Parameters.AddWithValue("a", state.AccountId);
-                    write.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(saved));
-                    write.ExecuteNonQuery();
-                }
-                tx.Commit();
-                state.Revision = saved.Revision;
-                return next;
-            }
-            catch (Exception e)
-            {
-                _log.Write("DIAG season database commit rejected: " + e.Message);
-                return null;
-            }
-        }
         lock (_gate)
         {
             int index = _file.Characters.FindIndex(r => r.Id == expected.Id && r.AccountId == expected.AccountId && r.StateJson == expected.StateJson);

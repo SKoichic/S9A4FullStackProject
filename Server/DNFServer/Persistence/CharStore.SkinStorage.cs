@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -55,22 +54,10 @@ public sealed partial class CharStore
         try
         {
             byte[]? original = null;
-            if (PostgresUp)
-            {
-                using var connection = new NpgsqlConnection(_cfg.ConnectionString);
-                connection.Open();
-                using var query = new NpgsqlCommand(
-                    "SELECT body FROM settings WHERE account_id=@a AND kind=" + AccountSkinSettingsKind, connection);
-                query.Parameters.AddWithValue("a", accountId);
-                original = (byte[]?)query.ExecuteScalar();
-            }
-            else
-            {
                 lock (_gate)
                     if (_file.AccountSkinStorage.TryGetValue(accountId, out var raw))
                         original = System.Text.Encoding.UTF8.GetBytes(raw);
-            }
-            var rawState = original == null ? new AccountSkinState() :
+                        var rawState = original == null ? new AccountSkinState() :
                 JsonSerializer.Deserialize<AccountSkinState>(original) ?? throw new InvalidDataException("empty skin data");
             var state = SkinStorageRules.NormalizeAccount(rawState, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             state.LoadedFor = accountId;
@@ -84,19 +71,6 @@ public sealed partial class CharStore
         }
     }
 
-    private static bool SaveSkinSnapshot(NpgsqlConnection connection, NpgsqlTransaction? tx,
-        string accountId, AccountSkinState state)
-    {
-        if (state.LoadedFor != accountId) return false;
-        using var save = new NpgsqlCommand(state.Original == null
-            ? "INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO NOTHING"
-            : "UPDATE settings SET body=@b WHERE account_id=@a AND kind=@k AND body=@old", connection, tx);
-        save.Parameters.AddWithValue("a", accountId);
-        save.Parameters.AddWithValue("k", AccountSkinSettingsKind);
-        save.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(state));
-        if (state.Original != null) save.Parameters.AddWithValue("old", state.Original);
-        return save.ExecuteNonQuery() == 1;
-    }
 
     private static bool MatchesSkinSnapshot(string accountId, AccountSkinState state, string? old)
         => state.LoadedFor == accountId && (state.Original == null ? old == null :
@@ -129,40 +103,6 @@ public sealed partial class CharStore
     {
         if ((accountId == null) != (accountState == null) ||
             (accountId != null && accountId != expected.AccountId)) return null;
-        if (PostgresUp)
-        {
-            try
-            {
-                using var connection = new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)connection).Open();
-                using var tx = connection.BeginTransaction();
-                using (var command = new NpgsqlCommand(
-                    "UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",
-                    connection, tx))
-                {
-                    command.Parameters.AddWithValue("next", nextState);
-                    command.Parameters.AddWithValue("previous", expected.StateJson);
-                    command.Parameters.AddWithValue("id", expected.Id);
-                    command.Parameters.AddWithValue("account", expected.AccountId);
-                    if (command.ExecuteNonQuery() != 1)
-                    {
-                        tx.Rollback();
-                        return null;
-                    }
-                }
-                if (accountId != null && accountState != null)
-                {
-                    if (!SaveSkinSnapshot(connection, tx, accountId, accountState)) return null;
-                }
-                tx.Commit();
-                return expected with { StateJson = nextState };
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DIAG skin-store database commit failed: " + ex.Message);
-                return null;
-            }
-        }
         lock (_gate)
         {
             int index = _file.Characters.FindIndex(c => c.Id == expected.Id && c.AccountId == expected.AccountId && c.StateJson == expected.StateJson);
@@ -197,20 +137,6 @@ public sealed partial class CharStore
 
     public bool SaveAccountSkinState(string accountId, AccountSkinState state)
     {
-        if (PostgresUp)
-        {
-            try
-            {
-                using var connection = new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)connection).Open();
-                return SaveSkinSnapshot(connection, null, accountId, state);
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DIAG skin-account-save failed: " + ex.Message);
-                return false;
-            }
-        }
         lock (_gate)
         {
             bool had = _file.AccountSkinStorage.TryGetValue(accountId, out var old);

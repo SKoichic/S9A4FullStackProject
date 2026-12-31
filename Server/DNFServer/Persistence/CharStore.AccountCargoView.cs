@@ -1,278 +1,452 @@
-using System;using System.Linq;using System.Collections.Generic;using System.Data.Common;using System.Text.Json;using System.Text.Json.Nodes;using Npgsql;
-
-
-
+using System;using System.Linq;using System.Collections.Generic;using System.Data.Common;using System.Text.Json;using System.Text.Json.Nodes;
+
+
+
+
+
+
+
 namespace FreshRoot;
 
 // 2026-12-31 自 CharStore.AccountCargo.cs 原样迁出（该文件已归档至 CharStoreArchive/）；
 // 同日自 CharStore.AccountCargoItems.cs 并入金库快照读写与流转规划成员（AccountCargoSnapshot/
 // AccountCargoVirtual/PlanAccountCargoMove/PlanAccountCargoGold/MoveAccountCargo*/CommitAccountCargo*）。
 // MySQL 会话下这些成员只作为「直写命令成功后的视图缓存同步」被调用（提交钩子幂等）；
-// local-file 模式下仍是唯一写入口。PostgresUp(Npgsql) 分支为遗留保留。
-
-
-
-
-public sealed partial class CharStore {
-
-
-
- public int AccountCargoCapacity(string account){
-
-
-
-  if(!PostgresUp){lock(_gate)return _file.AccountCargoCapacity.GetValueOrDefault(account);}
-
-
-
-  using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);var bytes=q.ExecuteScalar() as byte[];return bytes==null?0:JsonDocument.Parse(bytes).RootElement.GetProperty("Capacity").GetInt32();
-
-
-
- }
-
-
-
- private static byte[] AccountCargoBody(byte[] existing,int capacity){var root=existing==null?new System.Text.Json.Nodes.JsonObject{["Gold"]=0,["Items"]=new System.Text.Json.Nodes.JsonArray()}:System.Text.Json.Nodes.JsonNode.Parse(existing).AsObject();root["Capacity"]=capacity;return System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());}
-
-
-
- // Current PVF accountcargo.etc creation: level60, one slot, 100000 gold.
-
-
-
- public CharRow CreateAccountCargo(CharRow expected)=>ChangeAccountCargo(expected,0,1,100000,0);
-
-
-
- public CharRow UpgradeAccountCargo(CharRow expected){
-
-
-
- int capacity=expected==null?0:AccountCargoCapacity(expected.AccountId);
-
-
-
- return capacity switch {1=>ChangeAccountCargo(expected,1,8,2000000,0),16=>ChangeAccountCargo(expected,16,24,0,0,4000),24=>ChangeAccountCargo(expected,24,32,0,0,4000),_=>null};
-
-
-
- }
-
-
-
- public static readonly uint[] AccountCargoSales={100534,102045,102108,102316,102659,103665,103666,103667,103668,103669,103670,103671,104893,104894,104895,104896,104897,104898,104899,104900,104901,104902,104903,104904,104905,104906,104907};
-
-
-
- // MySQL 会话视图下账号金库（容量/金币/物品/属性）是账号级状态：
-
-
-
- // 变更后立刻写穿 account_cargo 账号文档，供崩溃恢复和随后的退出回彻使用。
-
-
-
- private void EnqueueAccountCargoDocument(string account){
-
-
-
-  if(!_mySqlViewActive || _mySqlStateSink == null) return;
-
-
-
-  _mySqlStateSink.EnqueueAccountDocument(account, StorageRuntime.AccountCargoDocumentKey, AccountCargoSnapshot(account).ToJsonString());
-
-
-
-  // B3 直写：账号金库容量/仓库金币/物品/属性在提交返回前同步 s9_account_assets/s9_account_items。
-
-
-
-  _mySqlStateSink.CommitAccountCargoDirect(account, MySqlViewAccountCargoSnapshot(account));
-
-
-
- }
-
-
-
- public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
-
-
-
- internal CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
-
-
-
-  if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
-
-
-
-  var inventory=GetInventory(expected);
-
-
-
-  if(materialCount>0)
-
-
-
-  {
-
-
-
-   int wallet=GetGold(expected);
-
-
-
-   if(materialCount>int.MaxValue || !ConsumeQuestItems(expected,inventory,[3037,(int)materialCount],ref wallet))return null;
-
-
-
-  }
-
-
-
-  var next=expected with{StateJson=WithCera(WithGold(WithInventory(expected.StateJson,inventory),checked((int)(GetGold(expected)-goldCost))),checked((int)(GetCera(expected)-ceraCost)))};
-
-
-
-  if(!PostgresUp)
-
-
-
-  {
-
-
-
-   lock(_gate)
-
-
-
-   {
-
-
-
-    string owner=expected.AccountId;
-
-
-
-    bool existed=_file.AccountCargoCapacity.TryGetValue(owner,out var old);
-
-
-
-    if(old!=before || GetGold(next)!=GetGold(expected)-goldCost || GetCera(next)!=GetCera(expected)-ceraCost ||
-
-
-
-       !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot))) return null;
-
-
-
-    _file.AccountCargoCapacity[owner]=after;
-
-
-
-    CharRow saved=null;
-
-
-
-    try { saved=CommitCharacterState(expected,next.StateJson); if(saved!=null)EnqueueAccountCargoDocument(owner); return saved; }
-
-
-
-    finally
-
-
-
-    {
-
-
-
-     if(saved==null)
-
-
-
-     {
-
-
-
-      if(existed)_file.AccountCargoCapacity[owner]=before;
-
-
-
-      else _file.AccountCargoCapacity.Remove(owner);
-
-
-
-     }
-
-
-
-    }
-
-
-
-   }
-
-
-
-  }
-
-
-
-  try{byte[] cargoBody=null;using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
-
-
-
-   using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null){tx.Rollback();return null;}}
-
-
-
-   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);var bytes=read.ExecuteScalar() as byte[];cargoBody=bytes;if((bytes==null?0:JsonDocument.Parse(bytes).RootElement.GetProperty("Capacity").GetInt32())!=before){tx.Rollback();return null;}}
-
-
-
-   using(var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){update.Parameters.AddWithValue("n",next.StateJson);update.Parameters.AddWithValue("id",expected.Id);update.Parameters.AddWithValue("a",expected.AccountId);update.Parameters.AddWithValue("old",expected.StateJson);if(update.ExecuteNonQuery()!=1){tx.Rollback();return null;}}
-
-
-
-   using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10002,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",AccountCargoBody(cargoBody,after));save.ExecuteNonQuery();}tx.Commit();return next;
-
-
-
-  }catch(Exception e){_log.Write("DIAG account-cargo creation rejected: "+e.Message);return null;}
-
-
-
- }
-
-
-
+// local-file 模式下仍是唯一写入口。PostgresUp 遗留分支已清理。
+
+
+
+
+
+
+
+
+public sealed partial class CharStore {
+
+
+
+
+
+
+
+ public int AccountCargoCapacity(string account){
+
+
+
+
+
+
+
+  lock(_gate)return _file.AccountCargoCapacity.GetValueOrDefault(account);
+
+
+
+
+
+
+
+
+
+
+
+ }
+
+
+
+
+
+
+
+ private static byte[] AccountCargoBody(byte[] existing,int capacity){var root=existing==null?new System.Text.Json.Nodes.JsonObject{["Gold"]=0,["Items"]=new System.Text.Json.Nodes.JsonArray()}:System.Text.Json.Nodes.JsonNode.Parse(existing).AsObject();root["Capacity"]=capacity;return System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());}
+
+
+
+
+
+
+
+ // Current PVF accountcargo.etc creation: level60, one slot, 100000 gold.
+
+
+
+
+
+
+
+ public CharRow CreateAccountCargo(CharRow expected)=>ChangeAccountCargo(expected,0,1,100000,0);
+
+
+
+
+
+
+
+ public CharRow UpgradeAccountCargo(CharRow expected){
+
+
+
+
+
+
+
+ int capacity=expected==null?0:AccountCargoCapacity(expected.AccountId);
+
+
+
+
+
+
+
+ return capacity switch {1=>ChangeAccountCargo(expected,1,8,2000000,0),16=>ChangeAccountCargo(expected,16,24,0,0,4000),24=>ChangeAccountCargo(expected,24,32,0,0,4000),_=>null};
+
+
+
+
+
+
+
+ }
+
+
+
+
+
+
+
+ public static readonly uint[] AccountCargoSales={100534,102045,102108,102316,102659,103665,103666,103667,103668,103669,103670,103671,104893,104894,104895,104896,104897,104898,104899,104900,104901,104902,104903,104904,104905,104906,104907};
+
+
+
+
+
+
+
+ // MySQL 会话视图下账号金库（容量/金币/物品/属性）是账号级状态：
+
+
+
+
+
+
+
+ // 变更后立刻写穿 account_cargo 账号文档，供崩溃恢复和随后的退出回彻使用。
+
+
+
+
+
+
+
+ private void EnqueueAccountCargoDocument(string account){
+
+
+
+
+
+
+
+  if(!_mySqlViewActive || _mySqlStateSink == null) return;
+
+
+
+
+
+
+
+  _mySqlStateSink.EnqueueAccountDocument(account, StorageRuntime.AccountCargoDocumentKey, AccountCargoSnapshot(account).ToJsonString());
+
+
+
+
+
+
+
+  // B3 直写：账号金库容量/仓库金币/物品/属性在提交返回前同步 s9_account_assets/s9_account_items。
+
+
+
+
+
+
+
+  _mySqlStateSink.CommitAccountCargoDirect(account, MySqlViewAccountCargoSnapshot(account));
+
+
+
+
+
+
+
+ }
+
+
+
+
+
+
+
+ public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
+
+
+
+
+
+
+
+ internal CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
+
+
+
+
+
+
+
+  if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
+
+
+
+
+
+
+
+  var inventory=GetInventory(expected);
+
+
+
+
+
+
+
+  if(materialCount>0)
+
+
+
+
+
+
+
+  {
+
+
+
+
+
+
+
+   int wallet=GetGold(expected);
+
+
+
+
+
+
+
+   if(materialCount>int.MaxValue || !ConsumeQuestItems(expected,inventory,[3037,(int)materialCount],ref wallet))return null;
+
+
+
+
+
+
+
+  }
+
+
+
+
+
+
+
+  var next=expected with{StateJson=WithCera(WithGold(WithInventory(expected.StateJson,inventory),checked((int)(GetGold(expected)-goldCost))),checked((int)(GetCera(expected)-ceraCost)))};
+
+
+
+
+
+
+
+     lock(_gate)
+
+
+
+
+
+
+
+   {
+
+
+
+
+
+
+
+    string owner=expected.AccountId;
+
+
+
+
+
+
+
+    bool existed=_file.AccountCargoCapacity.TryGetValue(owner,out var old);
+
+
+
+
+
+
+
+    if(old!=before || GetGold(next)!=GetGold(expected)-goldCost || GetCera(next)!=GetCera(expected)-ceraCost ||
+
+
+
+
+
+
+
+       !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot))) return null;
+
+
+
+
+
+
+
+    _file.AccountCargoCapacity[owner]=after;
+
+
+
+
+
+
+
+    CharRow saved=null;
+
+
+
+
+
+
+
+    try { saved=CommitCharacterState(expected,next.StateJson); if(saved!=null)EnqueueAccountCargoDocument(owner); return saved; }
+
+
+
+
+
+
+
+    finally
+
+
+
+
+
+
+
+    {
+
+
+
+
+
+
+
+     if(saved==null)
+
+
+
+
+
+
+
+     {
+
+
+
+
+
+
+
+      if(existed)_file.AccountCargoCapacity[owner]=before;
+
+
+
+
+
+
+
+      else _file.AccountCargoCapacity.Remove(owner);
+
+
+
+
+
+
+
+     }
+
+
+
+
+
+
+
+    }
+
+
+
+
+
+
+
+   }
+
+
+
+
+
+
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+ }
+
+
+
+
+
+
+
 }
 
 public sealed partial class CharStore {
  private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","change_ability",AdventureExpiry};
  private static string CargoAttrKey(int slot)=>(131072+slot).ToString();
  private bool CommitAccountCargoSnapshot(CharRow expected,JsonObject before,JsonObject after){
-  if(!PostgresUp){
-   lock(_gate){
+     lock(_gate){
     var saved=_file.AccountCargoItems.GetValueOrDefault(expected.AccountId,"{}");
     if(!JsonNode.DeepEquals(JsonNode.Parse(saved),before))return false;
     _file.AccountCargoItems[expected.AccountId]=after.ToJsonString();
     SaveFile();EnqueueAccountCargoDocument(expected.AccountId);return true;
    }
-  }
-  try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
-   using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null){tx.Rollback();return false;}}
-   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002 FOR UPDATE",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);if(read.ExecuteScalar() is not byte[] bytes||!JsonNode.DeepEquals(JsonNode.Parse(bytes),before)){tx.Rollback();return false;}}
-   using(var save=new NpgsqlCommand("UPDATE settings SET body=@b WHERE account_id=@a AND kind=10002",c,tx)){save.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes(after.ToJsonString()));save.Parameters.AddWithValue("a",expected.AccountId);if(save.ExecuteNonQuery()!=1){tx.Rollback();return false;}}
-   tx.Commit();return true;
-  }catch(Exception e){_log.Write("DIAG account-cargo snapshot rejected "+e.Message);return false;}
+  
  }
  public JsonObject AccountCargoSnapshot(string account){
-  if(!PostgresUp){lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}}
-  using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonNode.Parse(bytes)!.AsObject():new JsonObject{["Capacity"]=0,["Gold"]=0,["Items"]=new JsonArray()};
+  lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}
  }
  private static void ReplaceCargoAttributes(JsonObject target,JsonObject source){
   foreach(string key in CargoAttributes){
@@ -342,9 +516,7 @@ public sealed partial class CharStore {
   return(CommitAccountCargoItems(expected,state.ToJsonString(),snapshot,next),plan.Slot);
  }
  private CharRow CommitAccountCargoItems(CharRow expected,string state,JsonObject before,JsonObject after){
-  if(!PostgresUp)
-  {
-   lock(_gate)
+     lock(_gate)
    {
     if(!JsonNode.DeepEquals(AccountCargoSnapshot(expected.AccountId),before))return null;
     bool existed=_file.AccountCargoItems.TryGetValue(expected.AccountId,out string old);
@@ -365,12 +537,6 @@ public sealed partial class CharStore {
      }
     }
    }
-  }
-  try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
-   using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
-   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);if(read.ExecuteScalar() is not byte[] bytes||!JsonNode.DeepEquals(JsonNode.Parse(bytes),before))return null;}
-   using(var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){update.Parameters.AddWithValue("n",state);update.Parameters.AddWithValue("id",expected.Id);update.Parameters.AddWithValue("a",expected.AccountId);update.Parameters.AddWithValue("old",expected.StateJson);if(update.ExecuteNonQuery()!=1)return null;}
-   using(var save=new NpgsqlCommand("UPDATE settings SET body=@b WHERE account_id=@a AND kind=10002",c,tx)){save.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes(after.ToJsonString()));save.Parameters.AddWithValue("a",expected.AccountId);if(save.ExecuteNonQuery()!=1)return null;}tx.Commit();return expected with{StateJson=state};
-  }catch(Exception e){_log.Write("DIAG account-cargo transfer rejected "+e.Message);return null;}
+  
  }
 }

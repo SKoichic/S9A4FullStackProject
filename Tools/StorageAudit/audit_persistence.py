@@ -177,8 +177,9 @@ def check_file_writes() -> str:
 def check_postgres() -> str:
     manifest = load_manifest("legacy-postgres-baseline.json")
     entries = manifest.get("files")
-    if not isinstance(entries, dict) or not entries:
-        fail("legacy-postgres-baseline.json: files must be a non-empty object")
+    if not isinstance(entries, dict):
+        fail("legacy-postgres-baseline.json: files must be an object")
+    # 2026-12-31: Npgsql removed; an empty object is the expected steady state.
     for path, entry in entries.items():
         if not path.startswith("Server/DNFServer/") or not (ROOT / path).is_file():
             fail(f"PostgreSQL manifest refers to missing or out-of-scope source: {path}")

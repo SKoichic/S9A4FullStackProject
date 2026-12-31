@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Npgsql;
 namespace FreshRoot;
 
 public sealed class Guild
@@ -131,20 +130,7 @@ public sealed class Guild
 
 public sealed partial class CharStore
 {
-    private bool GuildMemberDeleteBlocked(int id)
-    {
-        if(!PostgresUp)return _file.GuildRegistry.Guilds.Any(g=>g.Members.ContainsKey(id));
-        try
-        {
-            using var db=new NpgsqlConnection(_cfg.ConnectionString);
-            db.Open();
-            using var cmd=new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text",db);
-            if(cmd.ExecuteScalar() is not string)return false;
-            cmd.CommandText="SELECT registry FROM fresh_guilds WHERE world=1";
-            return cmd.ExecuteScalar() is string s && JsonSerializer.Deserialize<GuildBook>(s)!.Guilds.Any(g=>g.Members.ContainsKey(id));
-        }
-        catch(Exception e){_log.Write("Guild membership check failed: "+e.GetType().Name);return true;}
-    }
+    private bool GuildMemberDeleteBlocked(int id) => _file.GuildRegistry.Guilds.Any(g=>g.Members.ContainsKey(id));
 
     // One registry per world. Publish only after the character debit and registry have both persisted.
     public sealed class GuildBook
@@ -165,25 +151,9 @@ public sealed partial class CharStore
     {
         lock(_gate)
         {
-            bool database=PostgresUp;
             var peer=target>0 && action is ("invite" or "approve")?FindCharacter(target):null;
-            if(database!=PostgresUp)throw new IOException("角色存储发生变化");
-            using var conn=database?new NpgsqlConnection(_cfg.ConnectionString):null;
-            conn?.Open();
-            using var tx=conn?.BeginTransaction();
-            GuildBook book;
-            if(conn!=null)
-            {
-                using var cmd=new NpgsqlCommand("CREATE TABLE IF NOT EXISTS fresh_guilds (world int PRIMARY KEY, registry text NOT NULL); INSERT INTO fresh_guilds VALUES(1,'{}') ON CONFLICT DO NOTHING;",conn,tx);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText="SELECT registry FROM fresh_guilds WHERE world=1 FOR UPDATE";
-                book=JsonSerializer.Deserialize<GuildBook>((string)cmd.ExecuteScalar()!)!;
-            }
-            else
-            {
-                if(!_file.Characters.Contains(actor))throw new InvalidOperationException("角色状态已变化");
-                book=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
-            }
+            if(!_file.Characters.Contains(actor))throw new InvalidOperationException("角色状态已变化");
+            var book=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
             NormalizeGuildRanks(book);
             int id=actor.Id;
             Guild? Of(int who)=>book.Guilds.SingleOrDefault(g=>g.Members.ContainsKey(who));
@@ -300,19 +270,7 @@ public sealed partial class CharStore
             }
             Need(GetGold(actor)>=debit);
             var updated=actor with{StateJson=debit==0?next:WithGold(next,GetGold(actor)-debit)};
-            if(conn!=null)
-            {
-                using var cmd=new NpgsqlCommand("UPDATE characters SET state_json=@state, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@old",conn,tx);
-                cmd.Parameters.AddWithValue("state",updated.StateJson);cmd.Parameters.AddWithValue("id",id);
-                cmd.Parameters.AddWithValue("account",actor.AccountId);cmd.Parameters.AddWithValue("old",actor.StateJson);
-                Need(cmd.ExecuteNonQuery()==1);
-                cmd.CommandText="UPDATE fresh_guilds SET registry=@book WHERE world=1";
-                cmd.Parameters.AddWithValue("book",JsonSerializer.Serialize(book));Need(cmd.ExecuteNonQuery()==1);tx!.Commit();
-            }
-            else
-            {
-                SaveGuildFile(actor, updated, book);
-            }
+            SaveGuildFile(actor, updated, book);
             return new {action,guildId=g!.Id,g.Name,gold=GetGold(updated)};
         }
     }
@@ -340,20 +298,7 @@ public sealed partial class CharStore
 
     public GuildBook ReadGuildBook()
     {
-        if (!_startedOnPostgres)
-        {
-            lock (_gate) return JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
-        }
-        try
-        {
-            using var db=new NpgsqlConnection(_cfg.ConnectionString);
-            db.Open();
-            using var cmd=new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text",db);
-            if(cmd.ExecuteScalar() is not string)return new GuildBook();
-            cmd.CommandText="SELECT registry FROM fresh_guilds WHERE world=1";
-            return cmd.ExecuteScalar() is string s?JsonSerializer.Deserialize<GuildBook>(s)??new GuildBook():new GuildBook();
-        }
-        catch(Exception e){_log.Write("Guild book read failed: "+e.GetType().Name);return new GuildBook();}
+        lock (_gate) return JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
     }
     public Guild? FindGuildById(int id)=>ReadGuildBook().Guilds.FirstOrDefault(g=>g.Id==id);
     public bool GuildNameAvailable(string name)=>!ReadGuildBook().Guilds.Any(g=>string.Equals(g.Name,name,StringComparison.OrdinalIgnoreCase));

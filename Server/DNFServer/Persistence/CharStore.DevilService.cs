@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -49,9 +48,7 @@ public sealed partial class CharStore
             if (termsOnly) return next.State==row.StateJson && next.Terms!=current ? next : null;
             return next.State!=row.StateJson ? next : null;
         }
-        if (!PostgresUp)
-        {
-            lock (_gate)
+                    lock (_gate)
             {
                 int index=_file.Characters.FindIndex(c=>c.Id==row.Id && c.AccountId==account && c.StateJson==row.StateJson);
                 if (index<0 || Edit(_file.DevilServices.GetValueOrDefault(account)) is not { } edit) return null;
@@ -63,49 +60,7 @@ public sealed partial class CharStore
                 try { SaveFile(next); return changed; }
                 catch (Exception) { return null; }
             }
-        }
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            c.Open();
-            using var tx=c.BeginTransaction();
-            using var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx);
-            guard.Parameters.AddWithValue("a",account);
-            if (guard.ExecuteScalar()==null) return null;
-            using var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10005",c,tx);
-            read.Parameters.AddWithValue("a",account);
-            var data=read.ExecuteScalar();
-            DevilService? prior=null;
-            if (data!=null)
-            {
-                if (data is not byte[] bytes || JsonSerializer.Deserialize<DevilService>(bytes) is not {Day.Length:8} old)
-                    return null;
-                prior=old;
-            }
-            if (Edit(prior) is not { } edit) return null;
-            using var write=new NpgsqlCommand(termsOnly ?
-                "SELECT id FROM characters WHERE id=@id AND account_id=@a AND state_json=@old FOR UPDATE" :
-                "UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx);
-            if (!termsOnly) write.Parameters.AddWithValue("n",edit.State);
-            write.Parameters.AddWithValue("old",row.StateJson);
-            write.Parameters.AddWithValue("id",row.Id);
-            write.Parameters.AddWithValue("a",account);
-            if (termsOnly ? write.ExecuteScalar()==null : write.ExecuteNonQuery()!=1) return null;
-            if (edit.Terms!=(prior??new DevilService(day)))
-            {
-                using var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10005,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx);
-                save.Parameters.AddWithValue("a",account);
-                save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(edit.Terms));
-                save.ExecuteNonQuery();
-            }
-            tx.Commit();
-            return row with {StateJson=edit.State};
-        }
-        catch (Exception ex)
-        {
-            _log.Write("Selectable service rejected: "+ex.Message);
-            return null;
-        }
+        
     }
 
     // The catalog lists seven account services. Never charge for an unsupported one as a bag item.

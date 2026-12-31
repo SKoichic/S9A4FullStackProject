@@ -1,4 +1,4 @@
-using System;using System.Linq;using System.IO;using System.Collections.Generic;using System.Text.Json;using System.Text.Json.Nodes;using System.Threading.Tasks;using Npgsql;
+using System;using System.Linq;using System.IO;using System.Collections.Generic;using System.Text.Json;using System.Text.Json.Nodes;using System.Threading.Tasks;
 namespace FreshRoot;
 public static partial class PremiumContracts {
  public const byte CrystalType=97;
@@ -8,8 +8,7 @@ public static partial class PremiumContracts {
 }
 public sealed partial class CharStore {
  public Dictionary<byte,long> PremiumExpirations(string account){
-  if(!PostgresUp){lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());}
-  using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
+  lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());
  }
  // 背包里的契约物品（霸王/达人/成长等）右键使用：扣 1 件并延长
  // 对应契约到期时间。此前 C44 通用路径把契约物品列为保护、无专用
@@ -35,10 +34,8 @@ public sealed partial class CharStore {
    if(kingPack)result[kingPackReset]=((clock+7200)/86400+1)*86400-7200;
    return result;
   }
-  if (!PostgresUp)
+  lock (_gate)
   {
-      lock (_gate)
-      {
           int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId &&
               c.StateJson==expected.StateJson);
           if (index<0 || state==expected.StateJson) return null;
@@ -55,13 +52,7 @@ public sealed partial class CharStore {
               return changed;
           }
           catch (Exception e) { _log.Write("Premium grant rejected: "+e.Message); return null; }
-      }
   }
-  try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
-   Dictionary<byte,long> old;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);old=read.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();}
-   using(var write=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){write.Parameters.AddWithValue("n",state);write.Parameters.AddWithValue("id",expected.Id);write.Parameters.AddWithValue("a",expected.AccountId);write.Parameters.AddWithValue("old",expected.StateJson);if(write.ExecuteNonQuery()!=1)return null;}
-   var next=ApplyOrder(old);if(next==null)return null;using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);tx.Commit();return expected with{StateJson=state};
-  }catch(Exception e){_log.Write("DIAG premium gift rejected "+e.Message);return null;}
  }
 }
 public sealed partial class GameServer {

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 using Bag = System.Collections.Generic.List<(int Slot,long ItemId,long Count)>;
 
 namespace FreshRoot;
@@ -57,25 +56,10 @@ public sealed partial class CharStore
         return WithInventory(root.ToJsonString(),bag);
     }
 
-    private static Dictionary<uint,int> LoadPieces(NpgsqlConnection db,NpgsqlTransaction tx,string account)
-    {
-        using var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=@k",db,tx);
-        read.Parameters.AddWithValue("a",account);
-        read.Parameters.AddWithValue("k",PieceSetting);
-        var bytes=(byte[])read.ExecuteScalar();
-        return bytes==null ? new() : JsonSerializer.Deserialize<Dictionary<uint,int>>(bytes)
-            ?? throw new JsonException("Invalid epic fragment ledger");
-    }
 
     public Dictionary<uint,int> EpicPieces(string account)
     {
-        if(!PostgresUp)
-        {
-            lock(_gate)return new(_file.EpicPieces.GetValueOrDefault(account)??new Dictionary<uint,int>());
-        }
-        using var db=new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        return LoadPieces(db,null,account);
+        lock(_gate)return new(_file.EpicPieces.GetValueOrDefault(account)??new Dictionary<uint,int>());
     }
 
     // A disassembly may update an unrelated shop owner as well as the customer's account.
@@ -95,9 +79,7 @@ public sealed partial class CharStore
             }
             return true;
         }
-        if(!PostgresUp)
-        {
-            lock(_gate)
+                    lock(_gate)
             {
                 var slots=pairs.Select(p=>_file.Characters.FindIndex(c=>c.Id==p.Before.Id &&
                     c.AccountId==p.Before.AccountId && c.StateJson==p.Before.StateJson)).ToArray();
@@ -112,35 +94,7 @@ public sealed partial class CharStore
                 if(old==null)_file.EpicPieces.Remove(row.AccountId);else _file.EpicPieces[row.AccountId]=old;
                 return null;
             }
-        }
-        try
-        {
-            using var db=new NpgsqlConnection(_cfg.ConnectionString);
-            db.Open();
-            using var tx=db.BeginTransaction();
-            using var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",db,tx);
-            guard.Parameters.AddWithValue("a",row.AccountId);
-            if(guard.ExecuteScalar()==null)return null;
-            var pieces=LoadPieces(db,tx,row.AccountId);
-            if(!Adjust(pieces))return null;
-            foreach(var (before,after) in pairs.OrderBy(p=>p.Before.Id))
-            {
-                using var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@i AND account_id=@a AND state_json=@old",db,tx);
-                update.Parameters.AddWithValue("n",after.StateJson);
-                update.Parameters.AddWithValue("i",before.Id);
-                update.Parameters.AddWithValue("a",before.AccountId);
-                update.Parameters.AddWithValue("old",before.StateJson);
-                if(update.ExecuteNonQuery()!=1)return null;
-            }
-            using var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",db,tx);
-            save.Parameters.AddWithValue("a",row.AccountId);
-            save.Parameters.AddWithValue("k",PieceSetting);
-            save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(pieces));
-            save.ExecuteNonQuery();
-            tx.Commit();
-            return updated;
-        }
-        catch(Exception ex){_log.Write("epic transaction failed "+ex.Message);return null;}
+        
     }
 
 }

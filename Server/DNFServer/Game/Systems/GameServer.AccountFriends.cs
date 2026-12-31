@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -344,16 +343,11 @@ public sealed partial class CharStore
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         var wanted = name.Trim();
-        using var db = new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        using var cmd = new NpgsqlCommand("SELECT account_id, body FROM settings WHERE kind=1", db);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        lock (_gate)
         {
-            if (reader.IsDBNull(1)) continue;
-            var body = (byte[])reader[1];
-            if (string.Equals(FriendPackets.DecodeText(body), wanted, StringComparison.OrdinalIgnoreCase))
-                return reader.GetString(0);
+            foreach (var pair in _file.AdventureGroups)
+                if (string.Equals(pair.Value, wanted, StringComparison.OrdinalIgnoreCase))
+                    return pair.Key;
         }
         return null;
     }
@@ -512,7 +506,7 @@ public sealed partial class GameServer
                     break;
             }
         }
-        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or NpgsqlException)
+        catch (Exception e) when (e is JsonException or InvalidDataException or IOException )
         {
             _log.Write($"account-friend-error op={op} char={row.Id} {e.GetType().Name}: {e.Message}");
             await SendAsync(stream, s, 1, op, Packets.Fail(20), "account-friend-error");

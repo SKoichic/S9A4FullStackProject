@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
 using System.Text.Json;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -71,25 +70,9 @@ public sealed partial class CharStore
     public GrowthBoosterState GetGrowthBooster(string account)
     {
         account ??= "";
-        GrowthBoosterState state;
-        try
-        {
-            using var c = new NpgsqlConnection(_cfg.ConnectionString);
-            ((DbConnection)c).Open();
-            using var cmd = new NpgsqlCommand(
-                "SELECT body FROM settings WHERE account_id=@a AND kind=" + GrowthBoosterSettingsKind, c);
-            cmd.Parameters.AddWithValue("a", account);
-            var bytes = ((DbCommand)cmd).ExecuteScalar() as byte[];
-            state = bytes == null
-                ? new GrowthBoosterState { AccountId = account }
-                : JsonSerializer.Deserialize<GrowthBoosterState>(bytes)!;
-        }
-        catch (Exception e)
-        {
-            _log.Write("postgres get-growth-booster failed: " + e.Message);
-            state = new GrowthBoosterState { AccountId = account };
-        }
-        state.AccountId = account;
+        // 成长加速的账号级持久化尚未接入 FileDb/MySQL（原 PostgreSQL settings 分支已移除），
+        // 与 legacy 无库时行为一致：返回空状态。
+        var state = new GrowthBoosterState { AccountId = account };
         NormalizeGrowthBooster(state);
         return state;
     }
@@ -99,46 +82,6 @@ public sealed partial class CharStore
     {
         if (state == null || string.IsNullOrEmpty(state.AccountId)) return false;
         NormalizeGrowthBooster(state);
-        var saved = CopyGrowthBooster(state);
-        saved.Revision = checked(saved.Revision + 1);
-        try
-        {
-            using var c = new NpgsqlConnection(_cfg.ConnectionString);
-            ((DbConnection)c).Open();
-            using var tx = ((DbConnection)c).BeginTransaction();
-            using (var guard = new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE", c))
-            {
-                ((DbCommand)guard).Transaction = tx;
-                guard.Parameters.AddWithValue("a", state.AccountId);
-                if (((DbCommand)guard).ExecuteScalar() == null) { tx.Rollback(); return false; }
-            }
-            byte[] existing = null;
-            using (var read = new NpgsqlCommand(
-                "SELECT body FROM settings WHERE account_id=@a AND kind=" + GrowthBoosterSettingsKind, c))
-            {
-                ((DbCommand)read).Transaction = tx;
-                read.Parameters.AddWithValue("a", state.AccountId);
-                existing = ((DbCommand)read).ExecuteScalar() as byte[];
-            }
-            if ((existing == null ? 0 : JsonSerializer.Deserialize<GrowthBoosterState>(existing)!.Revision) != state.Revision)
-            { tx.Rollback(); return false; }
-            using (var write = new NpgsqlCommand(
-                "INSERT INTO settings(account_id,kind,body) VALUES(@a," + GrowthBoosterSettingsKind +
-                ",@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", c))
-            {
-                ((DbCommand)write).Transaction = tx;
-                write.Parameters.AddWithValue("a", state.AccountId);
-                write.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(saved));
-                ((DbCommand)write).ExecuteNonQuery();
-            }
-            tx.Commit();
-            state.Revision = saved.Revision;
-            return true;
-        }
-        catch (Exception e)
-        {
-            _log.Write("DIAG growth-booster database commit rejected: " + e.Message);
-            return false;
-        }
+        return false; // 待接入 MySQL 账号文档后再落库
     }
 }

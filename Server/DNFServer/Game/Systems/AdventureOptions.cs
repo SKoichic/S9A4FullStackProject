@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
-using Npgsql;
 namespace FreshRoot;
 
 // Only manual changes add fields to an existing adventure ledger.
@@ -147,7 +146,7 @@ public sealed partial class GameServer
                     _=>null
                 };
         }
-        catch(Exception e) when(e is IOException or InvalidDataException or JsonException or NpgsqlException)
+        catch(Exception e) when(e is IOException or InvalidDataException or JsonException )
         { _log.Write("weekly roster unavailable "+e.GetType().Name); }
         if(data==null)
         {

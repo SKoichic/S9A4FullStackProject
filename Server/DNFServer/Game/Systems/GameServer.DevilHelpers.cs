@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -12,23 +11,8 @@ public sealed partial class CharStore
 {
     private DevilService? ReadDevilService(string account)
     {
-        if (!PostgresUp)
-        {
-            lock (_gate) return _file.DevilServices.GetValueOrDefault(account);
-        }
-        try
-        {
-            using var c=new NpgsqlConnection(_cfg.ConnectionString);
-            c.Open();
-            using var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10005",c);
-            read.Parameters.AddWithValue("a",account);
-            return read.ExecuteScalar() is byte[] data ? JsonSerializer.Deserialize<DevilService>(data) : null;
-        }
-        catch (Exception ex) when (ex is NpgsqlException or JsonException or InvalidOperationException or TimeoutException)
-        {
-            _log.Write("DIAG quest-helper contract read deferred");
-            return null;
-        }
+                    lock (_gate) return _file.DevilServices.GetValueOrDefault(account);
+        
     }
 
     internal bool QuestHelperActive(CharRow row,DateTimeOffset at) =>

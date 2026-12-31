@@ -7,7 +7,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -18,35 +17,9 @@ public sealed partial class CharStore
 {
     internal long AdventureCreated(string account)
     {
-        if (!PostgresUp)
-        {
-            lock (_gate) return _file.Accounts.FirstOrDefault(a => a.Id == account)?.Created ?? 0;
-        }
-        using var db = new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        using var cmd = new NpgsqlCommand("SELECT created FROM accounts WHERE id=@id", db);
-        cmd.Parameters.AddWithValue("id", account);
-        return cmd.ExecuteScalar() is long ts ? ts : 0;
+        lock (_gate) return _file.Accounts.FirstOrDefault(a => a.Id == account)?.Created ?? 0;
     }
 
-    internal string? AdventureGalleryRead(string account)
-    {
-        using var db = new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-18831", db);
-        cmd.Parameters.AddWithValue("a", account);
-        return cmd.ExecuteScalar() is byte[] bytes ? Encoding.UTF8.GetString(bytes) : null;
-    }
-
-    internal void AdventureGallerySave(string account, string json)
-    {
-        using var db = new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        using var cmd = new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,-18831,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", db);
-        cmd.Parameters.AddWithValue("a", account);
-        cmd.Parameters.AddWithValue("b", Encoding.UTF8.GetBytes(json));
-        cmd.ExecuteNonQuery();
-    }
 }
 
 public sealed partial class GameServer
@@ -164,8 +137,8 @@ public sealed partial class GameServer
         string legacy=Path.Combine(_store.StateDir,"adventure",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
         lock(_adventureLock)
         {
-            // 账号级图鉴进度存 settings(kind=-18831)，旧文件文件仅作为一次性迁移来源。
-            string? stored=_store.PostgresUp?_store.AdventureGalleryRead(account):null;
+            // 账号级图鉴进度仅保存在本地文件（旧 PostgreSQL settings 已移除）。
+            string? stored=null;
             if(stored==null && File.Exists(legacy))stored=File.ReadAllText(legacy);
             var record=stored!=null?JsonSerializer.Deserialize<AdventureGalleryRecord>(stored):new AdventureGalleryRecord();
             if(record?.Picks==null)throw new InvalidDataException("Invalid adventure record");
@@ -204,8 +177,6 @@ public sealed partial class GameServer
             }
             if(dirty)
             {
-                if(_store.PostgresUp)_store.AdventureGallerySave(account,JsonSerializer.Serialize(record));
-                else
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
                     File.WriteAllText(legacy+".tmp",JsonSerializer.Serialize(record));
@@ -232,7 +203,7 @@ public sealed partial class GameServer
         }
         (byte[] Reply,byte[]? Profile) result;
         try { result=AdventureResponse(session,op,body); }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or NpgsqlException or ArgumentException or OverflowException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or OverflowException)
         {
             _log.Write($"adventure data error char={session.Selected?.Id} op={op} {ex.GetType().Name}");
             result=([0,3,0],null);

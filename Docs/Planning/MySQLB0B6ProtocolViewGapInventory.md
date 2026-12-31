@@ -134,3 +134,13 @@
   - 原文件归档为 `CharStoreArchive/CharStore.AccountCargoItems.cs.txt`；`legacy-postgres-baseline.json` 移除该条目、`AccountCargoView` 的 Npgsql 遗留行数更新为 17（原 7 + 并入 10）。
 - `build_t0_catalog.py`：`hints` 增加 `AccountCargoView→AccountCargoItems`（保持动态键 B3/s9_account_cargo 归属），`DYNAMIC_KEY_OVERRIDES` 的 `personal_cargo_items` 键改挂 `CharStore.AccountCargoView.cs`；T0 目录全量重建（typed=486、dynamic=160 不变，金库键改记 AccountCargoView 行号）。
 - 验证：Release 全量重建 0 警告 0 错误（两次）；`build_t0_catalog.py --check`、`mysql-b0-catalog-check` 通过；`audit_persistence.py` 与 `audit_opcodes.py` MISSING 0 通过；隔离 MySQL 套件结果见本批执行记录。
+
+### 第十五批（2026-12-31）：Npgsql 遗留清理——253 行基线归零
+
+- 背景：`PostgresUp` 全仓库从未置 true（仅初始化为 false），所有 `if (PostgresUp)` / PG try-catch / PG 专用辅助方法均为死代码；MySQL 为唯一权威存储，Npgsql 彻底摒弃。
+- 清理 31 个文件共 253 行 Npgsql 登记：删除 `using Npgsql;` 与 `NpgsqlException` 异常过滤项；删除全部 PG 读写分支与仅 PG 使用的辅助方法（`PvfModuleCache` 的 pvf_cache_meta/pvf_module_cache 持久化层整体移除，仅保留进程内缓存与指纹日志；`CharStore.Drops` 只留 drops.json；`Guilds`/`GuildClient` 只留本地公会簿；`AdventureEconomy`/`Season`/`PcRoom`/`Epic`/`MythOptions`/`SpecialEntry`/`BladeSong`/`GuildClient` 等只留文件/视图分支）；`PvfModuleCache` 缓存 HTTP 化后改内存字典。
+- `GuildClient.GuildMutate`、`Guilds.GuildAction`、`AccountCargoView` 的 `CommitAccountCargo*`/`ChangeAccountCargo` 等原「file+PG 双分支」改为单文件分支；`AccountFriends.FindAccountByAdventureName` 改查 `_file.AdventureGroups`；`AdventureGalleryRead/Save`、`BackfillPostgresMyths`、`ExpandRosterSlotPostgres` 等 PG 专用方法删除并清理调用点。
+- `CharStore.GrowthBooster` 的 Get/Save 原本只写 PG（无 FileDb/MySQL 存储），清理后与 legacy 无库行为一致（空状态/返回 false），标记为 B6 账号字典待接入项。
+- `DNFServer.csproj` 移除 `Npgsql` 包引用；`legacy-postgres-baseline.json` 清空为 `files:{}`；`audit_persistence.py` 允许空基线并要求实际扫描 0 行；T0 目录重建（typed=486/dynamic=160 不变）。
+- 保留 `CharStore.PostgresUp` 属性恒 false 作为历史守卫条件（291 处 `if (PostgresUp) return …` 等），后续批次再批量清除。
+- 验证：Release 全量重建 0 警告 0 错误；`audit_persistence.py`（Npgsql 0 行）、`audit_opcodes.py` MISSING 0；隔离 MySQL 套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过；`build_t0_catalog.py --check`、`mysql-b0-catalog-check` 通过。

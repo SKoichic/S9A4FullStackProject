@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Data.Common;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -230,23 +229,6 @@ public sealed partial class CharStore
         state=DropMissingSwitchItems(expected,state);
         state=DropStaleItemLocks(expected,state);
         var updated=expected with {StateJson=state, Level=level};
-        if(PostgresUp)
-        {
-            try
-            {
-                using var connection=new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)(object)connection).Open();
-                using var command=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",connection);
-                command.Parameters.AddWithValue("next",state);command.Parameters.AddWithValue("previous",expected.StateJson);
-                command.Parameters.AddWithValue("id",expected.Id);command.Parameters.AddWithValue("account",expected.AccountId);
-                return ((DbCommand)(object)command).ExecuteNonQuery()==1?updated:null;
-            }
-            catch(Exception ex)
-            {
-                _log.Write("DIAG gift persistence rejected (database was not switched): "+ex.Message);
-                return null;
-            }
-        }
         lock(_gate)
         {
             int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId && c.StateJson==expected.StateJson);

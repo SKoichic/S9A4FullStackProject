@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -107,11 +106,7 @@ public sealed partial class CharStore
     // Account balance and actor inventory are saved in a single commit.
     private string AdventureRead(string account)
     {
-        if(!PostgresUp){lock(_gate)return _file.AdventureLedgers.GetValueOrDefault(account);}
-        using var db=new NpgsqlConnection(_cfg.ConnectionString); db.Open();
-        using var query=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-18830",db);
-        query.Parameters.AddWithValue("a",account);
-        return query.ExecuteScalar() is byte[] bytes?Encoding.UTF8.GetString(bytes):null;
+        lock(_gate)return _file.AdventureLedgers.GetValueOrDefault(account);
     }
     private static AdventureLedger Ledger(string raw)
     {
@@ -126,8 +121,7 @@ public sealed partial class CharStore
     {
         next=next with {StateJson=EnsureMythOptions(next.StateJson)};
         string key=actor.AccountId, after=JsonSerializer.Serialize(data);
-        if(!PostgresUp){
-            lock(_gate){
+        lock(_gate){
                 if(_file.AdventureLedgers.GetValueOrDefault(key)!=before)return null;
                 _file.AdventureLedgers[key]=after;
                 // 阿拉德冒险台账是账号级数据：MySQL 会话视图下写穿到账号文档，
@@ -138,21 +132,7 @@ public sealed partial class CharStore
                 CharRow saved=null;
                 try{return saved=CommitCharacterState(actor,next.StateJson,level:next.Level);}
                 finally{if(saved==null){if(before==null)_file.AdventureLedgers.Remove(key);else _file.AdventureLedgers[key]=before;}}
-            }
         }
-        using var db=new NpgsqlConnection(_cfg.ConnectionString);db.Open();
-        using var tx=db.BeginTransaction();
-        using var update=new NpgsqlCommand("UPDATE characters SET state_json=@state, revision=revision+1 WHERE account_id=@a AND id=@id AND state_json=@old",db,tx);
-        update.Parameters.AddWithValue("state",next.StateJson);update.Parameters.AddWithValue("a",key);
-        update.Parameters.AddWithValue("id",actor.Id);update.Parameters.AddWithValue("old",actor.StateJson);
-        if(update.ExecuteNonQuery()!=1)return null;
-        using var save=new NpgsqlCommand(before==null?
-            "INSERT INTO settings(account_id,kind,body) VALUES(@a,-18830,@b) ON CONFLICT DO NOTHING":
-            "UPDATE settings SET body=@b WHERE account_id=@a AND kind=-18830 AND body=@old",db,tx);
-        save.Parameters.AddWithValue("a",key);save.Parameters.AddWithValue("b",Encoding.UTF8.GetBytes(after));
-        if(before!=null)save.Parameters.AddWithValue("old",Encoding.UTF8.GetBytes(before));
-        if(save.ExecuteNonQuery()!=1)return null;
-        tx.Commit();return next;
     }
 
     internal (CharRow Row,AdventureLedger Ledger,byte[] Ack) AdventureAction(CharRow actor,ushort op,byte[] body,long earned=0,bool capped=false)
@@ -362,7 +342,7 @@ public sealed partial class GameServer
             }
             (saved,data,ack)=_store.AdventureAction(actor,op,body,earned,capped);
         }
-        catch(Exception e) when(e is IOException or JsonException or NpgsqlException or OverflowException or InvalidDataException){
+        catch(Exception e) when(e is IOException or JsonException or OverflowException or InvalidDataException){
             _log.Write($"adventure-store op={op} char={actor.Id} error={e.GetType().Name}");
             await Fail(3);return;
         }

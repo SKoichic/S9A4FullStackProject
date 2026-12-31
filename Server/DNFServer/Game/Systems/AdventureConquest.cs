@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -193,7 +192,7 @@ public sealed partial class GameServer
             if(string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))return;
             var data=_store.AdventureSnapshot(s.Account);
             await PublishConquestAsync(stream,s,data.Conquest,DateTimeOffset.UtcNow);
-        }catch(Exception e) when(e is JsonException or InvalidDataException or NpgsqlException){
+        }catch(Exception e) when(e is JsonException or InvalidDataException ){
             _log.Write($"adventure-conquest-read char={s.Selected.Id} {e.GetType().Name}");
         }
     }
@@ -206,7 +205,7 @@ public sealed partial class GameServer
             try{
                 if(!string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
                     result=_store.ConquestAction(s.Selected,op,body,now);
-            }catch(Exception e) when(e is JsonException or InvalidDataException or NpgsqlException or IOException){
+            }catch(Exception e) when(e is JsonException or InvalidDataException or IOException){
                 _log.Write($"adventure-conquest-store char={s.Selected.Id} {e.GetType().Name}");
             }
         }

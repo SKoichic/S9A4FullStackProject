@@ -7,7 +7,6 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Npgsql;
 
 namespace FreshRoot;
 
@@ -116,7 +115,7 @@ public sealed partial class CharStore
     // Run once per startup before accepting sessions. The second pass is a no-op.
     internal int BackfillMythOptions()
     {
-        int count = _startedOnPostgres ? BackfillPostgresMyths() : BackfillFileMyths();
+        int count = BackfillFileMyths();
         _log.Write($"DIAG myth-options backend={Backend} added={count}");
         return count;
     }
@@ -163,58 +162,5 @@ public sealed partial class CharStore
             finally { if (File.Exists(file)) File.Delete(file); }
             return count;
         }
-    }
-
-    private int BackfillPostgresMyths()
-    {
-        using var db = new NpgsqlConnection(_cfg.ConnectionString);
-        db.Open();
-        int count = 0;
-        // Keep the read-only scan streaming. Use a separate writer, guarded by
-        // the exact previous value so a concurrent save cannot be replaced.
-        using var writer = new NpgsqlConnection(_cfg.ConnectionString);
-        writer.Open();
-        foreach (bool cargo in new[] { false, true })
-        {
-            using var read = new NpgsqlCommand(cargo
-                ? "SELECT account_id,body FROM settings WHERE kind=10002 AND body IS NOT NULL"
-                : "SELECT id,state_json FROM characters WHERE state_json IS NOT NULL", db);
-            using var rows = read.ExecuteReader();
-            using var write = new NpgsqlCommand(cargo
-                ? "UPDATE settings SET body=@next WHERE account_id=@id AND kind=10002 AND body=@old"
-                : "UPDATE characters SET state_json=@next,revision=revision+1 WHERE id=@id AND state_json=@old", writer);
-            while (rows.Read())
-            {
-                var old = rows.GetValue(1);
-                string json = cargo ? Encoding.UTF8.GetString((byte[])old) : (string)old;
-                var state = FillMissingMyths(json, cargo, out int n);
-                if (n == 0) continue;
-                write.Parameters.Clear();
-                write.Parameters.AddWithValue("id", rows.GetValue(0));
-                write.Parameters.AddWithValue("old", old);
-                write.Parameters.AddWithValue("next", cargo ? (object)Encoding.UTF8.GetBytes(state) : state);
-                if (write.ExecuteNonQuery() == 1) count += n;
-                else _log.Write("DIAG myth-options concurrent write skipped");
-            }
-        }
-        using var guilds = new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text", db);
-        if (guilds.ExecuteScalar() is string)
-        {
-            guilds.CommandText = "SELECT registry FROM fresh_guilds WHERE world=1";
-            if (guilds.ExecuteScalar() is string original && original.AsSpan().ContainsAny(MythItemIds.Value))
-            {
-                var registry = JsonNode.Parse(original);
-                int added = FillGuildMyths(registry);
-                if (added > 0)
-                {
-                    guilds.CommandText = "UPDATE fresh_guilds SET registry=@next WHERE world=1 AND registry=@old";
-                    guilds.Parameters.AddWithValue("next", registry!.ToJsonString());
-                    guilds.Parameters.AddWithValue("old", original);
-                    if (guilds.ExecuteNonQuery() == 1) count += added;
-                    else _log.Write("DIAG myth-options concurrent guild write skipped");
-                }
-            }
-        }
-        return count;
     }
 }
