@@ -91,6 +91,7 @@ internal static class MySqlB4B5B6Commands
 				("b6-fatigue-tutorial-adventure-counters-rewards", () => TestProgressAsync(factory)),
 				("select-exit-restart-readback-and-level100-mail", () => TestSelectFlowAsync(targetBuilder.ConnectionString)),
 				("exit-state-and-public-town-cas", () => TestExitConflictsAsync(targetBuilder.ConnectionString)),
+				("session-write-through-reconcile-and-reselect", () => TestSessionWriteThroughAsync(targetBuilder.ConnectionString)),
 				("town-entry-burst-and-exit-view-cleanup", () => TestTownEntryBurstAsync(targetBuilder.ConnectionString))
 			};
 			foreach (var test in tests)
@@ -140,6 +141,10 @@ internal static class MySqlB4B5B6Commands
 		int id = character.CharacterId;
 		MySqlItemInstance added = await RunUowAsync(lease, uow => MySqlB3Repository.AddCharacterItemAsync(
 			uow, account, id, "inventory", 2, 12345, 3, "{\"seal\":true}"));
+		// Simulate the C305 gold purchase that creates the account cargo.
+		await ExecuteAsync(factory,
+			"UPDATE `s9_account_assets` SET `cargo_capacity` = 240 WHERE `account_id` = @a",
+			("@a", account));
 		MySqlItemInstance cargo = await RunUowAsync(lease, uow => MySqlB3Repository.TransferCharacterItemToAccountCargoAsync(
 			uow, account, id, added.InstanceId, 1, 0));
 		Assert(cargo.OwnerType == "account" && cargo.Container == "account_cargo" && cargo.SlotIndex == 0
@@ -549,6 +554,83 @@ internal static class MySqlB4B5B6Commands
 			"room exit preserves the street and unknown document fields");
 	}
 
+	// Covers the session write-through lifecycle end to end: the live legacy
+	// view commits a session state (level/exp/gold/items/expansions/fatigue/duel),
+	// the write-through persists a session_state document (crash recovery), the
+	// exit reconcile mirrors every domain into the structured rows and deletes
+	// the document, and a fresh runtime re-select reads the reconciled values
+	// back from MySQL so a re-select can never roll progress back.
+	private static async Task TestSessionWriteThroughAsync(string connectionString)
+	{
+		const string account = "b46-session-view";
+		const int boughtItemId = 490014161;
+		const int boughtItemCount = 25;
+		await using StorageRuntime runtime = await OpenRuntimeAsync(connectionString, "b4b6.session-view");
+		Assert(await runtime.RegisterLocalAsync(account, "session-password"), "session account registers");
+		MySqlCharacter created = await runtime.CreateCharacterAsync(account, "SessionHero", 0, 0, 1);
+		int id = created.CharacterId;
+		Assert(MySqlB3Repository.CreationPersonalCargoStage == 0 && MySqlB3Repository.CreationAccountCargoCapacity == 0,
+			"cargo creation defaults follow the staged expansion rules");
+		var freshAssets = await MySqlB3Repository.LoadAccountAssetsAsync(runtime.Factory, account);
+		Assert(freshAssets.Assets.CargoCapacity == 0, "account cargo starts locked until the gold purchase creates it");
+		var snapshot = await runtime.SelectCharacterAsync(account, id);
+		Assert(snapshot.B3.Containers.PersonalCargoExpansionStage == 0,
+			"personal cargo starts at stage 0 (8 slots) instead of fully open");
+
+		// Simulate the live session view after gameplay: level ups, quest exp,
+		// dungeon fatigue, a purchased inventory expansion and a picked item.
+		ulong finalExp = CharStore.TotalExpForLevel(18);
+		var root = System.Text.Json.Nodes.JsonNode.Parse(CharStore.NewState(0, 1, 1))!.AsObject();
+		root["exp"] = finalExp;
+		root["gold"] = 25000;
+		root["fatigue"] = 100;
+		root["sp_spent"] = 120;
+		root["inventory_expansion_stage"] = 2;
+		root["personal_cargo_expansion_stage"] = 3;
+		root["duel_wins"] = 7;
+		root["inventory"] = new System.Text.Json.Nodes.JsonArray(
+			new System.Text.Json.Nodes.JsonArray(10, boughtItemId, boughtItemCount));
+		string finalStateJson = root.ToJsonString();
+		var final = new CharRow(id, account, 0, "SessionHero", 18, 0, finalStateJson);
+
+		// Write-through: the enqueue + flush path persists the session_state
+		// document that a crash recovers from.
+		runtime.TrackSessionAccount(id, account);
+		runtime.EnqueueSessionState(account, id, finalStateJson, 18);
+		await runtime.FlushSessionWritesAsync(account, id).ConfigureAwait(false);
+		string? crashState = await runtime.LoadSessionStateAsync(account, id).ConfigureAwait(false);
+		Assert(crashState != null
+			&& crashState.Contains(finalExp.ToString(System.Globalization.CultureInfo.InvariantCulture))
+			&& crashState.Contains("\"gold\":25000"),
+			"write-through persists a session_state document for crash recovery");
+
+		// Exit reconcile: the final view is authoritative, structured domains
+		// absorb it and the temporary session_state document is cleaned up.
+		await runtime.ReconcileSessionExitAsync(snapshot, final).ConfigureAwait(false);
+		Assert(await runtime.LoadSessionStateAsync(account, id).ConfigureAwait(false) == null,
+			"exit reconcile deletes the temporary session_state document");
+
+		// Re-select from a fresh runtime: MySQL is authoritative, no rollbacks.
+		await using (StorageRuntime restarted = await OpenRuntimeAsync(connectionString, "b4b6.session-view-2"))
+		{
+			var restored = await restarted.SelectCharacterAsync(account, id).ConfigureAwait(false);
+			Assert(restored.Character.Level == 18, "re-select keeps the session level");
+			Assert(restored.B2.Growth.Exp == finalExp, "re-select keeps the session experience");
+			Assert(restored.B3.Containers.InventoryExpansionStage == 2
+				&& restored.B3.Containers.PersonalCargoExpansionStage == 3,
+				"re-select keeps the purchased bag and cargo expansions");
+			Assert(restored.B3.Items.Any(i => i.Container == MySqlB3Repository.ContainerInventory
+				&& i.ItemId == boughtItemId && i.Quantity == boughtItemCount),
+				"re-select keeps items gathered during the session; items="
+				+ string.Join(",", restored.B3.Items.Select(i => i.Container + ":" + i.SlotIndex + ":" + i.ItemId + "x" + i.Quantity)));
+			Assert(restored.B3.Wallets.TryGetValue(MySqlB3Repository.CurrencyGold, out var gold)
+				&& gold.Balance == 25000, "re-select keeps the session gold");
+			Assert(restored.B2.State.SpSpent == 120, "re-select keeps the spent SP");
+			Assert(restored.Fatigue.Fatigue == 100, "re-select keeps the dungeon fatigue");
+			Assert(restored.Duel.Wins == 7, "re-select keeps the duel progress");
+		}
+	}
+
 	private static async Task<StorageRuntime> OpenRuntimeAsync(string connectionString, string scope)
 	{
 		var builder = new MySqlConnectionStringBuilder(connectionString);
@@ -566,7 +648,10 @@ internal static class MySqlB4B5B6Commands
 				LeaseSeconds = 15
 			}
 		};
-		return await StorageRuntime.OpenAsync(cfg);
+		// Attach a per-process DIAG log so swallowed per-domain reconcile
+		// failures surface in the test working directory.
+		FileLog log = new(Directory.GetCurrentDirectory());
+		return await StorageRuntime.OpenAsync(cfg, log);
 	}
 
 	private static async Task<MySqlWriterLease> AcquireLeaseAsync(MySqlConnectionFactory factory, string scope)
@@ -624,6 +709,16 @@ internal static class MySqlB4B5B6Commands
 				+ ex.GetType().Name + ": " + ex.Message, ex);
 		}
 		throw new InvalidOperationException("Expected domain code '" + code + "' was not observed.");
+	}
+
+	private static async Task ExecuteAsync(
+		MySqlConnectionFactory factory, string sql, params (string Name, object Value)[] parameters)
+	{
+		await using MySqlConnection connection = await factory.OpenAsync().ConfigureAwait(false);
+		await using var command = new MySqlCommand(sql, connection);
+		foreach (var parameter in parameters)
+			command.Parameters.AddWithValue(parameter.Name, parameter.Value);
+		await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 	}
 
 	private static void Assert(bool condition, string message)

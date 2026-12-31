@@ -115,6 +115,11 @@ public sealed partial class CharStore
 	// 快照整体原子替换，崩溃最多回退到 120ms 前的一致状态，不会
 	// 出现奖励已发但任务未完成之类的半套状态。断线、关机
 	// (ProcessExit) 与 create-account 都会 FlushPendingSave 立即落盘。
+	// MySQL write-through sink, assigned by GameServer when a storage runtime
+	// is attached. Session view commits enqueue their state here.
+	private StorageRuntime? _mySqlStateSink;
+	internal void SetMySqlStateSink(StorageRuntime? sink) => _mySqlStateSink = sink;
+
 	private readonly object _saveGate = new object();
 	private bool _savePending;
 	private bool _saveScheduled;
@@ -322,6 +327,12 @@ public sealed partial class CharStore
 					StageAccountCera(next);
 					StageAccountCubes(next);
 					_file = next;
+					// Account-scoped view state (shared cube balances) is written
+					// through as a MySQL account document, coalesced by the pump.
+					if (_mySqlStateSink != null && _file.Accounts.Count > 0 &&
+						_file.AccountCubes.TryGetValue(_file.Accounts[0].Id, out var cubes) && cubes != null)
+						_mySqlStateSink.EnqueueAccountDocument(_file.Accounts[0].Id,
+							StorageRuntime.AccountCubesDocumentKey, JsonSerializer.Serialize(cubes));
 				}
 			}
 			return;
@@ -896,7 +907,8 @@ public sealed partial class CharStore
 			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
-			personal_cargo_expansion_stage = 16, // 新角色个人仓库直接满仓库：8 + 16*16 = 264 格
+			// 个人金库对齐参考项目分档规则：初始 8 格（阶段 0），扩容券每级 +16，最高 264。
+			personal_cargo_expansion_stage = 0,
 			created = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
 		});
 	}

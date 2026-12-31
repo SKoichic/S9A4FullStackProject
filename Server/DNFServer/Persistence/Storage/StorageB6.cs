@@ -821,6 +821,65 @@ internal static class MySqlB6Repository
 			throw Error("character_not_found", "Character does not exist on this account.");
 	}
 
+	// Exit-reconcile helpers: lock the current rows so the absolute-set calls
+	// below always use live revisions inside the caller's UoW.
+	internal static async Task<MySqlCharacterFatigue?> LockFatigueRowAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken = default)
+		=> await LockFatigueAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
+
+	internal static async Task<MySqlCharacterDuelRecord?> LockDuelRowAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken = default)
+		=> await LockDuelRecordAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
+
+	internal static async Task SetFatigueAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, ulong expectedRevision, int fatigue,
+		CancellationToken cancellationToken = default)
+	{
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		MySqlCharacterFatigue row = await LockFatigueAsync(unitOfWork, characterId, cancellationToken)
+			.ConfigureAwait(false) ?? throw Error("character_progress_incomplete", "Character fatigue is missing.");
+		if (row.Revision != expectedRevision)
+			throw Error("fatigue_revision_conflict", "Fatigue revision does not match.");
+		if (fatigue < 0 || fatigue > row.FatigueLimit)
+			throw Error("fatigue_out_of_range", "Fatigue balance is outside 0-limit.");
+		if (fatigue == row.Fatigue) return;
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_character_fatigue` SET `fatigue` = @fatigue, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `character_id` = @character", parameters =>
+			{
+				parameters.AddWithValue("@fatigue", fatigue);
+				parameters.AddWithValue("@character", characterId);
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
+	internal static async Task SetDuelRecordAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, ulong expectedRevision,
+		int grade, int winPoint, int wins, int losses, CancellationToken cancellationToken = default)
+	{
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		MySqlCharacterDuelRecord row = await LockDuelRecordAsync(unitOfWork, characterId, cancellationToken)
+			.ConfigureAwait(false) ?? throw Error("character_progress_incomplete", "Duel record is missing.");
+		if (row.Revision != expectedRevision)
+			throw Error("duel_revision_conflict", "Duel revision does not match.");
+		if (grade < 0 || grade > MaxDuelGrade || winPoint < 0 || wins < 0 || losses < 0)
+			throw Error("duel_record_invalid", "Duel record values are out of range.");
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_character_duel_records` SET `duel_grade` = @grade, `duel_win_point` = @point, "
+			+ "`duel_wins` = @wins, `duel_losses` = @losses, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `character_id` = @character", parameters =>
+			{
+				parameters.AddWithValue("@grade", grade);
+				parameters.AddWithValue("@point", winPoint);
+				parameters.AddWithValue("@wins", wins);
+				parameters.AddWithValue("@losses", losses);
+				parameters.AddWithValue("@character", characterId);
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
 	private static MySqlCharacterFatigue MapFatigue(MySqlDataReader reader) =>
 		new(Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture), reader.GetString(1),
 			Convert.ToInt32(reader.GetValue(2), CultureInfo.InvariantCulture),

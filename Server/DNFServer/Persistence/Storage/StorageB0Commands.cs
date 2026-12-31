@@ -738,8 +738,9 @@ internal static class MySqlB0Commands
 			MySqlAccountAssetSnapshot account = await MySqlB3Repository.LoadAccountAssetsAsync(
 				factory, "legacy-first").ConfigureAwait(false);
 			Assert(account.Wallets["cera"].Balance == 100_000 && account.Wallets["cera"].Revision == 2
-				&& account.Assets.CargoCapacity == 240 && account.Assets.Revision == 1,
-				"legacy completion never raises an existing account allowance or revision");
+				&& account.Assets.CargoCapacity == MySqlB3Repository.CreationAccountCargoCapacity
+				&& account.Assets.Revision == 1,
+				"legacy completion keeps the staged account cargo default and never raises the revision");
 			MySqlCharacterAssetSnapshot middleAssets = await MySqlB3Repository.LoadCharacterAssetsAsync(
 				factory, "legacy-mid", middle.CharacterId).ConfigureAwait(false);
 			MySqlCharacterFatigue middleFatigue = await MySqlB6Repository.LoadFatigueAsync(

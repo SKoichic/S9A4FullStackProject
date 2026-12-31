@@ -254,6 +254,10 @@ public sealed partial class CharStore
             try
             {
                 SaveRosterRow(index, updated);
+                // A MySQL session view is not durable by itself: mirror every
+                // committed state into the write-through pump immediately.
+                if (_mySqlViewActive)
+                    _mySqlStateSink?.EnqueueSessionState(updated.AccountId, updated.Id, updated.StateJson, updated.Level);
                 // 回传同步后（点券/晶体/灵魂镜像）的存档列。
                 return _file.Characters[index];
             }

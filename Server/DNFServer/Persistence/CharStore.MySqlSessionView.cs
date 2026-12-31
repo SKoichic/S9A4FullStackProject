@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Text.Json;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -13,14 +14,32 @@ namespace FreshRoot;
 // legacy CharRow/FileDb shape; this view mirrors the committed MySQL snapshot
 // so a real client can finish town entry. The view is discarded when returning
 // to the roster or disconnecting and never writes store.json.
+// Documents loaded from MySQL at select time: the last write-through of the
+// session view (crash recovery), the account-scoped adventure ledger/profile
+// and shared cube balances, and the persisted account tutorial flags.
+internal sealed record MySqlSessionDocuments(
+    string? SessionStateJson, string? AdventureLedgerJson, string? AdventureProfileJson,
+    string? AccountCubesJson, IReadOnlyDictionary<string, bool> AccountFlags);
+
 public sealed partial class CharStore
 {
     private bool _mySqlViewActive;
 
+    internal static IReadOnlyList<string> MySqlCargoAttributeKeys => CargoAttributes;
+
+    // Shared point-cera wallet mirror used by the town handlers and the exit
+    // reconcile. Only valid while a MySQL session view is active.
+    internal int MySqlViewAccountCeraValue(string account)
+    {
+        lock (_gate)
+            return _file.AccountCera.TryGetValue(account, out int cera) ? cera : 0;
+    }
+
+
     internal bool MySqlViewActive => _mySqlViewActive;
 
     internal CharRow BeginMySqlSessionView(string account, MySqlRosterSnapshot roster,
-        MySqlSessionSnapshot snapshot, MySqlAccountAssetSnapshot accountAssets)
+        MySqlSessionSnapshot snapshot, MySqlAccountAssetSnapshot accountAssets, MySqlSessionDocuments? documents = null)
     {
         if (_legacyStateEnabled)
             throw new InvalidOperationException("A MySQL session view requires MySQL storage mode.");
@@ -66,21 +85,121 @@ public sealed partial class CharStore
             var cargo = new JsonObject
             {
                 ["Capacity"] = accountAssets.Assets.CargoCapacity,
-                ["Items"] = new JsonArray(),
+                ["Items"] = new JsonArray(accountAssets.CargoItems.Select(item => (JsonNode)new JsonArray(
+                    item.SlotIndex, item.ItemId, item.Quantity)).ToArray()),
                 ["Gold"] = accountAssets.Assets.CargoGold
             };
+            var cargoAttributes = new JsonObject();
+            foreach (string attributeKey in CargoAttributes)
+            {
+                var forAttribute = new JsonObject();
+                foreach (MySqlItemInstance item in accountAssets.CargoItems)
+                {
+                    if (string.IsNullOrEmpty(item.AttributesJson)) continue;
+                    try
+                    {
+                        if (JsonNode.Parse(item.AttributesJson) is not JsonObject parsed ||
+                            !parsed.TryGetPropertyValue(attributeKey, out var value) || value == null) continue;
+                        forAttribute[(131072 + item.SlotIndex).ToString(CultureInfo.InvariantCulture)] = value.DeepClone();
+                    }
+                    catch
+                    {
+                        // A malformed optional attribute must not block selection.
+                    }
+                }
+                cargoAttributes[attributeKey] = forAttribute;
+            }
+            cargo["Attributes"] = cargoAttributes;
             db.AccountCargoItems[account] = cargo.ToJsonString();
             if (!string.IsNullOrEmpty(snapshot.AdventureGroup.Name))
                 db.AdventureGroups[account] = snapshot.AdventureGroup.Name!;
 
             _file = db;
             _mySqlViewActive = true;
+            MySqlViewInstance = this;
             _savePending = false;
             _saveScheduled = false;
             _activitySwitches = null;
+            if (documents != null)
+            {
+                // The recovery document replaces the selected row object inside
+                // the view file; the caller must receive that replaced row so
+                // session.Selected keeps matching _file.Characters exactly.
+                selectedRow = ApplyMySqlSessionDocuments(account, snapshot.Character.CharacterId, selectedRow, documents);
+            }
             return selectedRow;
         }
     }
+
+    // Crash recovery and account-scoped seeding. Runs after the view became
+    // active so an exception here leaves the caller's error path a consistent
+    // store to end.
+    private CharRow ApplyMySqlSessionDocuments(string account, int selectedCharacterId, CharRow selectedRow,
+        MySqlSessionDocuments documents)
+    {
+        if (!string.IsNullOrEmpty(documents.SessionStateJson))
+        {
+            try
+            {
+                if (JsonNode.Parse(documents.SessionStateJson) is JsonObject state)
+                {
+                    int index = _file.Characters.FindIndex(c => c.Id == selectedCharacterId);
+                    if (index >= 0)
+                    {
+                        int level = state.TryGetPropertyValue("level", out var levelNode) &&
+                            levelNode is JsonValue levelValue && levelValue.TryGetValue<int>(out int parsed) &&
+                            parsed is >= 1 and <= 100 ? parsed : _file.Characters[index].Level;
+                        var restored = _file.Characters[index] with
+                        {
+                            StateJson = state.ToJsonString(),
+                            Level = level
+                        };
+                        _file.Characters[index] = restored;
+                        if (selectedRow.Id == selectedCharacterId) selectedRow = restored;
+                    }
+                }
+            }
+            catch
+            {
+                // A malformed recovery document falls back to the normalized rows.
+            }
+        }
+        if (!string.IsNullOrEmpty(documents.AdventureLedgerJson))
+        {
+            try { _file.AdventureLedgers[account] = documents.AdventureLedgerJson; }
+            catch { }
+        }
+        if (!string.IsNullOrEmpty(documents.AdventureProfileJson))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<AdventureAccount>(documents.AdventureProfileJson) is { } profile)
+                    _file.AdventureAccounts[account] = profile;
+            }
+            catch { }
+        }
+        if (!string.IsNullOrEmpty(documents.AccountCubesJson))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<long[]>(documents.AccountCubesJson) is { } cubes &&
+                    cubes.Length == AccountCubesCubeCount)
+                    _file.AccountCubes[account] = cubes;
+            }
+            catch { }
+        }
+        var flags = new List<byte>();
+        foreach (string key in documents.AccountFlags.Keys)
+        {
+            if (!int.TryParse(key, out int flag) || flag is < 0 or >= 16) continue;
+            if (documents.AccountFlags[key]) flags.Add((byte)flag);
+        }
+        if (flags.Count > 0)
+            _file.AccountTutorialFlags[account] = flags.Distinct().Order().ToList();
+        return selectedRow;
+    }
+
+    internal static CharStore? MySqlViewInstance { get; private set; }
 
     internal void EndMySqlSessionView()
     {
@@ -88,6 +207,7 @@ public sealed partial class CharStore
         {
             if (!_mySqlViewActive) return;
             _mySqlViewActive = false;
+            if (ReferenceEquals(MySqlViewInstance, this)) MySqlViewInstance = null;
             _file = new FileDb();
             _savePending = false;
             _saveScheduled = false;
@@ -124,16 +244,10 @@ public sealed partial class CharStore
 
     internal static CharRow MySqlEntryHandInBasis(CharRow live, MySqlCharacterB2Snapshot b2)
     {
-        // Unmigrated dungeon kill/settlement EXP may exist only in the view.
-        // It cannot become durable by being included in a 3145 hand-in.
-        var root = JsonNode.Parse(live.StateJson)!.AsObject();
-        root["exp"] = b2.Growth.Exp;
-        root["level"] = b2.Character.Level;
-        root["grow_type"] = b2.Character.GrowType;
-        root["skills"] = new JsonArray(b2.Skills.Where(s => s.SkillSet == "normal").OrderBy(s => s.SlotIndex)
-            .Select(s => (JsonNode)new JsonArray(s.SkillId, s.Level, s.SlotIndex)).ToArray());
-        root["sp_spent"] = b2.State.SpSpent;
-        return live with { Level = b2.Character.Level, Job = b2.Character.Job, StateJson = root.ToJsonString() };
+        // The live view is authoritative: dungeon EXP already leveled it above
+        // the durable growth row, and the hand-in commits the absolute values
+        // (never a downgrade to the stale durable baseline).
+        return live;
     }
 
     private static int ClampCera(long value) => (int)Math.Clamp(value, 0L, int.MaxValue);

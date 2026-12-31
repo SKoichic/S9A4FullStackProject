@@ -130,6 +130,11 @@ public sealed partial class CharStore
             lock(_gate){
                 if(_file.AdventureLedgers.GetValueOrDefault(key)!=before)return null;
                 _file.AdventureLedgers[key]=after;
+                // 阿拉德冒险台账是账号级数据：MySQL 会话视图下写穿到账号文档，
+                // LastReward（每日金币领取日）跨选角保留。
+                if(_mySqlViewActive)
+                    _mySqlStateSink?.EnqueueAccountDocument(key,
+                        StorageRuntime.AdventureLedgerDocumentKey, after);
                 CharRow saved=null;
                 try{return saved=CommitCharacterState(actor,next.StateJson,level:next.Level);}
                 finally{if(saved==null){if(before==null)_file.AdventureLedgers.Remove(key);else _file.AdventureLedgers[key]=before;}}

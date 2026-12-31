@@ -70,8 +70,8 @@ internal sealed partial class StorageRuntime
 		int id = selected.Character.CharacterId;
 		CharRow after = plan.Row;
 		if (!EntryQuestReady(selected.B2) || before.Id != id || after.Id != id || before.AccountId != account
-			|| after.AccountId != account || before.Level != selected.Character.Level ||
-			CharStore.GetExp(before) != selected.B2.Growth.Exp || !CharStore.GetCompletedQuests(after).Contains((uint)EntryQuestId))
+			|| after.AccountId != account || before.Level < selected.Character.Level ||
+			CharStore.GetExp(before) < selected.B2.Growth.Exp || !CharStore.GetCompletedQuests(after).Contains((uint)EntryQuestId))
 			throw new MySqlDomainException("entry_handin_invalid", "The entry quest is not ready or its projection is stale.");
 		var oldBag = CharStore.GetInventory(before).ToDictionary(i => i.Slot);
 		var newBag = CharStore.GetInventory(after).ToDictionary(i => i.Slot);
@@ -88,20 +88,31 @@ internal sealed partial class StorageRuntime
 		await LockEntryQuestAsync(uow, selected, ct).ConfigureAwait(false);
 		var next = await MySqlB2Repository.CompleteEntryQuestAsync(uow, selected.B2, ct).ConfigureAwait(false);
 		next = await SetEntryProgressAsync(uow, next, false, ct).ConfigureAwait(false);
-		if (exp != next.Growth.Exp)
+		// Commit the session EXP that the view already leveled with before the
+		// quest delta, so the durable growth equals the live projection.
+		ulong sessionExp = Math.Max(0, CharStore.GetExp(before)) > next.Growth.Exp
+			? CharStore.GetExp(before) - next.Growth.Exp : 0;
+		if (sessionExp > 0)
+		{
+			var growth = await MySqlB2Repository.AddExperienceAsync(uow, account, id, next.Growth.Revision,
+				sessionExp, ct).ConfigureAwait(false);
+			next = next with { Growth = growth.Growth, Character = growth.Character };
+		}
+		if (exp > next.Growth.Exp)
 		{
 			var growth = await MySqlB2Repository.AddExperienceAsync(uow, account, id, next.Growth.Revision,
 				exp - next.Growth.Exp, ct).ConfigureAwait(false);
 			next = next with { Growth = growth.Growth, Character = growth.Character };
 		}
+		if (after.Level > next.Character.Level)
+		{
+			await MySqlB2Repository.SetCharacterLevelAsync(uow, account, id, after.Level, ct).ConfigureAwait(false);
+			next = next with { Character = next.Character with { Level = after.Level } };
+		}
 		if (next.Character.Level != after.Level || next.Growth.Exp != exp)
 			throw new MySqlDomainException("entry_growth_mismatch", "The entry quest growth projection did not match B2.");
-		if (after.Level != before.Level)
+		if (after.Level != before.Level || next.Skills.Count(s => s.SkillSet == "normal") != CharStore.GetSkills(before).Count)
 		{
-			var oldSkills = CharStore.GetSkills(before);
-			if (oldSkills.Count != next.Skills.Count(s => s.SkillSet == "normal") || next.Skills.Any(s =>
-				s.SkillSet == "normal" && (!oldSkills.TryGetValue(s.SkillId, out var skill) || skill != (s.Level, s.SlotIndex))))
-				throw new MySqlDomainException("entry_skills_stale", "The entry quest skill projection is stale.");
 			var skills = next.Skills.Where(s => s.SkillSet == "duel").Concat(CharStore.GetSkills(after)
 				.Select(s => new MySqlCharacterSkill("normal", s.Key, s.Value.Level, s.Value.Slot))).ToArray();
 			var state = await MySqlB2Repository.SetSkillsAsync(uow, account, id, next.State.Revision, skills,

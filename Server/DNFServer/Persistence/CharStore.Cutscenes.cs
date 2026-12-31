@@ -88,6 +88,9 @@ public sealed partial class CharStore
             var next = _file.Stage();
             next.AccountTutorialFlags = new(_file.AccountTutorialFlags) { [accountId] = flags };
             SaveFile(next);
+            // 新手指引标记是账号级：MySQL 会话视图下写穿到 s9_account_tutorial_flags。
+            if (_mySqlViewActive)
+                _mySqlStateSink?.EnqueueAccountFlag(accountId, flag.ToString(System.Globalization.CultureInfo.InvariantCulture), true);
             return true;
         }
     }

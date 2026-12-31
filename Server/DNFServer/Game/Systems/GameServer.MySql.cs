@@ -372,8 +372,16 @@ public sealed partial class GameServer
 			else if (TownResume.Read(row) is {} last && CanUseTownResume(session, last.Town) && last.Allowed(row, stage))
 				confirmed = last;
 		}
+		// 1) Flush the write-through pump so every view mutation is durable.
+		await runtime.FlushSessionWritesAsync(session.Account!, session.MySqlSelectedCharacterId, cancellationToken)
+			.ConfigureAwait(false);
+		// 2) Position and the public-town document keep their revision-fenced path.
 		await runtime.SaveCharacterExitAsync(snapshot.B2, session.Town, session.Area, session.X, session.Y,
 			confirmed, cancellationToken).ConfigureAwait(false);
+		// 3) Mirror the final view into the structured domains and delete the
+		//    session_state document (cleanup required by the storage direction).
+		await runtime.ReconcileSessionExitAsync(snapshot, row, CharStore.GetCera(row), cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	private async Task<bool> TryEndMySqlTownAsync(Stream stream, GameSession session, StorageRuntime runtime,
@@ -698,7 +706,15 @@ public sealed partial class GameServer
 			MySqlRosterSnapshot roster = await runtime.LoadRosterAsync(session.Account!, cancellationToken).ConfigureAwait(false);
 			MySqlAccountAssetSnapshot assets = await runtime.LoadAccountAssetsAsync(session.Account!, cancellationToken)
 				.ConfigureAwait(false);
-			CharRow selectedRow = _store.BeginMySqlSessionView(session.Account!, roster, snapshot, assets);
+			(string? ledger, string? profile, string? cubes) = await runtime.LoadAccountSessionDocsAsync(
+				session.Account!, cancellationToken).ConfigureAwait(false);
+			string? sessionState = await runtime.LoadSessionStateAsync(session.Account!, characterId, cancellationToken)
+				.ConfigureAwait(false);
+			var documents = new MySqlSessionDocuments(sessionState, ledger, profile, cubes,
+				snapshot.AccountTutorialFlags);
+			runtime.TrackSessionAccount(characterId, session.Account!);
+			_store.SetMySqlStateSink(runtime);
+			CharRow selectedRow = _store.BeginMySqlSessionView(session.Account!, roster, snapshot, assets, documents);
 			session.MySqlSession = snapshot;
 			session.MySqlSelectedCharacterId = characterId;
 			session.Selected = selectedRow;

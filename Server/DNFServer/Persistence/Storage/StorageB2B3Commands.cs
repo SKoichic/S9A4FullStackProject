@@ -151,16 +151,17 @@ internal static class MySqlB2B3Commands
 		Assert(b3.Wallets.Count == 1 && b3.Wallets["gold"].Balance == 0 && b3.Wallets["gold"].Revision == 1,
 			"new character starts with an empty gold wallet");
 		Assert(b3.Containers.InventoryExpansionStage == 0 && b3.Containers.AvatarExpansionStage == 0
-			&& b3.Containers.PersonalCargoExpansionStage == 16 && b3.Containers.Revision == 1,
-			"new character containers use baseline expansion stages");
+			&& b3.Containers.PersonalCargoExpansionStage == 0 && b3.Containers.Revision == 1,
+			"new character containers use the staged baseline expansion stages");
 		var expectedEquipment = CharStore.NewCharacterEquipment(0, 1);
 		Assert(b3.Items.Count == expectedEquipment.Count && b3.Items.All(i => i.Container == "equipment"
 			&& i.Quantity == 1 && i.Revision == 1)
 			&& expectedEquipment.All(e => b3.Items.Any(i => i.SlotIndex == e.EquipSlot && i.ItemId == e.ItemId)),
 			"new character receives creation equipment instances");
 		MySqlAccountAssetSnapshot accountAssets = await MySqlB3Repository.LoadAccountAssetsAsync(factory, account);
-		Assert(accountAssets.Assets.CargoCapacity == 240 && accountAssets.Assets.CargoGold == 0,
-			"new account cargo capacity floor is 240");
+		Assert(accountAssets.Assets.CargoCapacity == MySqlB3Repository.CreationAccountCargoCapacity
+			&& accountAssets.Assets.CargoGold == 0,
+			"new account cargo starts locked until the C305 gold purchase creates it");
 		Assert(accountAssets.Wallets["cera"].Balance == 1_000_000, "new character grants the cera floor once");
 	}
 
@@ -316,7 +317,8 @@ internal static class MySqlB2B3Commands
 		MySqlCharacter second = await CreateCharacterFullAsync(lease, account, "FloorTwo", 0, 1, 1);
 		MySqlAccountAssetSnapshot assets = await MySqlB3Repository.LoadAccountAssetsAsync(factory, account);
 		Assert(assets.Wallets["cera"].Balance == 1_000_000, "next character refills cera only up to the floor");
-		Assert(assets.Assets.CargoCapacity == 240, "next character raises cargo capacity to at least 240");
+		Assert(assets.Assets.CargoCapacity == 100,
+			"next character never raises an existing cargo capacity; upgrades go through the staged purchase");
 		cera = await RunUowAsync(lease, uow =>
 			MySqlB3Repository.AdjustAccountWalletAsync(uow, account, "cera", 1_000_000, assets.Wallets["cera"].Revision));
 		Assert(cera.Balance == 2_000_000, "balance above the floor is preserved");
@@ -386,6 +388,12 @@ internal static class MySqlB2B3Commands
 			await AddCharacterItemAsync(lease, account, id, "inventory", 256, 22222), "slot_out_of_range");
 		await ExpectCodeAsync(async () =>
 			await AddCharacterItemAsync(lease, account, id, "inventory", 1, 22222, 1, "[1]"), "item_attributes_invalid");
+		await ExpectCodeAsync(async () =>
+			await AddCharacterItemAsync(lease, account, id, "personal_cargo", 8, 22222), "slot_out_of_range");
+		// Simulate the staged personal cargo upgrades: stage 16 -> 264 slots.
+		await ExecuteAsync(factory,
+			"UPDATE `s9_character_containers` SET `personal_cargo_expansion_stage` = 16 WHERE `character_id` = @c",
+			("@c", id));
 		MySqlItemInstance cargoLast = await AddCharacterItemAsync(lease, account, id, "personal_cargo", 263, 22222);
 		Assert(cargoLast.SlotIndex == 263, "personal cargo capacity 264 accepts slot 263");
 		await ExpectCodeAsync(async () =>
@@ -407,6 +415,10 @@ internal static class MySqlB2B3Commands
 		Assert(removed.InstanceId == moved.InstanceId, "item removal returns the removed instance");
 		MySqlCharacterAssetSnapshot afterRemove = await MySqlB3Repository.LoadCharacterAssetsAsync(factory, account, id);
 		Assert(afterRemove.Items.All(i => i.InstanceId != moved.InstanceId), "removed item disappears from snapshot");
+		// Simulate the C305 gold purchase that creates the account cargo (240 slots).
+		await ExecuteAsync(factory,
+			"UPDATE `s9_account_assets` SET `cargo_capacity` = 240 WHERE `account_id` = @a",
+			("@a", account));
 		MySqlItemInstance cargoItem = await AddAccountItemAsync(lease, account, 0, 55555, 3, "{\"seal\":true}");
 		Assert(cargoItem.OwnerType == "account" && cargoItem.OwnerId == account, "account cargo uses the same instance space");
 		await ExpectCodeAsync(async () =>
@@ -444,6 +456,10 @@ internal static class MySqlB2B3Commands
 		MySqlCharacter character = await CreateCharacterFullAsync(lease, account, "CleanGuy", 0, 0, 1);
 		int id = character.CharacterId;
 		await AddCharacterItemAsync(lease, account, id, "inventory", 0, 9999);
+		// Simulate the C305 gold purchase that creates the account cargo.
+		await ExecuteAsync(factory,
+			"UPDATE `s9_account_assets` SET `cargo_capacity` = 240 WHERE `account_id` = @a",
+			("@a", account));
 		await AddAccountItemAsync(lease, account, 0, 8888);
 		await RunUowAsync(lease, async uow =>
 		{

@@ -24,6 +24,9 @@ internal sealed record MySqlCharacterContainers(
 internal sealed record MySqlAccountAssets(
 	string AccountId, int CargoCapacity, long CargoGold, ulong Revision, DateTime UpdatedAtUtc);
 
+// One legacy container row projected for the exit reconcile sync.
+internal sealed record MySqlContainerRow(int Slot, uint ItemId, int Quantity);
+
 internal sealed record MySqlItemInstance(
 	ulong InstanceId, string OwnerType, string OwnerId, string Container, int SlotIndex, uint ItemId,
 	int Quantity, string AttributesJson, ulong Revision, DateTime CreatedAtUtc, DateTime UpdatedAtUtc);
@@ -61,8 +64,9 @@ internal static partial class MySqlB3Repository
 	internal const string ContainerPersonalCargo = "personal_cargo";
 	internal const string ContainerAccountCargo = "account_cargo";
 	internal const long CreationCeraFloor = 1_000_000;
-	internal const int CreationAccountCargoCapacity = 240;
-	internal const int CreationPersonalCargoStage = 16;
+	internal const int CreationAccountCargoCapacity = 0;
+	// 个人金库初始 8 格（阶段 0）；账号金库初始未开启（容量 0，需 C305 花费 10 万金创建）。
+	internal const int CreationPersonalCargoStage = 0;
 	internal const int EquipmentCapacity = 32;
 	internal const int InventoryCapacity = 256;
 	internal const int AvatarCapacity = 256;
@@ -780,7 +784,7 @@ internal static partial class MySqlB3Repository
 			reader.GetUInt64(3), Utc(reader.GetDateTime(4)));
 	}
 
-	private static async Task<MySqlAccountWallet> LockAccountWalletAsync(
+	internal static async Task<MySqlAccountWallet> LockAccountWalletAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, string currency, CancellationToken cancellationToken)
 	{
 		using MySqlCommand command = unitOfWork.CreateCommand(
@@ -1093,6 +1097,163 @@ internal static partial class MySqlB3Repository
 		return new MySqlCharacter(reader.GetInt32(0), reader.GetString(1), reader.GetInt32(2), reader.GetString(3),
 			reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), Utc(reader.GetDateTime(7)),
 			Utc(reader.GetDateTime(8)), reader.GetUInt64(9));
+	}
+
+	// Exit-reconcile sync. The legacy session view is authoritative for the
+	// containers it touched: matched (slot, item) rows keep their instance id
+	// and attributes, quantity deltas are applied, stray rows are removed and
+	// missing entries are inserted with fresh instance ids.
+	public static async Task SyncCharacterContainerAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, string container,
+		IReadOnlyList<MySqlContainerRow> target, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		if (container != ContainerEquipment && container != ContainerInventory && container != ContainerAvatar
+			&& container != ContainerPersonalCargo)
+			throw Error("container_invalid", "Character sync container is unknown.");
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		var rows = new List<(ulong InstanceId, int Slot, uint ItemId, int Quantity)>();
+		using (MySqlCommand command = unitOfWork.CreateCommand(
+			"SELECT `instance_id`, `slot_index`, `item_id`, `quantity` FROM `s9_character_items` "
+			+ "WHERE `character_id` = @character AND `container` = @container ORDER BY `slot_index` FOR UPDATE"))
+		{
+			command.Parameters.AddWithValue("@character", characterId);
+			command.Parameters.AddWithValue("@container", container);
+			using MySqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+			while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+				rows.Add((reader.GetUInt64(0), reader.GetInt32(1), reader.GetUInt32(2), reader.GetInt32(3)));
+		}
+		var matched = new HashSet<int>();
+		foreach (MySqlContainerRow entry in target)
+		{
+			ValidateItemValues(entry.ItemId, Math.Max(1, entry.Quantity), null);
+			var existing = rows.Find(row => row.Slot == entry.Slot && row.ItemId == entry.ItemId);
+			if (existing.InstanceId != 0)
+			{
+				matched.Add(entry.Slot);
+				if (existing.Quantity != entry.Quantity)
+					await unitOfWork.ExecuteAsync(
+						"UPDATE `s9_character_items` SET `quantity` = @quantity, `revision` = `revision` + 1, "
+						+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `instance_id` = @instance", parameters =>
+						{
+							parameters.AddWithValue("@quantity", entry.Quantity);
+							parameters.AddWithValue("@instance", existing.InstanceId);
+						}, cancellationToken).ConfigureAwait(false);
+			}
+		}
+		foreach (var row in rows)
+		{
+			if (matched.Contains(row.Slot)) continue;
+			await unitOfWork.ExecuteAsync(
+				"DELETE FROM `s9_character_items` WHERE `instance_id` = @instance", parameters =>
+					parameters.AddWithValue("@instance", row.InstanceId), cancellationToken).ConfigureAwait(false);
+		}
+		foreach (MySqlContainerRow entry in target)
+		{
+			if (matched.Contains(entry.Slot)) continue;
+			ulong instanceId = await AllocateInstanceIdAsync(unitOfWork, cancellationToken).ConfigureAwait(false);
+			await unitOfWork.ExecuteAsync(
+				"INSERT INTO `s9_character_items` (`instance_id`, `character_id`, `container`, `slot_index`, "
+				+ "`item_id`, `quantity`, `attributes`, `revision`, `created_at_utc`, `updated_at_utc`) "
+				+ "VALUES (@instance, @character, @container, @slot, @item, @quantity, NULL, 1, "
+				+ "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", parameters =>
+				{
+					parameters.AddWithValue("@instance", instanceId);
+					parameters.AddWithValue("@character", characterId);
+					parameters.AddWithValue("@container", container);
+					parameters.AddWithValue("@slot", entry.Slot);
+					parameters.AddWithValue("@item", entry.ItemId);
+					parameters.AddWithValue("@quantity", Math.Max(1, entry.Quantity));
+				}, cancellationToken).ConfigureAwait(false);
+		}
+	}
+
+	// Account cargo sync mirrors the legacy account-cargo snapshot document:
+	// capacity, gold and the item rows (with their attribute map) together.
+	public static async Task SyncAccountCargoAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int capacity, long gold,
+		IReadOnlyList<MySqlContainerRow> target, IReadOnlyDictionary<int, string> attributesBySlot,
+		CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		if (capacity < 0 || gold < 0)
+			throw Error("account_cargo_invalid", "Account cargo capacity and gold must be non-negative.");
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		MySqlAccountAssets assets = await LockAccountAssetsAsync(unitOfWork, accountId, cancellationToken)
+			.ConfigureAwait(false);
+		var rows = new List<(ulong InstanceId, int Slot, uint ItemId, int Quantity)>();
+		using (MySqlCommand command = unitOfWork.CreateCommand(
+			"SELECT `instance_id`, `slot_index`, `item_id`, `quantity` FROM `s9_account_items` "
+			+ "WHERE `account_id` = @account ORDER BY `slot_index` FOR UPDATE"))
+		{
+			command.Parameters.AddWithValue("@account", accountId);
+			using MySqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+			while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+				rows.Add((reader.GetUInt64(0), reader.GetInt32(1), reader.GetUInt32(2), reader.GetInt32(3)));
+		}
+		var matched = new HashSet<int>();
+		foreach (MySqlContainerRow entry in target)
+		{
+			ValidateItemValues(entry.ItemId, Math.Max(1, entry.Quantity), null);
+			if (entry.Slot >= capacity)
+				throw Error("slot_out_of_range", "Account cargo item is outside its capacity.");
+			var existing = rows.Find(row => row.Slot == entry.Slot && row.ItemId == entry.ItemId);
+			attributesBySlot.TryGetValue(entry.Slot, out string? attributes);
+			if (existing.InstanceId != 0)
+			{
+				matched.Add(entry.Slot);
+				if (existing.Quantity != entry.Quantity || attributes != null)
+					await unitOfWork.ExecuteAsync(
+						"UPDATE `s9_account_items` SET `quantity` = @quantity, `attributes` = "
+						+ (attributes != null ? "@attributes, " : "`attributes`, ") + "`revision` = `revision` + 1, "
+						+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `instance_id` = @instance", parameters =>
+						{
+							parameters.AddWithValue("@quantity", entry.Quantity);
+							if (attributes != null) AddAttributesParameter(parameters, attributes);
+							parameters.AddWithValue("@instance", existing.InstanceId);
+						}, cancellationToken).ConfigureAwait(false);
+			}
+		}
+		foreach (var row in rows)
+		{
+			if (matched.Contains(row.Slot)) continue;
+			await unitOfWork.ExecuteAsync(
+				"DELETE FROM `s9_account_items` WHERE `instance_id` = @instance", parameters =>
+					parameters.AddWithValue("@instance", row.InstanceId), cancellationToken).ConfigureAwait(false);
+		}
+		foreach (MySqlContainerRow entry in target)
+		{
+			if (matched.Contains(entry.Slot)) continue;
+			attributesBySlot.TryGetValue(entry.Slot, out string? attributes);
+			ulong instanceId = await AllocateInstanceIdAsync(unitOfWork, cancellationToken).ConfigureAwait(false);
+			await unitOfWork.ExecuteAsync(
+				"INSERT INTO `s9_account_items` (`instance_id`, `account_id`, `container`, `slot_index`, "
+				+ "`item_id`, `quantity`, `attributes`, `revision`, `created_at_utc`, `updated_at_utc`) "
+				+ "VALUES (@instance, @account, @container, @slot, @item, @quantity, @attributes, 1, "
+				+ "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", parameters =>
+				{
+					parameters.AddWithValue("@instance", instanceId);
+					parameters.AddWithValue("@account", accountId);
+					parameters.AddWithValue("@container", ContainerAccountCargo);
+					parameters.AddWithValue("@slot", entry.Slot);
+					parameters.AddWithValue("@item", entry.ItemId);
+					parameters.AddWithValue("@quantity", Math.Max(1, entry.Quantity));
+					AddAttributesParameter(parameters, attributes);
+				}, cancellationToken).ConfigureAwait(false);
+		}
+		if (assets.CargoCapacity != capacity || assets.CargoGold != gold)
+			await unitOfWork.ExecuteAsync(
+				"UPDATE `s9_account_assets` SET `cargo_capacity` = @capacity, `cargo_gold` = @gold, "
+				+ "`revision` = `revision` + 1, `updated_at_utc` = UTC_TIMESTAMP(6) WHERE `account_id` = @account",
+				parameters =>
+				{
+					parameters.AddWithValue("@capacity", capacity);
+					parameters.AddWithValue("@gold", gold);
+					parameters.AddWithValue("@account", accountId);
+				}, cancellationToken).ConfigureAwait(false);
 	}
 
 	private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);

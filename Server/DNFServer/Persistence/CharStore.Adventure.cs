@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 
 namespace FreshRoot;
 
@@ -197,6 +198,10 @@ public sealed partial class CharStore
     {
         bool existed = _file.AdventureAccounts.TryGetValue(account, out var previous);
         _file.AdventureAccounts[account] = WithAccountChallenges(previous, next);
+        // 冒险团是账号级数据：MySQL 会话视图下每次变更写穿到账号文档。
+        if (_mySqlViewActive)
+            _mySqlStateSink?.EnqueueAccountDocument(account,
+                StorageRuntime.AdventureProfileDocumentKey, JsonSerializer.Serialize(next));
         try { SaveFile(); }
         catch
         {

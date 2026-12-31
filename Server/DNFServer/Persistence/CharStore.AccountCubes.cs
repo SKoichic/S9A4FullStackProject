@@ -12,6 +12,8 @@ public sealed partial class CharStore
     // string/etc.chn.str guide_book_page_09: every character on the same
     // server shares all small crystals and souls. Only warehouse slots take
     // part; a legacy material-tab gold cube remains at its original address.
+    internal static int AccountCubesCubeCount => CubeItems.Length;
+
     private static readonly int[] CubeItems =
         [3033,3034,3035,3036,3037,GoldCube,10100115,10100116,10099773,10099774,10099775,10158124];
     private const int FirstCubeSlot=363;

@@ -46,14 +46,14 @@ CREATE TABLE IF NOT EXISTS `s9_character_containers` (
 
 CREATE TABLE IF NOT EXISTS `s9_account_assets` (
   `account_id` VARCHAR(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `cargo_capacity` SMALLINT UNSIGNED NOT NULL DEFAULT 240,
+  `cargo_capacity` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   `cargo_gold` BIGINT UNSIGNED NOT NULL DEFAULT 0,
   `revision` BIGINT UNSIGNED NOT NULL DEFAULT 1,
   `updated_at_utc` DATETIME(6) NOT NULL,
   PRIMARY KEY (`account_id`),
   CONSTRAINT `fk_s9_account_assets_account` FOREIGN KEY (`account_id`)
     REFERENCES `s9_accounts` (`account_id`) ON DELETE CASCADE,
-  CONSTRAINT `ck_s9_account_assets_capacity` CHECK (`cargo_capacity` BETWEEN 1 AND 65535),
+  CONSTRAINT `ck_s9_account_assets_capacity` CHECK (`cargo_capacity` BETWEEN 0 AND 65535),
   CONSTRAINT `ck_s9_account_assets_gold` CHECK (`cargo_gold` <= 2147483647),
   CONSTRAINT `ck_s9_account_assets_revision` CHECK (`revision` >= 1)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

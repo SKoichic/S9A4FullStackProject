@@ -28,6 +28,9 @@ internal sealed partial class StorageRuntime : IAsyncDisposable
 		Lease = lease;
 	}
 
+	// Session write-through diagnostics. Null in read-only command contexts.
+	internal FileLog? Log { get; private set; }
+
 	public static bool IsMySql(AppConfig cfg)
 	{
 		string mode = (cfg.Storage.Mode ?? "").Trim().ToLowerInvariant();
@@ -75,6 +78,7 @@ internal sealed partial class StorageRuntime : IAsyncDisposable
 		MySqlWriterLease lease = await MySqlWriterLease.AcquireAsync(factory,
 			cfg.Storage.WriterScope, TimeSpan.FromSeconds(seconds), cancellationToken).ConfigureAwait(false);
 		var runtime = new StorageRuntime(factory, lease);
+		runtime.Log = log;
 		runtime._keepAlive = runtime.KeepAliveAsync(seconds, log);
 		log?.Write("storage mysql validated scope=" + lease.Fence.ScopeKey + " fencing=" + lease.Fence.FencingToken);
 		return runtime;

@@ -645,6 +645,112 @@ internal static class MySqlB2Repository
 		return new MySqlAccountDocument(accountId, docKey, formatVersion, bodyJson, currentRevision + 1, DateTime.UtcNow);
 	}
 
+	// Write-through helpers. These lock the document row inside the caller's
+	// UoW and always overwrite, so a debounced view write never races itself.
+	public static async Task UpsertCharacterDocumentForcedAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, string docKey, int formatVersion,
+		string bodyJson, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		docKey = MySqlStorageValidation.AsciiToken(docKey, nameof(docKey), 64);
+		ValidateDocument(formatVersion, bodyJson);
+		ulong current = await LockDocumentRevisionAsync(unitOfWork, "s9_character_documents", "character_id",
+			characterId, docKey, cancellationToken).ConfigureAwait(false);
+		await UpsertDocumentAsync(unitOfWork, "s9_character_documents", "character_id", characterId, docKey,
+			formatVersion, bodyJson, current, cancellationToken).ConfigureAwait(false);
+	}
+
+	public static async Task UpsertAccountDocumentForcedAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, string docKey, int formatVersion, string bodyJson,
+		CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		docKey = MySqlStorageValidation.AsciiToken(docKey, nameof(docKey), 64);
+		ValidateDocument(formatVersion, bodyJson);
+		ulong current = await LockDocumentRevisionAsync(unitOfWork, "s9_account_documents", "account_id",
+			accountId, docKey, cancellationToken).ConfigureAwait(false);
+		await UpsertAccountDocumentAsync(unitOfWork, accountId, docKey, formatVersion, bodyJson, current,
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	public static async Task DeleteCharacterDocumentAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, string docKey, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		docKey = MySqlStorageValidation.AsciiToken(docKey, nameof(docKey), 64);
+		await unitOfWork.ExecuteAsync(
+			"DELETE FROM `s9_character_documents` WHERE `character_id` = @owner AND `doc_key` = @key", parameters =>
+			{
+				parameters.AddWithValue("@owner", characterId);
+				parameters.AddWithValue("@key", docKey);
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Exit reconcile: the legacy view can raise the level above the derived
+	// one (dungeon clear rewards). Never downgrades.
+	public static async Task<int> LockCharacterLevelAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken = default)
+	{
+		using MySqlCommand command = unitOfWork.CreateCommand(
+			"SELECT `level` FROM `s9_characters` WHERE `character_id` = @character FOR UPDATE");
+		command.Parameters.AddWithValue("@character", characterId);
+		object? value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+		if (value == null || value == DBNull.Value)
+			throw Error("character_not_found", "Character does not exist.");
+		return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+	}
+
+	public static async Task SetCharacterLevelAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, int level, CancellationToken cancellationToken = default)
+	{
+		if (level is < 1 or > MaxLevel)
+			throw Error("level_invalid", "Character level is outside 1-100.");
+		await LockAccountRowAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterRowAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false);
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_characters` SET `level` = @level, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `character_id` = @character AND `account_id` = @account",
+			parameters =>
+			{
+				parameters.AddWithValue("@level", level);
+				parameters.AddWithValue("@character", characterId);
+				parameters.AddWithValue("@account", MySqlIdentityRules.AccountId(accountId));
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Session reconcile lock helpers. Each is idempotent: MySQL row locks are
+	// re-entrant inside one transaction, so domain calls that also lock the
+	// same rows stay safe.
+	public static async Task LockAccountRowAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, CancellationToken cancellationToken = default)
+	{
+		using MySqlCommand command = unitOfWork.CreateCommand(
+			"SELECT `account_id` FROM `s9_accounts` WHERE `account_id` = @account FOR UPDATE");
+		command.Parameters.AddWithValue("@account", MySqlIdentityRules.AccountId(accountId));
+		object? status = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+		if (status == null || status == DBNull.Value)
+			throw Error("account_not_found", "Account does not exist.");
+	}
+
+	public static async Task LockCharacterRowAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken = default)
+	{
+		using MySqlCommand command = unitOfWork.CreateCommand(
+			"SELECT `character_id` FROM `s9_characters` WHERE `character_id` = @character FOR UPDATE");
+		command.Parameters.AddWithValue("@character", characterId);
+		object? value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+		if (value == null || value == DBNull.Value)
+			throw Error("character_not_found", "Character does not exist.");
+	}
+
+	public static async Task<ulong> LockCharacterDocumentRevisionAsync(
+		MySqlUnitOfWork unitOfWork, int characterId, string docKey, CancellationToken cancellationToken = default)
+		=> await LockDocumentRevisionAsync(unitOfWork, "s9_character_documents", "character_id", characterId,
+			docKey, cancellationToken).ConfigureAwait(false);
+
 	private static async Task InsertQuestsAsync(
 		MySqlUnitOfWork unitOfWork, int characterId, string state, IReadOnlyList<int> ids,
 		CancellationToken cancellationToken)
@@ -730,7 +836,7 @@ internal static class MySqlB2Repository
 		return MapCharacter(reader);
 	}
 
-	private static async Task<MySqlCharacterGrowth> LockGrowthAsync(
+	internal static async Task<MySqlCharacterGrowth> LockGrowthAsync(
 		MySqlUnitOfWork unitOfWork, int characterId, CancellationToken cancellationToken)
 	{
 		using MySqlCommand command = unitOfWork.CreateCommand(
