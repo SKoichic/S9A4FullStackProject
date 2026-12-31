@@ -84,12 +84,12 @@
 - 只有当某域的**存储 owner 已完全在 MySQL**、协议/计算路径不再通过 `FileDb` 视图读写该域数据后，才把该域的 `CharStore*.cs` 片段（或整文件）以 `.cs.txt` 移入 `Persistence/CharStoreArchive/`，并在该目录 `README.md` 追加一行：文件名、移出原因、原调用方改用的 MySQL 命令。
 - 归档文件不参与编译，不允许生产代码引用；归档前须确认 `grep _store.<域方法>` 与 `CharStore.<域方法>` 无活动调用方。
 - 已归档：2026-12-31 `CharStore.DailyFatigue.cs` → `CharStoreArchive/CharStore.DailyFatigue.cs.txt`（纯规则改由 `FatigueRules` 提供，疲劳存储由 MySQL B6 承担）。
-- 下一个满足归档条件的候选是 `CharStore.AccountCargo.cs` / `CharStore.AccountCargoItems.cs`（需先把金库开启/扩容、存取金币与物品的协议路径改为 `MySqlB3Repository` 直写，并迁完 `AccountCargoSnapshot` 的视图读取方）。
+- ~~`CharStore.AccountCargo.cs` / `CharStore.AccountCargoItems.cs`~~（均已归档，见第十三、十四批）。
 
 ## 4. 后续批次顺序（建议）
 
 1. ~~B6 疲劳/决斗/教程标志直写~~（二批已完成）；~~DungeonCounts 计数器映射接入 + 归档 DailyFatigue~~（三批已完成）；剩余奖励回执 `GrantRewardAsync` 待接。
-2. **B3 直写（下一批）**：背包/装备交互与金库操作改走 `MySqlB3Repository`；随后归档 `CharStore.AccountCargo*.cs`。
+2. ~~**B3 直写**：背包/装备交互与金库操作改走 `MySqlB3Repository`；随后归档 `CharStore.AccountCargo*.cs`~~（已完成，见第九–十四批）。
 3. B4 邮箱：`AuctionHouse.cs` 邮件路径改 `MySqlMailRepository`，`AuctionState` 邮件字段退场。
 4. B5 社交/公会/婚姻：视图种子缺位，优先级高于单纯性能类改造；接 `MySqlB5Repository`。
 5. B6 账号级字典（战令/赛季/契约/PC房/红宝箱/收藏箱）建表或受限文档并接入选角种子。
@@ -122,3 +122,15 @@
 - 全量死亡扫描：对 192 个 `CharStore*.cs` 分部做成员级外部引用扫描（语料索引法），候选 33 个交由编译器裁决——最终确认 4 个完全死亡文件归档：`CharStore.PlayerTrade.cs`（4 成员）、`CharStore.QuestEssence.cs`（2）、`CharStore.RaidEntry.cs`（1）、`CharStore.SpecialRewards.cs`（9）；其余 29 个候选均被编译器证实仍有活引用（含嵌套类型 `TitleBookEntry`、`TutorialBagSlotLocked` 被 `StorageTutorialRewards.cs` 使用等），全部保留。`legacy-postgres-baseline.json` 同步移除 3 个归档源条目。
 - 归档目录现含：LegacyPostgresInitialization、DailyFatigue、AccountCargo、PlayerTrade、QuestEssence、RaidEntry、SpecialRewards 共 7 个 `.cs.txt`；规则与去向见 `CharStoreArchive/README.md`。
 - 验证：Release 全量重建 0 警告 0 错误；隔离 MySQL 套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过；`audit_persistence.py`（含新基线）与 `audit_opcodes.py` MISSING 0 通过。
+
+### 第十四批（2026-12-31）：CharStore.AccountCargoItems 拆分归档——金库物品/属性与流转的成员安置
+
+- 前置达成：`AccountCargoVirtual`/`FinishCargoMove` 的全部外部调用方（GmPanelStorage、RaidSongs、AttendanceStone、Epic、NativeConversionCN、PoemtryCompat2）已在前几批切换为 `LoadAccountCargoSnapshotAsync` 类型化读取（MySQL 会话传快照，legacy 分支保留 `?? AccountCargoSnapshot` 兜底），本批复核调用链无遗漏。
+- `CharStore.AccountCargoItems.cs` 按成员归宿拆分归档：
+  - `AccountCargoPolicy`（`Allows`/`Tradable`/`SelfTest`，物品绑定纯策略）→ 新文件 `Persistence/AccountCargoPolicy.cs`；
+  - Packets 成员（`AccountCargoItems13` C13 金库物品包、`ExpiryProjection`、`ApplyCraftAttributes`）→ 新文件 `Network/Packets.AccountCargo.cs`；
+  - GameServer 处理器（C19 `HandleAccountCargoMoveAsync`、C307/C308 `HandleAccountCargoGoldAsync`）→ 并入 `Game/Systems/GameServer.AccountCargo.cs`（与 C305/C306/C64 同居一处）；
+  - CharStore 成员（`AccountCargoSnapshot`/`AccountCargoVirtual`/`MoveAccountCargo`/`PlanAccountCargoMove`/`PlanAccountCargoGold`/`MoveAccountCargoGold`/`FinishAccountCargoPlan`/`CommitAccountCargoItems`/`CommitAccountCargoSnapshot`/`ReplaceCargoAttributes`/`CargoAttributes`/`CargoAttrKey`）→ 并入 `Persistence/CharStore.AccountCargoView.cs`（与第十三批迁入的金库容量/创建成员同处）。
+  - 原文件归档为 `CharStoreArchive/CharStore.AccountCargoItems.cs.txt`；`legacy-postgres-baseline.json` 移除该条目、`AccountCargoView` 的 Npgsql 遗留行数更新为 17（原 7 + 并入 10）。
+- `build_t0_catalog.py`：`hints` 增加 `AccountCargoView→AccountCargoItems`（保持动态键 B3/s9_account_cargo 归属），`DYNAMIC_KEY_OVERRIDES` 的 `personal_cargo_items` 键改挂 `CharStore.AccountCargoView.cs`；T0 目录全量重建（typed=486、dynamic=160 不变，金库键改记 AccountCargoView 行号）。
+- 验证：Release 全量重建 0 警告 0 错误（两次）；`build_t0_catalog.py --check`、`mysql-b0-catalog-check` 通过；`audit_persistence.py` 与 `audit_opcodes.py` MISSING 0 通过；隔离 MySQL 套件结果见本批执行记录。

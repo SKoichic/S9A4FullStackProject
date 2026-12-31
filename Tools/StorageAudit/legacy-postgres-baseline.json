@@ -68,12 +68,6 @@
       "target": "B7/T4 只读 PVF 模块缓存元数据与租约；外部 PVF 仍是只读输入，不迁玩家存档。",
       "lines": 23
     },
-    "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs": {
-      "classification": "legacy-pg",
-      "owner": "CharStore.AccountCargoItems",
-      "target": "B3 账号金库物品/属性与流转；替换 settings JSON 行。",
-      "lines": 11
-    },
     "Server/DNFServer/Persistence/CharStore.BattlePass.cs": {
       "classification": "legacy-pg",
       "owner": "CharStore.BattlePass",
@@ -191,8 +185,8 @@
     "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs": {
       "classification": "legacy-pg",
       "owner": "CharStore.AccountCargoView",
-      "target": "B3 账号金库视图镜像；直写命令成功后同步视图缓存，PostgresUp 分支为遗留保留、待随 CharStore 退场一并移除。",
-      "lines": 7
+      "target": "B3 账号金库视图镜像与物品流转规划；直写命令成功后同步视图缓存，PostgresUp 分支为遗留保留、待随 CharStore 退场一并移除。",
+      "lines": 17
     }
   }
 }

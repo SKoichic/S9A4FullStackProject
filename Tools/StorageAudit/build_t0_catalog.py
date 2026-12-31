@@ -48,7 +48,7 @@ REFERENCE_MAP = [
 # character StateJson).  These overrides keep that cross-owner access from
 # assigning the wrong logical domain to an observed key.
 DYNAMIC_KEY_OVERRIDES = {
-    ("CharStore.AccountCargoItems.cs", "personal_cargo_items"): (
+    ("CharStore.AccountCargoView.cs", "personal_cargo_items"): (
         "s9_character_domain", "B3",
     ),
     ("CharStore.GuildClient.cs", "guild_power_war"): (
@@ -330,7 +330,7 @@ def make_dynamic(counter, roots_by_name, files):
             root_candidates = [("StateJson", "s9_character_domain")]
         source_roots = sorted(set(r for r, _ in root_candidates))
         hints = {
-            "AccountCargo": "AccountCargoItems", "SkinStorage": "AccountSkinStorage",
+            "AccountCargo": "AccountCargoItems", "AccountCargoView": "AccountCargoItems", "SkinStorage": "AccountSkinStorage",
             "GuildClient": "GuildRegistry", "GuildExtras": "GuildRegistry",
             "Guild": "GuildRegistry", "Season": "Seasons", "Social": "SocialAccounts",
         }

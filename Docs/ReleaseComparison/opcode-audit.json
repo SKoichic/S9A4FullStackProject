@@ -254,6 +254,7 @@
   "BlackCrowRescue.cs",
   "BossDropCatalog.cs",
   "CharStore.AccountCargo.cs",
+  "CharStore.AccountCargoItems.cs",
   "CharStore.AccountCera.cs",
   "CharStore.AuctionWallet.cs",
   "CharStore.AvatarVoucher.cs",
@@ -343,7 +344,7 @@
   "TownRobotSettings.cs",
   "WatcherBoxCatalog.cs"
  ],
- "B_only_cs_files_count": 739,
+ "B_only_cs_files_count": 741,
  "A_only_resources": [
   "v34-stackable-tabs.json"
  ]

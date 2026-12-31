@@ -5841,14 +5841,18 @@
   ],
   "dynamicKeys": [
     {
-      "id": "T0.D.CharStore.AccountCargoItems.cs.Attributes",
+      "id": "T0.D.CharStore.AccountCargoView.cs.Attributes",
       "key": "Attributes",
-      "owner": "AccountCargoItems（动态 StateJson/集合键）",
+      "owner": "AccountCargoView（动态 StateJson/集合键）",
       "batch": "B3",
-      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs",
+      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs",
       "occurrences": [
         {
-          "line": 105,
+          "line": 559,
+          "count": 1
+        },
+        {
+          "line": 584,
           "count": 1
         }
       ],
@@ -5868,22 +5872,18 @@
       "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
     },
     {
-      "id": "T0.D.CharStore.AccountCargoItems.cs.Gold",
+      "id": "T0.D.CharStore.AccountCargoView.cs.Gold",
       "key": "Gold",
-      "owner": "AccountCargoItems（动态 StateJson/集合键）",
+      "owner": "AccountCargoView（动态 StateJson/集合键）",
       "batch": "B3",
-      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs",
+      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs",
       "occurrences": [
         {
-          "line": 55,
+          "line": 518,
           "count": 1
         },
         {
-          "line": 98,
-          "count": 1
-        },
-        {
-          "line": 182,
+          "line": 577,
           "count": 1
         }
       ],
@@ -5903,22 +5903,26 @@
       "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
     },
     {
-      "id": "T0.D.CharStore.AccountCargoItems.cs.Items",
+      "id": "T0.D.CharStore.AccountCargoView.cs.Items",
       "key": "Items",
-      "owner": "AccountCargoItems（动态 StateJson/集合键）",
+      "owner": "AccountCargoView（动态 StateJson/集合键）",
       "batch": "B3",
-      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs",
+      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs",
       "occurrences": [
         {
-          "line": 55,
+          "line": 518,
           "count": 1
         },
         {
-          "line": 74,
+          "line": 537,
           "count": 1
         },
         {
-          "line": 102,
+          "line": 556,
+          "count": 1
+        },
+        {
+          "line": 581,
           "count": 1
         }
       ],
@@ -5938,22 +5942,30 @@
       "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
     },
     {
-      "id": "T0.D.CharStore.AccountCargoItems.cs.personal_cargo_items",
+      "id": "T0.D.CharStore.AccountCargoView.cs.personal_cargo_items",
       "key": "personal_cargo_items",
-      "owner": "AccountCargoItems（动态 StateJson/集合键）",
+      "owner": "AccountCargoView（动态 StateJson/集合键）",
       "batch": "B3",
-      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs",
+      "sourceFile": "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs",
       "occurrences": [
         {
-          "line": 74,
+          "line": 537,
           "count": 1
         },
         {
-          "line": 102,
+          "line": 556,
           "count": 1
         },
         {
-          "line": 106,
+          "line": 560,
+          "count": 2
+        },
+        {
+          "line": 581,
+          "count": 1
+        },
+        {
+          "line": 585,
           "count": 2
         }
       ],
@@ -6497,29 +6509,6 @@
       ],
       "targetTable": "s9_character_domain",
       "targetField": "watched_cutscenes__62b75ee6",
-      "mappingClass": "dynamic-key-target-column",
-      "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
-    },
-    {
-      "id": "T0.D.CharStore.DailyFatigue.cs.fatigue",
-      "key": "fatigue",
-      "owner": "DailyFatigue（动态 StateJson/集合键）",
-      "batch": "B3–B6",
-      "sourceFile": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.DailyFatigue.cs.txt",
-      "occurrences": [
-        {
-          "line": 33,
-          "count": 1
-        }
-      ],
-      "sourceRoots": [
-        "Characters"
-      ],
-      "targetTables": [
-        "s9_character_domain"
-      ],
-      "targetTable": "s9_character_domain",
-      "targetField": "fatigue__4feba2dd",
       "mappingClass": "dynamic-key-target-column",
       "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
     },
@@ -8221,6 +8210,44 @@
       "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
     },
     {
+      "id": "T0.D.CharStore.MySqlSessionView.cs.level",
+      "key": "level",
+      "owner": "MySqlSessionView（动态 StateJson/集合键）",
+      "batch": "B3–B6",
+      "sourceFile": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
+      "occurrences": [
+        {
+          "line": 198,
+          "count": 1
+        }
+      ],
+      "sourceRoots": [
+        "AccountCargoCapacity",
+        "AccountCargoItems",
+        "AccountCera",
+        "AccountCubes",
+        "AccountTutorialFlags",
+        "AdventureAccounts",
+        "AdventureLedgers",
+        "Characters"
+      ],
+      "targetTables": [
+        "s9_account_cargo",
+        "s9_account_cubes",
+        "s9_adventure_accounts",
+        "s9_adventure_ledgers",
+        "s9_cargo_capacity",
+        "s9_character_domain",
+        "s9_characters",
+        "s9_tutorial_flags",
+        "s9_wallets"
+      ],
+      "targetTable": "s9_character_domain",
+      "targetField": "level__ad60c535",
+      "mappingClass": "dynamic-key-target-column",
+      "reference": "Keys/values observed in legacy behavior; reference does not reuse its snapshot_json."
+    },
+    {
       "id": "T0.D.CharStore.MythOptions.cs.Attributes",
       "key": "Attributes",
       "owner": "MythOptions（动态 StateJson/集合键）",
@@ -9112,11 +9139,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.Wisdom.cs",
       "occurrences": [
         {
-          "line": 6,
+          "line": 7,
           "count": 1
         },
         {
-          "line": 11,
+          "line": 12,
           "count": 1
         }
       ],
@@ -9235,7 +9262,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2709,
+          "line": 2729,
           "count": 1
         }
       ],
@@ -9273,7 +9300,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2256,
+          "line": 2276,
           "count": 1
         }
       ],
@@ -9311,7 +9338,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1435,
+          "line": 1455,
           "count": 1
         }
       ],
@@ -9349,7 +9376,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2606,
+          "line": 2626,
           "count": 1
         }
       ],
@@ -9387,7 +9414,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2885,
+          "line": 2905,
           "count": 1
         }
       ],
@@ -9425,7 +9452,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2566,
+          "line": 2586,
           "count": 1
         }
       ],
@@ -9463,11 +9490,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1672,
+          "line": 1692,
           "count": 1
         },
         {
-          "line": 1773,
+          "line": 1793,
           "count": 1
         }
       ],
@@ -9505,11 +9532,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1023,
+          "line": 1043,
           "count": 1
         },
         {
-          "line": 1090,
+          "line": 1110,
           "count": 1
         }
       ],
@@ -9547,7 +9574,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1819,
+          "line": 1839,
           "count": 1
         }
       ],
@@ -9585,11 +9612,11 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1376,
+          "line": 1396,
           "count": 1
         },
         {
-          "line": 3394,
+          "line": 3414,
           "count": 1
         }
       ],
@@ -9627,7 +9654,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2551,
+          "line": 2571,
           "count": 1
         }
       ],
@@ -9665,7 +9692,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 3411,
+          "line": 3431,
           "count": 1
         }
       ],
@@ -9703,7 +9730,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 3425,
+          "line": 3445,
           "count": 1
         }
       ],
@@ -9741,7 +9768,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1402,
+          "line": 1422,
           "count": 1
         }
       ],
@@ -9779,7 +9806,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2552,
+          "line": 2572,
           "count": 1
         }
       ],
@@ -9817,7 +9844,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1472,
+          "line": 1492,
           "count": 1
         }
       ],
@@ -9855,7 +9882,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2429,
+          "line": 2449,
           "count": 1
         }
       ],
@@ -9893,7 +9920,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 856,
+          "line": 875,
           "count": 1
         }
       ],
@@ -9931,15 +9958,15 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 855,
+          "line": 874,
           "count": 1
         },
         {
-          "line": 2553,
+          "line": 2573,
           "count": 1
         },
         {
-          "line": 3393,
+          "line": 3413,
           "count": 1
         }
       ],
@@ -9977,7 +10004,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2476,
+          "line": 2496,
           "count": 1
         }
       ],
@@ -10015,7 +10042,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2899,
+          "line": 2919,
           "count": 1
         }
       ],
@@ -10053,7 +10080,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 1600,
+          "line": 1620,
           "count": 1
         }
       ],
@@ -10091,7 +10118,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.cs",
       "occurrences": [
         {
-          "line": 2365,
+          "line": 2385,
           "count": 1
         }
       ],
@@ -10158,16 +10185,12 @@
         "sha256": "293dcec759733dd2a30580bd28c64abd592c8c9f634f475222b13b621ad70e9e"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.AccountCargo.cs.txt",
-        "sha256": "7b731f9df2fda22a48d420b1d325fd453c7a507528bdd7f458b71236832a44e3"
-      },
-      {
-        "path": "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs",
-        "sha256": "1f28190c0b362e414619b38b5acfc79be2df3f7da29567cc7c19c7f88f54e807"
+        "path": "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs",
+        "sha256": "1c622fed9bcd37819a55cc9efd22e769bb0334d5fac04c6b7f75905821492f4e"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.AccountCubes.cs",
-        "sha256": "ab550240ac11a2566e15506538b70210ea2a7994bb2386a26095cddbc24f3f20"
+        "sha256": "479eafe168f6e9fbce12c3ca58d65afb110c8468292bd15605dc45224986c578"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Adjustments.cs",
@@ -10175,7 +10198,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Adventure.cs",
-        "sha256": "06119013bd2d9a5729a35dd94470a532eb18268799bd48c065ebf6f17ea7b828"
+        "sha256": "c7dffc56ee3e0f95a65020c2cfc0c4770872aae39c85f4d88db05adaf1214290"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.AdventureShop.cs",
@@ -10255,7 +10278,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.BagReceipts.cs",
-        "sha256": "ff9d378301177eac183a321b13f0f92611b5607000f99b433415ca8729e3c676"
+        "sha256": "155a0e2c5dbadeb6385374909e406204dbb6a6851591d6fbc35ef7fd30642c68"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Bastet.cs",
@@ -10347,15 +10370,15 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.cs",
-        "sha256": "3b58e50038fe36372d9f29893300fd69c7bf8ae0a1b73d8a3830878b28de0328"
+        "sha256": "ea7c69decff4336628655081c8349d8a8c1a278df37e405a9894272171753822"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Cutscenes.cs",
-        "sha256": "d4d59cfac8d191d35a36a7329e3f826eed8b67c9e2f428f354670cd3ecb029de"
+        "sha256": "5a1bcf2d74fddaaaa5213fe9499d9824b9e71c738b53c9b4eba14ec594dc4eaf"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.DailyFatigue.cs.txt",
-        "sha256": "f1a40c7891f2e844a881f4490f7d96b339c0959c7ed8ac6a71c03f88f57caa37"
+        "path": "Server/DNFServer/Persistence/CharStore.DailyFatigueCommit.cs",
+        "sha256": "b755aa0a78a190e1fd8ff5ab0ad67c9d1c8bcca65088730c84056c6e3bc8512f"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DanjinSale.cs",
@@ -10379,7 +10402,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DevilService.cs",
-        "sha256": "66cb728245113e319bbf3d784592b035ca52de8ae7b03546de8140ac5de6d4d7"
+        "sha256": "5777c1eabedbb75edb91ef45f25f9b325962a9e7d7ce61b08aede0f46b31d32b"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Disassembly.cs",
@@ -10395,7 +10418,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DungeonCounts.cs",
-        "sha256": "c74f9f108ed202e9bf1d33d82dbe5a5a0bf93f4c29c554227e9f7b5cce545779"
+        "sha256": "02ad64e8af9e966bfcb69c4c6a2c8b8dea4990676a819340a525ebf13a7d70bc"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DungeonEntry.cs",
@@ -10459,7 +10482,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Gifts.cs",
-        "sha256": "2148c98b97e68d6ea3165f36c952096d9bd2ef395de670d1a2b1d98d98223229"
+        "sha256": "ae8194155525c640f6eccf023b31030f9f4c92ac9af799e8077fb3cb2e5e9a16"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.GmDirect.cs",
@@ -10483,11 +10506,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.GmPanelStorage.cs",
-        "sha256": "9ad0c243ac3a56f55ba8ea2c087074a71cffd810b16bf73e14bae1165533a7ef"
+        "sha256": "c919d7f9b8edbc4f93e05541d76ac6031ec4350afc82802945ba6143fa8b2fe5"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.GmTools.cs",
-        "sha256": "78693dd07ac9590f31ed75795835901615fe7e3c3087d1736a3a2ff8121c8bac"
+        "sha256": "81a43dacc8a3d22635fabcfe36fa6f74f9a6c9ab7a4952c1af3ab7ce32a82692"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.GoldContracts.cs",
@@ -10515,7 +10538,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.GrowthGifts.cs",
-        "sha256": "cec4428ece1567334f9e2e14e3180db5ed3811d1049129eb4589aa8b550a444a"
+        "sha256": "14ebed0e364c1bac56c66dc7a03d5228c0655ba6c78bebe28057cdffe613d289"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Guidance.cs",
@@ -10543,11 +10566,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Hope.cs",
-        "sha256": "8e13c818aaf97078d74593baf20285ddeb5ec1ce75fe0e419debd0c4ed4acbd4"
+        "sha256": "0a45a53a75e8fbe667d741f7ca21235320be2b00e0499035d73afd019b1b4961"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Hope.PoemtryCompat.cs",
-        "sha256": "de4c7253db4cd4551ea90c226bc90dc7735045bad2c6816f114afdad733a5cfa"
+        "sha256": "1424ee35a964ae573c8c02efecfc03435c0ef858315536d108403851c8247470"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.HopeGroup.cs",
@@ -10603,7 +10626,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.LevelAcceleration.cs",
-        "sha256": "5fcfb45d5598d9d06ee0718a740cc2f0514204892529242cab6195f45677a413"
+        "sha256": "f00eaba17dc8ab962aa8200689c6417d8a63e9539761b95dfdab994bb1a2e7c6"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.LightUpgrade.cs",
@@ -10647,7 +10670,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MiangEntry.cs",
-        "sha256": "81d7fc226c12a786a42085447970bc10116698e4e522e2cc9788020fb6ceab5e"
+        "sha256": "368955fc1288404c880a8e0b0bdde59f879143540d7b641f50cbe68e86621d22"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MiangFragments.cs",
@@ -10667,11 +10690,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
-        "sha256": "bb331c9e3ecde75da53ef41c8e1eead4e9843d0066b5c6af79215bbda86621de"
+        "sha256": "71c2dc1499e7c8d804bb7a6e24ad51f07ee4900ce90166a5096f415bb2fd3648"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlTutorialRewards.cs",
-        "sha256": "b81622983f78433e9bacf11b20fb778c8ef4042c7e73b375ff4ba5675b3d066a"
+        "sha256": "b7b02096d0b2e32d1d45b28e45ad08b548dd9b0a8db9b3c627ddeb2192bf0ca1"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MythOptions.cs",
@@ -10695,11 +10718,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.PcRoom.cs",
-        "sha256": "8bc970385caf803c7c7bde64a9a0c96f88a40ce9ff483073a8e89043d684bfea"
+        "sha256": "11949e426fd069f476ac8b3da4510cb4adcb2a5846bca8a85db7e727c7e01a25"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.PersonalCargo.cs",
-        "sha256": "58da331c368095add1f634f6fae5a7c29850dbfed0f350ed3071650d038d9eb0"
+        "sha256": "8a97907e3a61ded761ad16ed8150eb3b7c4508c2f89f4abe2caee37d518d9f69"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.PetGrowth.cs",
@@ -10708,10 +10731,6 @@
       {
         "path": "Server/DNFServer/Persistence/CharStore.PetMail.cs",
         "sha256": "e49d07d44ce2e624b227a76a385f182c234a9d92ac73f9d01e8057064af35ea6"
-      },
-      {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.PlayerTrade.cs.txt",
-        "sha256": "437348791bec67e7b206fea72fb3cc18d7c510d4af81e59fc1abd36a2089eae0"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.PoemtryCompat.cs",
@@ -10735,11 +10754,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.QuestCompletion.cs",
-        "sha256": "fe12ba04366369f06207e53fe457dc907862158de4471b31c7c0bd33513bb8cb"
-      },
-      {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.QuestEssence.cs.txt",
-        "sha256": "ead6fa5b2414ffb05e4b1db7fe32aa18f9ece5a20976b06e5dca3b51cb8eecb4"
+        "sha256": "bf297214e434b65416eb38b96d81140f4d4409e550818c34793e460de863e431"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.QuestHunt.cs",
@@ -10752,10 +10767,6 @@
       {
         "path": "Server/DNFServer/Persistence/CharStore.RaidEntry.Compat.cs",
         "sha256": "a00047f212b3cb28b631bda405a381e65d95bc5c31a8abc940059e7d89b6901e"
-      },
-      {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.RaidEntry.cs.txt",
-        "sha256": "4c7641503e49c12ea033f3e2ec9502ea33b96ad1d9ba5c0f69a642d4be8ff463"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.RaidMaterials.cs",
@@ -10799,7 +10810,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Season.cs",
-        "sha256": "93d82bd7f94b5bf21d079008579d2af3f17edddcbf5d27e3760ccfeb65b8524b"
+        "sha256": "1d87d0a91fb6b5167497e5c697765ef0562ccec483c6266925ca64a5d6e5f83c"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Sewing.cs",
@@ -10855,15 +10866,11 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.SpecialEntry.cs",
-        "sha256": "d7ab592568d63d86e44cb86f30ade1426fd3dce629ced994e0ede680e69b26a8"
-      },
-      {
-        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.SpecialRewards.cs.txt",
-        "sha256": "3681e7f9ef704e5188df36ad37569160c3ac29275b0fb0eae09aa353bfad9dd7"
+        "sha256": "d7c7486e63d2d2b69f8da96fb02be11a805bf7cf2b22bb9c37af1ef81c2b7a17"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.SpecialTickets.cs",
-        "sha256": "00803c26fe51e5ef013eb8eb8bd7774a152d9d4576d3844b8288ab81d4d53757"
+        "sha256": "69f042554d04c92569adf6b6ecab77e30a1fe8762e4f6c6f48ee58acd99c6526"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.SpiritStones.cs",
@@ -10915,7 +10922,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Wisdom.cs",
-        "sha256": "5c28086759ed2d312a7e4ef0c1491d16907c8550194a90a7eb573d245c5022d9"
+        "sha256": "3d4dde1506d3775b119114457b2b3aab022b823b73e74128f740faf6dc7919bc"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.WisdomBuff.cs",
