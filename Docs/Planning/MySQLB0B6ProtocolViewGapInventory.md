@@ -115,3 +115,10 @@
   - GmPanel：`Panel` / `PanelVaultStamp` / `PanelInventory` / `PanelInventoryWrite` 增加 `cargoSnapshot` 参数，`GmPanelAsync` 在 MySQL 视图激活时预读后传入。
 - 至此除 `CharStore.AccountCargo*.cs` 内部与兜底回退外，不再有外部读取方直接读 `AccountCargoSnapshot`；下一步即可归档 `CharStore.AccountCargo.cs` 并逐步收拢 `AccountCargoItems.cs`。
 - 验证：隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8；门禁通过；Release 0 警告 0 错误；FreshRoot 部署 dist。
+
+### 第十三批（2026-12-31）：CharStore 归档收尾——账号金库文件入档 + 全量死亡扫描
+
+- `CharStore.AccountCargo.cs` 归档：存活成员（`AccountCargoCapacity`/`AccountCargoBody`/`CreateAccountCargo`/`UpgradeAccountCargo`/`BuyAccountCargo`/`AccountCargoSales`/`EnqueueAccountCargoDocument`/`ChangeAccountCargo`）原样迁到新文件 `Persistence/CharStore.AccountCargoView.cs`（MySQL 会话下仅作直写命令成功后的视图缓存同步，提交钩子幂等；local-file 不变）；审计基线按 7 行 Npgsql 遗留分支注册该新源。
+- 全量死亡扫描：对 192 个 `CharStore*.cs` 分部做成员级外部引用扫描（语料索引法），候选 33 个交由编译器裁决——最终确认 4 个完全死亡文件归档：`CharStore.PlayerTrade.cs`（4 成员）、`CharStore.QuestEssence.cs`（2）、`CharStore.RaidEntry.cs`（1）、`CharStore.SpecialRewards.cs`（9）；其余 29 个候选均被编译器证实仍有活引用（含嵌套类型 `TitleBookEntry`、`TutorialBagSlotLocked` 被 `StorageTutorialRewards.cs` 使用等），全部保留。`legacy-postgres-baseline.json` 同步移除 3 个归档源条目。
+- 归档目录现含：LegacyPostgresInitialization、DailyFatigue、AccountCargo、PlayerTrade、QuestEssence、RaidEntry、SpecialRewards 共 7 个 `.cs.txt`；规则与去向见 `CharStoreArchive/README.md`。
+- 验证：Release 全量重建 0 警告 0 错误；隔离 MySQL 套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过；`audit_persistence.py`（含新基线）与 `audit_opcodes.py` MISSING 0 通过。

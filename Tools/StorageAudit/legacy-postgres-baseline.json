@@ -68,12 +68,6 @@
       "target": "B7/T4 只读 PVF 模块缓存元数据与租约；外部 PVF 仍是只读输入，不迁玩家存档。",
       "lines": 23
     },
-    "Server/DNFServer/Persistence/CharStore.AccountCargo.cs": {
-      "classification": "legacy-pg",
-      "owner": "CharStore.AccountCargo",
-      "target": "B3 账号金库容量/物品；拆结构并走统一 UoW。",
-      "lines": 7
-    },
     "Server/DNFServer/Persistence/CharStore.AccountCargoItems.cs": {
       "classification": "legacy-pg",
       "owner": "CharStore.AccountCargoItems",
@@ -158,12 +152,6 @@
       "target": "B6 PC 房每日领取/回执，账号+自然日唯一键。",
       "lines": 8
     },
-    "Server/DNFServer/Persistence/CharStore.PlayerTrade.cs": {
-      "classification": "legacy-pg",
-      "owner": "CharStore.PlayerTrade",
-      "target": "B4 玩家交易状态与托管，物品/金币同事务，保留旧行迁移与回滚。",
-      "lines": 4
-    },
     "Server/DNFServer/Persistence/CharStore.RosterExpansion.cs": {
       "classification": "legacy-pg",
       "owner": "CharStore.RosterExpansion",
@@ -188,12 +176,6 @@
       "target": "B6 特殊入场状态与次数；兼容旧 PG 行并迁 MySQL。",
       "lines": 3
     },
-    "Server/DNFServer/Persistence/CharStore.SpecialRewards.cs": {
-      "classification": "legacy-pg",
-      "owner": "CharStore.SpecialRewards",
-      "target": "B6 特殊奖励进度/领取，物品进入 B3 钱包/库存同事务。",
-      "lines": 8
-    },
     "Server/DNFServer/Persistence/CharStore.cs": {
       "classification": "legacy-pg+embedded-test",
       "owner": "CharStore 核心",
@@ -205,6 +187,12 @@
       "owner": "Guilds",
       "target": "B5 公会主路径与旧 Book；迁入 B5 表并移除整份 store 落盘。",
       "lines": 8
+    },
+    "Server/DNFServer/Persistence/CharStore.AccountCargoView.cs": {
+      "classification": "legacy-pg",
+      "owner": "CharStore.AccountCargoView",
+      "target": "B3 账号金库视图镜像；直写命令成功后同步视图缓存，PostgresUp 分支为遗留保留、待随 CharStore 退场一并移除。",
+      "lines": 7
     }
   }
 }

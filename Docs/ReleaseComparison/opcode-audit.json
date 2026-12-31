@@ -253,6 +253,7 @@
   "BattlePassCatalog.Pvf.cs",
   "BlackCrowRescue.cs",
   "BossDropCatalog.cs",
+  "CharStore.AccountCargo.cs",
   "CharStore.AccountCera.cs",
   "CharStore.AuctionWallet.cs",
   "CharStore.AvatarVoucher.cs",
@@ -269,9 +270,13 @@
   "CharStore.MileageMail.cs",
   "CharStore.Outfit.cs",
   "CharStore.PassCommunity.cs",
+  "CharStore.PlayerTrade.cs",
+  "CharStore.QuestEssence.cs",
+  "CharStore.RaidEntry.cs",
   "CharStore.RaidRecovery.cs",
   "CharStore.RosterLayout.cs",
   "CharStore.ShopPacking.cs",
+  "CharStore.SpecialRewards.cs",
   "CompletionTicketCatalog.AnyQuest.cs",
   "CompletionTicketCatalog.cs",
   "DestructionFragments.cs",
@@ -338,7 +343,7 @@
   "TownRobotSettings.cs",
   "WatcherBoxCatalog.cs"
  ],
- "B_only_cs_files_count": 737,
+ "B_only_cs_files_count": 739,
  "A_only_resources": [
   "v34-stackable-tabs.json"
  ]

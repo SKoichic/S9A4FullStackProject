@@ -6505,7 +6505,7 @@
       "key": "fatigue",
       "owner": "DailyFatigue（动态 StateJson/集合键）",
       "batch": "B3–B6",
-      "sourceFile": "Server/DNFServer/Persistence/CharStore.DailyFatigue.cs",
+      "sourceFile": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.DailyFatigue.cs.txt",
       "occurrences": [
         {
           "line": 33,
@@ -10158,7 +10158,7 @@
         "sha256": "293dcec759733dd2a30580bd28c64abd592c8c9f634f475222b13b621ad70e9e"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.AccountCargo.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.AccountCargo.cs.txt",
         "sha256": "7b731f9df2fda22a48d420b1d325fd453c7a507528bdd7f458b71236832a44e3"
       },
       {
@@ -10354,7 +10354,7 @@
         "sha256": "d4d59cfac8d191d35a36a7329e3f826eed8b67c9e2f428f354670cd3ecb029de"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.DailyFatigue.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.DailyFatigue.cs.txt",
         "sha256": "f1a40c7891f2e844a881f4490f7d96b339c0959c7ed8ac6a71c03f88f57caa37"
       },
       {
@@ -10710,7 +10710,7 @@
         "sha256": "e49d07d44ce2e624b227a76a385f182c234a9d92ac73f9d01e8057064af35ea6"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.PlayerTrade.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.PlayerTrade.cs.txt",
         "sha256": "437348791bec67e7b206fea72fb3cc18d7c510d4af81e59fc1abd36a2089eae0"
       },
       {
@@ -10738,7 +10738,7 @@
         "sha256": "fe12ba04366369f06207e53fe457dc907862158de4471b31c7c0bd33513bb8cb"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.QuestEssence.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.QuestEssence.cs.txt",
         "sha256": "ead6fa5b2414ffb05e4b1db7fe32aa18f9ece5a20976b06e5dca3b51cb8eecb4"
       },
       {
@@ -10754,7 +10754,7 @@
         "sha256": "a00047f212b3cb28b631bda405a381e65d95bc5c31a8abc940059e7d89b6901e"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.RaidEntry.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.RaidEntry.cs.txt",
         "sha256": "4c7641503e49c12ea033f3e2ec9502ea33b96ad1d9ba5c0f69a642d4be8ff463"
       },
       {
@@ -10858,7 +10858,7 @@
         "sha256": "d7ab592568d63d86e44cb86f30ade1426fd3dce629ced994e0ede680e69b26a8"
       },
       {
-        "path": "Server/DNFServer/Persistence/CharStore.SpecialRewards.cs",
+        "path": "Server/DNFServer/Persistence/CharStoreArchive/CharStore.SpecialRewards.cs.txt",
         "sha256": "3681e7f9ef704e5188df36ad37569160c3ac29275b0fb0eae09aa353bfad9dd7"
       },
       {
