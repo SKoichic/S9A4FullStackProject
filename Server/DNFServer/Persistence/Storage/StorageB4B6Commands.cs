@@ -848,6 +848,14 @@ internal static class MySqlB4B5B6Commands
 				.ConfigureAwait(false);
 			Assert(cargoAfterC19.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == 3037 && i.Quantity == 60),
 				"C19 direct command stores the deposited cargo item");
+			// Reader migration primitive: the MySQL snapshot matches AccountCargoSnapshot's shape.
+			var mySqlCargoSnapshot = await restarted.LoadAccountCargoSnapshotAsync(cargoAccount).ConfigureAwait(false);
+			Assert(mySqlCargoSnapshot["Capacity"]?.GetValue<int>() == 24
+				&& mySqlCargoSnapshot["Gold"]?.GetValue<long>() == 5000
+				&& mySqlCargoSnapshot["Items"] is System.Text.Json.Nodes.JsonArray snapItems
+				&& snapItems.Any(n => n is System.Text.Json.Nodes.JsonArray row && row.Count == 3
+					&& row[1]?.ToString() == "3037" && row[2]?.ToString() == "60"),
+				"LoadAccountCargoSnapshotAsync builds the legacy snapshot shape from MySQL");
 		}
 	}
 

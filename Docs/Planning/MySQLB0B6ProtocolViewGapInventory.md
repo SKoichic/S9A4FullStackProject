@@ -94,3 +94,9 @@
 4. B5 社交/公会/婚姻：视图种子缺位，优先级高于单纯性能类改造；接 `MySqlB5Repository`。
 5. B6 账号级字典（战令/赛季/契约/PC房/红宝箱/收藏箱）建表或受限文档并接入选角种子。
 6. B2 普通任务/技能/转职与 B1 改名 C135；最后补 B7 全服运营与 B8 收口。
+
+### 第九批（2026-12-31）：读取方迁移基础——MySQL 金库快照加载器
+
+- 新增 `StorageRuntime.LoadAccountCargoSnapshotAsync(account)`：直接由 `MySqlB3Repository.LoadAccountAssetsAsync`（`s9_account_assets.cargo_capacity/cargo_gold` + `s9_account_items`）构造与旧 `AccountCargoSnapshot` 同形状的 JSON（`Capacity` / `Gold` / `Items:[[slot,item,qty]]` / `Attributes:{unsealed/durability/equipment_craft/change_ability/AdventureExpiry:{ "131072+slot": 值 }}`），作为 7 个读取方的迁移原语。
+- 读取方现状（尚未改调用点）：`StackMerge` `MergeStacks`、`AccountGoldTransferCN.TransferAccountGold`、`GameServer.AttendanceStone.TransportEpic`、`GameServer.Epic.TransportEpic`、`NativeConversionCN` 的 `InVault` 判定、`GmPanelStorage`（`PanelVaultStamp`/`PanelInventory`/编辑）。它们都是同步规划函数，内部还调用 `CommitAccountCargoItems` / `FinishCargoMove` / `AccountCargoVirtual` 等视图提交助手；改为 MySQL 读取需要把这 6 个规划器改为 async 并向其调用链（共 9 处入口）透传 `await`，属于独立一批改造。
+- 自测：`LoadAccountCargoSnapshotAsync` 返回容量 24、金币 5000、物品行 `[0,3037,60]`；隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过。

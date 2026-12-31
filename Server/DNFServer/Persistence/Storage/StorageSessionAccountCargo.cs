@@ -146,6 +146,43 @@ internal sealed partial class StorageRuntime
 			: Convert.ToInt64(value, CultureInfo.InvariantCulture);
 	}
 
+	// 读取方迁移用：直接从 MySqlB3Repository 的账号资产（s9_account_assets 的
+	// cargo_capacity / cargo_gold 与 s9_account_items）构造与旧 AccountCargoSnapshot
+	// 相同形状的 JSON（Capacity / Gold / Items:[slot,item,qty] / Attributes:{属性:{"131072+slot":值}}）。
+	public async Task<JsonObject> LoadAccountCargoSnapshotAsync(string account,
+		CancellationToken cancellationToken = default)
+	{
+		MySqlAccountAssetSnapshot assets = await MySqlB3Repository.LoadAccountAssetsAsync(Factory, account,
+			cancellationToken).ConfigureAwait(false);
+		var items = new JsonArray();
+		foreach (MySqlItemInstance item in assets.CargoItems)
+			items.Add(new JsonArray(item.SlotIndex, item.ItemId, item.Quantity));
+		var attributes = new JsonObject();
+		foreach (string attributeKey in new[] { "unsealed", "durability", "equipment_craft", "change_ability", "AdventureExpiry" })
+		{
+			var group = new JsonObject();
+			foreach (MySqlItemInstance item in assets.CargoItems)
+			{
+				if (string.IsNullOrEmpty(item.AttributesJson)) continue;
+				try
+				{
+					if (JsonNode.Parse(item.AttributesJson) is not JsonObject parsed ||
+						!parsed.TryGetPropertyValue(attributeKey, out JsonNode? value) || value == null) continue;
+					group[(131072 + item.SlotIndex).ToString(CultureInfo.InvariantCulture)] = value.DeepClone();
+				}
+				catch { }
+			}
+			attributes[attributeKey] = group;
+		}
+		return new JsonObject
+		{
+			["Capacity"] = assets.Assets.CargoCapacity,
+			["Gold"] = assets.Assets.CargoGold,
+			["Items"] = items,
+			["Attributes"] = attributes
+		};
+	}
+
 	// C19 仓储物品存取直写：处理器先用 CharStore.PlanAccountCargoMove 在视图行上算出
 	// 计划（同旧版 PlanPersonalCargo 规则），本命令把计划结果——角色背包与账号金库——
 	// 在一个 UoW 内作为独立事务提交（背包 SyncCharacterContainerAsync、金库
