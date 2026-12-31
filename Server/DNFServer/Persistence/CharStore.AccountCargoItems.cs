@@ -208,7 +208,19 @@ public sealed partial class GameServer {
  private async Task HandleAccountCargoGoldAsync(Stream stream,GameSession s,bool deposit,byte[] body){
   ushort opcode=(ushort)(deposit?307:308);
   uint amount=body.Length==4?BitConverter.ToUInt32(body,0):0;
-  var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==4?_store.MoveAccountCargoGold(s.Selected,deposit,amount):null;
+  CharRow row=null;
+  if(s.MySqlSession!=null && _storageRuntime!=null)
+  {
+   // B3 直写：先在 MySQL 事务里完成角色金币与仓库金币的转移，成功后再同步视图缓存。
+   bool ok=false;
+   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==4&&s.Selected!=null&&s.Selected.AccountId==s.Account)
+   {
+    try{ ok=await _storageRuntime.MoveAccountCargoGoldAsync(s.Account!,s.Selected.Id,deposit,amount); }
+    catch(MySqlDomainException ex){ _log.Write("DIAG account-cargo-gold-direct-failed code="+ex.Code); }
+   }
+   if(ok) row=_store.MoveAccountCargoGold(s.Selected,deposit,amount);
+  }
+  else row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==4?_store.MoveAccountCargoGold(s.Selected,deposit,amount):null;
   if(row==null){_log.Write($"DIAG account-cargo-gold-rejected char={s.Selected?.Id} deposit={deposit} amount={amount} body={body.Length}");await SendAsync(stream,s,1,opcode,Packets.Fail(20),"account-cargo-gold-rejected");return;}
   ApplyTicketRow(s,row);
   var ack=new List<byte>{1};Wire.PutU32(ack,amount);

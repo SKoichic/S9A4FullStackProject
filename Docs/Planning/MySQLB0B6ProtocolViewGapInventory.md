@@ -64,6 +64,12 @@
 - 自测：C306 1→8 扣 200 万金；C64 8→16 扣点券；C306 16→24 扣 `3037×4000` 且剩 100 个；三次容量断言（8/16/24）。隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过。
 - 仍未做：C307/C308 存取金币、C19 存取物品（`PlanPersonalCargo`/`AccountCargoPolicy` 规则较多），以及 `AccountCargoSnapshot` 的 7 个读取方迁移 → 之后归档 `CharStore.AccountCargo*.cs`。
 
+### 第七批（2026-12-31）：C307/C308 存取金币直写
+
+- 新增 `StorageRuntime.MoveAccountCargoGoldAsync(account, characterId, deposit, amount)`：与旧版共用 `CharStore.PlanAccountCargoGold` 规划；单 UoW 内锁账号→角色→角色金币钱包，按计划调整角色金币（`AdjustGoldAsync`）与仓库金币（新增 `MySqlB3Repository.SetAccountCargoGoldAsync`），提交成功后处理器再调用旧视图 `MoveAccountCargoGold` 同步缓存（钩子幂等）。`HandleAccountCargoGoldAsync` 在 MySQL 会话走直写命令，`local-file` 不变。
+- **C19 存取物品现状**：`HandleAccountCargoMoveAsync` → `_store.MoveAccountCargo` → `CommitAccountCargoItems` 内部先 `CommitCharacterState`（`CommitB3Direct` 同步背包容器）再 `EnqueueAccountCargoDocument`（`CommitAccountCargoDirect` → `SyncAccountCargoAsync` 同步账号金库物品/属性），两步都在返回前同步落库，因此 C19 在 ACK 前已写入 MySQL（失败只记 DIAG）。尚未改成独立的「仓储命令先提交」形态：`PlanPersonalCargo` 是 100+ 行依赖视图状态的堆叠/属性/锁槽/过期规则，需整段移植到类型化模型后再做，留待下一批。
+- 自测：C307 存 2 万（角色 5 万→3 万、仓库 0→2 万）、C308 取 1.5 万（仓库 2 万→5 千、角色 3 万→4.5 万）、超余额取款拒绝；隔离套件全过。
+
 
 
 ## 3. 归档规则（CharStoreArchive）

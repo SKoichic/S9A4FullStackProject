@@ -809,6 +809,28 @@ internal static class MySqlB4B5B6Commands
 			var afterMaterial = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
 				.ConfigureAwait(false);
 			Assert(afterMaterial.Assets.CargoCapacity == 24, "account cargo upgrade sets capacity 24");
+
+			// C307/C308 gold deposit & withdraw through the direct command.
+			Assert(await restarted.MoveAccountCargoGoldAsync(cargoAccount, cargoHero.CharacterId, true, 20_000),
+				"account cargo gold deposit commits");
+			var afterDeposit = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(afterDeposit.Assets.CargoGold == 20_000, "account cargo gold deposit stores 20000 in cargo");
+			var heroAfterDeposit = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(heroAfterDeposit.Wallets[MySqlB3Repository.CurrencyGold].Balance == 30_000,
+				"account cargo gold deposit deducts from the character wallet");
+			Assert(await restarted.MoveAccountCargoGoldAsync(cargoAccount, cargoHero.CharacterId, false, 15_000),
+				"account cargo gold withdraw commits");
+			var afterWithdraw = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(afterWithdraw.Assets.CargoGold == 5_000, "account cargo gold withdraw leaves 5000 in cargo");
+			var heroAfterWithdraw = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(heroAfterWithdraw.Wallets[MySqlB3Repository.CurrencyGold].Balance == 45_000,
+				"account cargo gold withdraw credits the character wallet");
+			Assert(!await restarted.MoveAccountCargoGoldAsync(cargoAccount, cargoHero.CharacterId, false, 6_000),
+				"account cargo gold withdraw rejects more than the cargo balance");
 		}
 	}
 

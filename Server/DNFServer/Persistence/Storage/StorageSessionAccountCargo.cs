@@ -97,6 +97,54 @@ internal sealed partial class StorageRuntime
 		return true;
 	}
 
+	// C307/C308 存取金币直写：与旧版 MoveAccountCargoGold 同一规划函数
+	// （CharStore.PlanAccountCargoGold）；UoW 内同时扣/加角色金币与仓库金币，
+	// 提交成功后处理器再用旧视图方法同步缓存（其钩子幂等）。
+	public async Task<bool> MoveAccountCargoGoldAsync(string account, int characterId, bool deposit, uint amount,
+		CancellationToken cancellationToken = default)
+	{
+		if (amount == 0 || amount > int.MaxValue) return false;
+		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockAccountRowAsync(uow, account, cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockCharacterRowAsync(uow, characterId, cancellationToken).ConfigureAwait(false);
+		int capacity = await ReadAccountCargoCapacityAsync(uow, account, cancellationToken).ConfigureAwait(false);
+		long cargoGold = await ReadAccountCargoGoldAsync(uow, account, cancellationToken).ConfigureAwait(false);
+		MySqlCharacterWallet? wallet = await MySqlB3Repository.LockCharacterWalletAsync(uow, characterId,
+			MySqlB3Repository.CurrencyGold, cancellationToken).ConfigureAwait(false);
+		if (wallet == null || wallet.Balance is < 0 or > int.MaxValue)
+		{
+			await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+			return false;
+		}
+		(int Carried, long Cargo)? plan = CharStore.PlanAccountCargoGold(
+			(int)wallet.Balance, cargoGold, capacity, deposit, amount);
+		if (plan == null)
+		{
+			await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+			return false;
+		}
+		if (plan.Value.Carried != wallet.Balance)
+		{
+			await MySqlB3Repository.AdjustGoldAsync(uow, account, characterId, plan.Value.Carried - wallet.Balance,
+				wallet.Revision, cancellationToken).ConfigureAwait(false);
+		}
+		await MySqlB3Repository.SetAccountCargoGoldAsync(uow, account, plan.Value.Cargo, cancellationToken)
+			.ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return true;
+	}
+
+	private static async Task<long> ReadAccountCargoGoldAsync(MySqlUnitOfWork uow, string account,
+		CancellationToken cancellationToken)
+	{
+		using MySqlCommand command = uow.CreateCommand(
+			"SELECT `cargo_gold` FROM `s9_account_assets` WHERE `account_id` = @account");
+		command.Parameters.AddWithValue("@account", account);
+		object? value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+		return value == null || value == DBNull.Value ? 0
+			: Convert.ToInt64(value, CultureInfo.InvariantCulture);
+	}
+
 	private static async Task<int> ReadCharacterLevelAsync(MySqlUnitOfWork uow, int characterId,
 		CancellationToken cancellationToken)
 	{

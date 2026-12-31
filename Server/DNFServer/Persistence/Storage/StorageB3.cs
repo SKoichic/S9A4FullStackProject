@@ -635,6 +635,26 @@ internal static partial class MySqlB3Repository
 			}, cancellationToken).ConfigureAwait(false);
 	}
 
+	// 只改账号金库金币（C307/C308 存取金币直写命令用），保留容量与仓库物品。
+	internal static async Task SetAccountCargoGoldAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, long gold, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		if (gold < 0) throw Error("account_cargo_invalid", "Account cargo gold cannot be negative.");
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		MySqlAccountAssets assets = await LockAccountAssetsAsync(unitOfWork, accountId, cancellationToken)
+			.ConfigureAwait(false);
+		if (assets.CargoGold == gold) return;
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_account_assets` SET `cargo_gold` = @gold, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `account_id` = @account", parameters =>
+			{
+				parameters.AddWithValue("@gold", gold);
+				parameters.AddWithValue("@account", accountId);
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
 	public static async Task<MySqlPremiumContract> SetPremiumContractAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int contractType, DateTime? expiresAtUtc,
 		CancellationToken cancellationToken = default)
