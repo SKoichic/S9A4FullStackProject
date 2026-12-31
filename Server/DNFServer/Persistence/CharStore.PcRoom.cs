@@ -27,7 +27,7 @@ public sealed partial class CharStore
     private static bool OldPcDay(string? stamp) => stamp is {Length:8} &&
         DateTime.TryParseExact(stamp,"yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,out _) &&
-        string.CompareOrdinal(stamp,FatigueDay(DateTimeOffset.UtcNow))<0;
+        string.CompareOrdinal(stamp,FatigueRules.FatigueDay(DateTimeOffset.UtcNow))<0;
 
     private static bool OldPcBag(JsonElement root) =>
         root.TryGetProperty(PcBagDay,out var day) && day.ValueKind==JsonValueKind.String && OldPcDay(day.GetString());
@@ -36,7 +36,7 @@ public sealed partial class CharStore
 
     private static void SetPcDay(JsonObject root,string key,bool present)
     {
-        if (present) root[key]=FatigueDay(DateTimeOffset.UtcNow);
+        if (present) root[key]=FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
         else root.Remove(key);
     }
 
@@ -62,7 +62,7 @@ public sealed partial class CharStore
 
     internal PcClaimDay PcDay(string account,DateTimeOffset now)
     {
-        string today=FatigueDay(now);
+        string today=FatigueRules.FatigueDay(now);
         if (!PostgresUp)
         {
             lock (_gate) return CurrentPcDay(_file.PcRoomClaims.GetValueOrDefault(account),today);
@@ -83,7 +83,7 @@ public sealed partial class CharStore
     internal PcGrant? ClaimPcReward(CharRow expected,ushort op,DateTimeOffset now,SoloPerks perks)
     {
         if (op is not (1542 or 1629) || !perks.HasRewardGrade || (op==1629 && !perks.Epic)) return null;
-        string account=expected.AccountId, today=FatigueDay(now);
+        string account=expected.AccountId, today=FatigueRules.FatigueDay(now);
         bool login=op==1542;
         long item=login ? perks.LoginItem : 490018656;
         var inventory=GetInventory(expected);

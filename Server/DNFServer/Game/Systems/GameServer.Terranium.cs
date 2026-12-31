@@ -45,14 +45,14 @@ public sealed partial class CharStore
 
     internal TerraniumCN.Used TerraniumUsage(CharRow row)
     {
-        lock(_gate) return AccountTerranium(row,FatigueDay(DateTimeOffset.UtcNow));
+        lock(_gate) return AccountTerranium(row,FatigueRules.FatigueDay(DateTimeOffset.UtcNow));
     }
 
     // Called under _gate. The caller commits the tentative counters with bag and wallet.
     private bool ReserveTerranium(CharRow row,JsonObject state,int buy,int sell)
     {
         if(buy is <0 or >TerraniumCN.DailyBuy || sell is <0 or >TerraniumCN.DailySell) return false;
-        var day=FatigueDay(DateTimeOffset.UtcNow);
+        var day=FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
         var account=AccountTerranium(row,day);
         if(account.Bought+buy>TerraniumCN.DailyBuy || account.Sold+sell>TerraniumCN.DailySell) return false;
         var own=ReadTerranium(state,day);
@@ -166,7 +166,7 @@ public sealed partial class GameServer
     private bool HasTerraniumWindow(GameSession s,uint npc,uint shop)
         => shop==uint.MaxValue && AtTerranium(s,npc) && s.Selected is {} row &&
             _terraniumWindows.TryGetValue(s,out var win) && win.Npc==npc && win.Character==row.Id &&
-            win.Account==row.AccountId && win.Day==CharStore.FatigueDay(DateTimeOffset.UtcNow);
+            win.Account==row.AccountId && win.Day==FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
 
     private static byte[] TerraniumLimits(TerraniumCN.Used used)
     {
@@ -246,7 +246,7 @@ public sealed partial class GameServer
                 return true;
             }
             // CN opens with C707 every time. Its per-NPC daily price cache may skip C885.
-            _terraniumWindows.Add(s,new(row.Id,row.AccountId,npc,CharStore.FatigueDay(DateTimeOffset.UtcNow)));
+            _terraniumWindows.Add(s,new(row.Id,row.AccountId,npc,FatigueRules.FatigueDay(DateTimeOffset.UtcNow)));
             if(op==707)
                 await SendAsync(stream,s,1,op,TerraniumLimits(_store.TerraniumUsage(row)),"terranium-limits707");
             else

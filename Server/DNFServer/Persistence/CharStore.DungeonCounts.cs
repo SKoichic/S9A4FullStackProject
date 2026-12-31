@@ -37,7 +37,7 @@ public sealed partial class CharStore
 
     public sealed record DungeonCounts(int OculusDaily, int OculusWeekly, int OculusRewardWeekly, int FiendDaily, int FiendWeekly, int OculusAbyssRewardDaily, int OzmaDaily, int OzmaWeekly, int PreyDaily, int PreyWeekly, int ExileDaily, int ExileWeekly, int ExileBossRewardWeekly, int BlackCrowWeekly, int BlackCrowRewardWeekly, int BlackCrowFinalDaily, int BlackCrowDaily522, int BlackCrowDaily523, int BlackCrowDaily524, int BlackCrowDaily525, int BlackCrowDaily = 0, int SiroccoRaidDaily = 0, int SiroccoRaidWeekly = 0, int CosmoFiendDaily = 0, int CosmoFiendWeekly = 0, int ExileClearRewardWeekly = 0);
 
-    public static string DungeonCountsDay(DateTimeOffset now) => FatigueDay(now);
+    public static string DungeonCountsDay(DateTimeOffset now) => FatigueRules.FatigueDay(now);
 
     public static string DungeonCountsWeek(DateTimeOffset now)
     {

@@ -155,7 +155,7 @@ public sealed partial class CharStore
             // A single C34 can straddle 06:00 after the packet-level refresh.
             // Validate and award on the same service day, but compare and save
             // against the untouched snapshot, including on the first hand-in.
-            var dayRow = PrepareDailyQuestHandIn(row, FatigueDay(DateTimeOffset.UtcNow));
+            var dayRow = PrepareDailyQuestHandIn(row, FatigueRules.FatigueDay(DateTimeOffset.UtcNow));
             if (dayRow == null) return null;
             if (!ReferenceEquals(dayRow, row))
             {

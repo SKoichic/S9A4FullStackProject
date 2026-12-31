@@ -93,7 +93,7 @@ public sealed partial class GameServer
     {
         if (row == null || row.Id != state.CharId || row.AccountId != state.AccountId) return;
         var now = clock ?? DateTimeOffset.UtcNow;
-        var day = CharStore.FatigueDay(now);
+        var day = FatigueRules.FatigueDay(now);
         var week = CharStore.DungeonCountsWeek(now);
         int stage = CharStore.GetGrowType(row) >> 4;
         var completed = CharStore.GetCompletedQuests(row).ToHashSet();

@@ -36,7 +36,7 @@ public sealed partial class CharStore
             if (PostgresUp || !_file.Characters.Any(c=>c.AccountId==row.AccountId && c.Id==row.Id))
                 throw new InvalidDataException("未找到该本机角色。");
             string account=row.AccountId;
-            var day=FatigueDay(DateTimeOffset.UtcNow);
+            var day=FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
             var receipt=CurrentPcDay(_file.PcRoomClaims.GetValueOrDefault(account),day);
             var perks=SoloPerks.Read(StateDir);
             var settings=_file.RoomControl?.GetValueOrDefault(account);
@@ -66,7 +66,7 @@ public sealed partial class CharStore
         }
     }
 
-    private static void ResetRoom(JsonObject root,int limit)
+    internal static void ResetRoom(JsonObject root,int limit)
     {
         if (root[RoomState] is not JsonObject room) return;
         int extra=ReadCount(room,"extra");
@@ -87,7 +87,7 @@ public sealed partial class CharStore
             if (wanted==0 && !row.StateJson.Contains("\""+RoomState+"\"",StringComparison.Ordinal))
                 return ApplyDiamond(row,perks.BlackDiamond,now);
 
-            var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+            var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
             int limit=Math.Clamp(root["fatigue_limit"]?.GetValue<int>()??156,0,ushort.MaxValue);
             int left=Math.Clamp(root["fatigue"]?.GetValue<int>()??limit,0,limit);
             var diamond=root[DiamondState] as JsonObject;

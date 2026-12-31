@@ -18,7 +18,7 @@ public sealed partial class CharStore
 	// A state string is immutable. Cache the tree and quest IDs by string
 	// reference identity. Both are released with the snapshot.
 	// Each getter still builds fresh collections and checks expiry against now.
-	private sealed class StateView(string state)
+	internal sealed class StateView(string state)
 	{
 		internal readonly JsonElement RootElement = JsonElement.Parse(state);
 		internal volatile string? CheckedDay;
@@ -26,7 +26,7 @@ public sealed partial class CharStore
 		internal volatile uint[]? CompletedQuestIds;
 	}
 
-	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, StateView> StateViews = new();
+	internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, StateView> StateViews = new();
 
 	private static StateView ReadState(string state) =>
 		StateViews.GetValue(state, static text => new StateView(text));
@@ -892,7 +892,7 @@ public sealed partial class CharStore
 			duel_wins = DuelNewWins,
 			duel_losses = 0,
 			fatigue = 156,
-            fatigue_day = FatigueDay(DateTimeOffset.UtcNow),
+            fatigue_day = FatigueRules.FatigueDay(DateTimeOffset.UtcNow),
 			tutorial_finished = false,
 			accepted_quests = Array.Empty<int>(),
 			completed_quests = Array.Empty<int>(),
@@ -2674,7 +2674,7 @@ public sealed partial class CharStore
 		{
 			return (Completed: new List<uint>(), AlreadyCompleted: new List<uint>(), Row: null);
 		}
-		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueDay(DateTimeOffset.UtcNow));
+		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueRules.FatigueDay(DateTimeOffset.UtcNow));
 		List<uint> accepted = GetAcceptedQuests(view);
 		List<uint> completed = GetCompletedQuests(view);
 		List<uint> list = new List<uint>();
@@ -2703,7 +2703,7 @@ public sealed partial class CharStore
 		{
 			return (Deleted: 0, Row: null);
 		}
-		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueDay(DateTimeOffset.UtcNow));
+		CharRow view = ManualQuestView(charRow, manualDay ?? FatigueRules.FatigueDay(DateTimeOffset.UtcNow));
 		List<uint> completed = GetCompletedQuests(view);
 		if (!completed.Remove(questId))
 		{
@@ -3418,7 +3418,7 @@ public sealed partial class CharStore
 	{
 		try
 		{
-			var jsonDocument = ReadState(NormalizeFatigueState(row.StateJson, now));
+			var jsonDocument = ReadState(FatigueRules.NormalizeFatigueState(row.StateJson, now));
 			JsonElement value;
 			return (jsonDocument.RootElement.TryGetProperty("fatigue", out value) && value.ValueKind == JsonValueKind.Number) ? Math.Clamp(value.GetInt32(), 0, Math.Max(0,GetFatigueLimit(row))) : 156;
 		}
@@ -3531,7 +3531,7 @@ public sealed partial class CharStore
     private static (int Remaining, int Used, string State) ChargeFatigueInState(
         string stateJson, int amount, DateTimeOffset now)
     {
-        var root = JsonNode.Parse(NormalizeFatigueState(stateJson, now))!.AsObject();
+        var root = JsonNode.Parse(FatigueRules.NormalizeFatigueState(stateJson, now))!.AsObject();
         int limit = Math.Clamp(root["fatigue_limit"]?.GetValue<int>() ?? 156, 0, ushort.MaxValue);
         int current = Math.Clamp(root["fatigue"]?.GetValue<int>() ?? limit, 0, limit);
         int remaining = current - Math.Clamp(GmPanelRates.Cost(amount), 0, current);
@@ -3541,7 +3541,7 @@ public sealed partial class CharStore
 
     private static string WithFatigue(string stateJson, int remaining)
     {
-        var root = JsonNode.Parse(NormalizeFatigueState(stateJson, DateTimeOffset.UtcNow))!.AsObject();
+        var root = JsonNode.Parse(FatigueRules.NormalizeFatigueState(stateJson, DateTimeOffset.UtcNow))!.AsObject();
         root["fatigue"] = remaining;
         return root.ToJsonString();
     }

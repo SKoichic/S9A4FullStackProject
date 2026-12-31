@@ -40,7 +40,7 @@ public sealed partial class CharStore
             var row=before[i];
             if(row.Level<def.MinLevel)return (null,7);
             if(JadeInventory.WornVirtualPower(row)<floor.RequiredPower)return (null,22);
-            string initial=NormalizeFatigueState(row.StateJson,now);
+            string initial=FatigueRules.NormalizeFatigueState(row.StateJson,now);
             var root=JsonNode.Parse(initial)!.AsObject();
             if(root["miang_admission"]?.GetValue<string>()==token.ToString("N"))return (null,4);
             if(!GmPanelRates.FreeFatigue && ReadCount(root,"fatigue")<def.MinFatigue)return (null,8);

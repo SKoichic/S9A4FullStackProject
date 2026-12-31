@@ -158,7 +158,7 @@ public sealed partial class CharStore
                 "challenges"=>PanelChallengeStamp(row),"jobs"=>activities.Read().Revision,
                 _=>null
             };
-            string revision=GmToken(new{panel,row,shared,day=FatigueDay(DateTimeOffset.UtcNow)});
+            string revision=GmToken(new{panel,row,shared,day=FatigueRules.FatigueDay(DateTimeOffset.UtcNow)});
             if(!write)
             {
                 object data=panel switch{

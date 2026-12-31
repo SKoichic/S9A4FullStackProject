@@ -54,7 +54,7 @@ internal static class QuestSeries
     }
 
     public static string Receipt(uint id) => Catalog.GetValueOrDefault(id)?.Daily == true
-        ? $"{id}:{CharStore.FatigueDay(DateTimeOffset.UtcNow)}" : id.ToString();
+        ? $"{id}:{FatigueRules.FatigueDay(DateTimeOffset.UtcNow)}" : id.ToString();
 
     public static bool Match(Rule r, int i, uint dungeon, uint code, int difficulty, int kind)
     {

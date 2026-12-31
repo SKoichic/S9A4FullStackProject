@@ -222,7 +222,7 @@ public sealed partial class CharStore
     private const string DiamondState = "solo_black_diamond";
     private const int DiamondExtra = 32;
 
-    private static void ResetDiamond(JsonObject root, int limit)
+    internal static void ResetDiamond(JsonObject root, int limit)
     {
         if (root[DiamondState] is not JsonObject ledger) return;
         int extra = Math.Clamp(ledger["extra"]?.GetValue<int>() ?? 0, 0, Math.Min(limit, DiamondExtra));
@@ -235,7 +235,7 @@ public sealed partial class CharStore
     internal CharRow ApplyDiamond(CharRow row, bool enabled, DateTimeOffset now)
     {
         if (!enabled && !row.StateJson.Contains("\"solo_black_diamond\"",StringComparison.Ordinal)) return row;
-        string normalized = NormalizeFatigueState(row.StateJson, now);
+        string normalized = FatigueRules.NormalizeFatigueState(row.StateJson, now);
         var root = JsonNode.Parse(normalized)!.AsObject();
         var ledger = root[DiamondState] as JsonObject;
         int limit = Math.Clamp(root["fatigue_limit"]?.GetValue<int>() ?? 156, 0, ushort.MaxValue);

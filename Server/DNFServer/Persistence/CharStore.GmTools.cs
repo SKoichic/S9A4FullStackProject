@@ -62,7 +62,7 @@ public sealed partial class CharStore
         }
         if(edits.Count==0)return after;
         var history=History(b);
-        string? day=scope.Label is "副本次数" or "疲劳" or "等级范围任务" ? FatigueDay(DateTimeOffset.UtcNow) :
+        string? day=scope.Label is "副本次数" or "疲劳" or "等级范围任务" ? FatigueRules.FatigueDay(DateTimeOffset.UtcNow) :
             manualDay!=null&&ManualDailyChanged(edits)?manualDay:null;
         history.Insert(0,new(Guid.NewGuid().ToString("N"),scope.Label,DateTime.Now.ToString("MM-dd HH:mm:ss"),edits.ToArray(),
             scope.Gear,scope.Gear is int pos?new GmGearView(after).Guard(pos):null,day,
@@ -110,7 +110,7 @@ public sealed partial class CharStore
 
     private static string Conflict(CharRow row,JsonObject root,Snapshot snap,PanelStyles? styles,GmGearView? view=null)
     {
-        if(snap.Day!=null&&snap.Day!=FatigueDay(DateTimeOffset.UtcNow))return "已跨每日刷新";
+        if(snap.Day!=null&&snap.Day!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow))return "已跨每日刷新";
         if(snap.Day==null&&IsManualTask(snap.Label)&&ManualDailyChanged(snap.Changes))return "缺少日常任务操作日期";
         if(snap.Slot is int slot)
         {
@@ -241,7 +241,7 @@ public sealed partial class CharStore
             case "grief_tower_tries":
             {
                 var st=root["grief_tower_cn"] as JsonObject;
-                if(st==null||st["Day"]?.GetValue<string>()!=FatigueDay(now))return 0;
+                if(st==null||st["Day"]?.GetValue<string>()!=FatigueRules.FatigueDay(now))return 0;
                 return st["Cleared"]?.GetValue<bool>()==true?2:Math.Clamp(ReadCount(st,"Tries"),0,2);
             }
             case "lost_land_used":
@@ -272,10 +272,10 @@ public sealed partial class CharStore
             {
                 var st=root["grief_tower_cn"] as JsonObject??new JsonObject();
                 int passed=ReadCount(st,"Passed");
-                bool cleared=st["Day"]?.GetValue<string>()==FatigueDay(now)&&st["Cleared"]?.GetValue<bool>()==true;
+                bool cleared=st["Day"]?.GetValue<string>()==FatigueRules.FatigueDay(now)&&st["Cleared"]?.GetValue<bool>()==true;
                 // 今日已通关后归零=重打今天那层，Passed 退一层；其余保留进度。
                 if(cleared&&value<2)passed=Math.Max(0,passed-1);
-                root["grief_tower_cn"]=new JsonObject{["Day"]=FatigueDay(now),["Passed"]=passed,
+                root["grief_tower_cn"]=new JsonObject{["Day"]=FatigueRules.FatigueDay(now),["Passed"]=passed,
                     ["Tries"]=value,["Cleared"]=value>=2&&cleared,["Entry"]="00000000-0000-0000-0000-000000000000"};
                 return;
             }
@@ -311,7 +311,7 @@ public sealed partial class CharStore
     {
         var now=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
-        return new {day=FatigueDay(now),counts=CountsGm.Select(x=>new{key=x.Key,group=x.Group,label=x.Title,limit=x.Limit,value=ReadGmCount(root,x,now)}).ToArray()};
+        return new {day=FatigueRules.FatigueDay(now),counts=CountsGm.Select(x=>new{key=x.Key,group=x.Group,label=x.Title,limit=x.Limit,value=ReadGmCount(root,x,now)}).ToArray()};
     }
     internal object ChangeCount(CharRow row,JsonElement args)
     {
@@ -321,7 +321,7 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
         // day/before 是启动器面板的防 stale 护栏；工作台不带时不强制
         // （带了仍校验），value 本身仍受上限约束。
-        bool staleDay=args.TryGetProperty("day",out var dayEl)&&dayEl.GetString()!=FatigueDay(now);
+        bool staleDay=args.TryGetProperty("day",out var dayEl)&&dayEl.GetString()!=FatigueRules.FatigueDay(now);
         bool staleBefore=args.TryGetProperty("before",out var beforeEl)&&(entry.Key==null||ReadGmCount(root,entry,now)!=beforeEl.GetInt32());
         if(entry.Key==null||value<0||value>entry.Limit||staleDay||staleBefore)
             throw new InvalidDataException("次数无变化、已刷新或超过范围。");

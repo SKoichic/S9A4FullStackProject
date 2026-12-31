@@ -387,7 +387,7 @@ public sealed partial class CharStore
                     var root=JsonNode.Parse(state)!.AsObject();
                     if ((root["cash_fatigue_buy"] ??= new JsonObject()) is not JsonObject buys) return null;
                     string key=offer.Item.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    string day=FatigueDay(DateTimeOffset.FromUnixTimeSeconds(now));
+                    string day=FatigueRules.FatigueDay(DateTimeOffset.FromUnixTimeSeconds(now));
                     if (buys[key]!=null && (buys[key] is not JsonValue stamp ||
                         !stamp.TryGetValue<string>(out var last) || string.CompareOrdinal(last,day)>=0))
                         return null;
@@ -400,7 +400,7 @@ public sealed partial class CharStore
             }
         }
         if (FatiguePotions.CashShop(offer.Item) &&
-            FatigueDay(DateTimeOffset.FromUnixTimeSeconds(now))!=FatigueDay(DateTimeOffset.UtcNow))return null;
+            FatigueRules.FatigueDay(DateTimeOffset.FromUnixTimeSeconds(now))!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow))return null;
         if (state == row.StateJson) return null;
         int balance = GetCera(row) - (int)(offer.Cera*quantity);
         var paid = WithCera(state,balance);

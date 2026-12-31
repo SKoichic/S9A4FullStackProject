@@ -1,16 +1,18 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// B6 直写：会话视图每次提交（CommitCharacterState）时，把 B6 拥有的字段
-// （疲劳、决斗履历）在该提交返回前同步写入 s9_character_fatigue /
-// s9_character_duel_records，MySQL 在协议应答前即为新值，不再依赖退出回彻
-// 兜底（回彻仍保留为校验/补漏）。账号指引标志（op143 scope=1）由协议处理器
-// 直接调用 SetAccountTutorialFlagAsync 提交。
+// B6 直写：会话视图每次提交（CommitCharacterState）时，把 B6 拥有的字段在该
+// 提交返回前同步写入 MySQL：疲劳 → s9_character_fatigue，决斗履历 →
+// s9_character_duel_records，DungeonCounts 计数字段 → s9_character_counters
+// （映射表见 StorageSessionCounters.cs）。MySQL 在协议应答前即为新值，不再
+// 依赖退出回彻兜底（回彻仍保留为校验/补漏）。账号指引标志（op143 scope=1）
+// 由协议处理器直接调用 SetAccountTutorialFlagAsync 提交。
 internal sealed partial class StorageRuntime
 {
 	public void CommitB6Direct(string account, int characterId, string beforeStateJson, string afterStateJson)
@@ -31,10 +33,11 @@ internal sealed partial class StorageRuntime
 			if (grade != null && point != null && wins != null && losses != null)
 				duel = (grade.Value, point.Value, wins.Value, losses.Value);
 		}
-		if (fatigue == null && duel == null) return;
+		var counters = DiffDungeonCounters(before, after, DateTimeOffset.UtcNow);
+		if (fatigue == null && duel == null && counters.Count == 0) return;
 		try
 		{
-			CommitB6DirectAsync(account, characterId, fatigue, duel).GetAwaiter().GetResult();
+			CommitB6DirectAsync(account, characterId, fatigue, duel, counters).GetAwaiter().GetResult();
 		}
 		catch (Exception ex)
 		{
@@ -44,7 +47,8 @@ internal sealed partial class StorageRuntime
 	}
 
 	private async Task CommitB6DirectAsync(string account, int characterId,
-		int? fatigue, (int Grade, int WinPoint, int Wins, int Losses)? duel)
+		int? fatigue, (int Grade, int WinPoint, int Wins, int Losses)? duel,
+		List<(string CounterKey, string PeriodKey, int Used)> counters)
 	{
 		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(CancellationToken.None).ConfigureAwait(false);
 		await MySqlB2Repository.LockAccountRowAsync(uow, account, CancellationToken.None).ConfigureAwait(false);
@@ -75,8 +79,33 @@ internal sealed partial class StorageRuntime
 				changed = true;
 			}
 		}
+		foreach ((string counterKey, string periodKey, int used) in counters)
+		{
+			await MySqlB6Repository.SetCounterAsync(uow, account, characterId, counterKey, periodKey, used,
+				CancellationToken.None).ConfigureAwait(false);
+			changed = true;
+		}
 		if (changed) await uow.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 		else await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+	}
+
+	private static List<(string CounterKey, string PeriodKey, int Used)> DiffDungeonCounters(
+		JsonObject? before, JsonObject after, DateTimeOffset now)
+	{
+		var changes = new List<(string, string, int)>();
+		void Consider(string key)
+		{
+			int oldValue = ReadOptionalInt(before, key) ?? 0;
+			int newValue = ReadOptionalInt(after, key) ?? 0;
+			if (oldValue == newValue) return;
+			string? periodKey = DungeonCounterPeriodKey(key, now);
+			if (periodKey == null) return;
+			changes.Add((key, periodKey, Math.Clamp(newValue, 0, MySqlB6Repository.MaxCounterUse)));
+		}
+		foreach (string key in DungeonDailyCounters) Consider(key);
+		foreach (string key in DungeonWeeklyCounters) Consider(key);
+		foreach (string key in DungeonPreyWeekCounters) Consider(key);
+		return changes;
 	}
 
 	// op143 scope=1：账号指引/教程标志直写 s9_account_tutorial_flags，
@@ -101,6 +130,6 @@ internal sealed partial class StorageRuntime
 	private static bool Changed(JsonObject? before, JsonObject after, string key)
 		=> !JsonNode.DeepEquals(before?[key], after[key]);
 
-	private static int? ReadOptionalInt(JsonObject root, string key)
-		=> root[key] is JsonValue value && value.TryGetValue<int>(out int parsed) ? parsed : null;
+	private static int? ReadOptionalInt(JsonObject? root, string key)
+		=> root?[key] is JsonValue value && value.TryGetValue<int>(out int parsed) ? parsed : null;
 }

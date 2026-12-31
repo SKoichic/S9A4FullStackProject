@@ -542,7 +542,7 @@ public sealed class GmApplication
 
 	private object Quests(JsonElement payload)
 	{
-		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		string day = FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
 		CharRow original = RequireCharacter(RequireCharacterId(payload));
 		CharRow charRow = CharStore.ManualQuestView(original, day);
 		List<uint> acceptedQuests = CharStore.GetAcceptedQuests(charRow);
@@ -582,7 +582,7 @@ public sealed class GmApplication
 
 	private object QuestComplete(JsonElement payload)
 	{
-		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		string day = FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
 		CharRow charRow = RequireManualQuestView(payload, day);
 		List<uint> list = new List<uint>();
 		JsonElement value3;
@@ -637,7 +637,7 @@ public sealed class GmApplication
 
 	private object QuestUncomplete(JsonElement payload)
 	{
-		string day = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+		string day = FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
 		CharRow charRow = RequireManualQuestView(payload, day);
 		if (!payload.TryGetProperty("questId", out var value) || !value.TryGetUInt32(out var value2) || value2 < 1 || value2 > 65535)
 		{

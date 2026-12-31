@@ -31,7 +31,7 @@ public static class SeriaDailyQuest
         !BladeSongDungeons.IsBladeSongDungeon(dungeonId) &&
         !CosmoFiendWarRun.IsCosmoFiendDungeon(dungeonId) &&
         dungeonId is not (100000151u or 100002511u or 100002512u);
-    public static string Today(DateTimeOffset now) => CharStore.FatigueDay(now);
+    public static string Today(DateTimeOffset now) => FatigueRules.FatigueDay(now);
     public static bool CompletedToday(CharRow row, DateTimeOffset now)
     {
         try

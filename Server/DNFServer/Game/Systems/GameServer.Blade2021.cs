@@ -9,7 +9,7 @@ public sealed partial class GameServer
 {
     private static void UpdateJournal(S st,CharRow row,uint dungeon=0,int raid=0,DateTimeOffset? clock=null)
     {
-        Blade2021.Refresh(st,row.Level,CharStore.FatigueDay(clock??DateTimeOffset.UtcNow),
+        Blade2021.Refresh(st,row.Level,FatigueRules.FatigueDay(clock??DateTimeOffset.UtcNow),
             BladeSongRestrictions.Parse(row).Claimed,dungeon,raid);
     }
 

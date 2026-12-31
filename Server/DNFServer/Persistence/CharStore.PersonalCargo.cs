@@ -74,7 +74,7 @@ public sealed partial class CharStore {
  // every surviving cargo row, including goods unrelated to the selected slot.
  private static bool CrossedInventoryReset(DateTimeOffset started,DateTimeOffset ended,
   List<(int Slot,long ItemId,long Count)> bag,List<(int Slot,long ItemId,long Count)> cargo=null){
-  if(FatigueDay(started)==FatigueDay(ended))return false;
+  if(FatigueRules.FatigueDay(started)==FatigueRules.FatigueDay(ended))return false;
   bool month=CashShopMonth(started)!=CashShopMonth(ended);
   bool monday=ShopWeek(started)!=ShopWeek(ended);
   bool thursday=DungeonCountsWeek(started)!=DungeonCountsWeek(ended);

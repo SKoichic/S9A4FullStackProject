@@ -44,7 +44,7 @@ public sealed partial class CharStore
     internal CharRow? EnterHope(CharRow row,Guid ticket,int maze,DateTimeOffset now)
     {
         if(!HopeUnlocked(row) || ticket==Guid.Empty || maze is <0 or >4) return null;
-        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
         var used=HopeUsage(root,now);
         if(root.ContainsKey(HopeQueue) || used.Daily>=HopeDailyLimit || used.Weekly>=HopeWeekLimit ||
             ReadCount(root,"fatigue")<GmPanelRates.Cost(HopeCost) || root[HopeStamp]?.GetValue<string>()==ticket.ToString("N"))return null;

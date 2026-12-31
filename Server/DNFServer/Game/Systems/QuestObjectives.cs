@@ -166,7 +166,7 @@ public sealed partial class CharStore
         var active = GetAcceptedQuests(row);
         var done = GetCompletedQuests(row).ToHashSet();
         JsonObject root = null;
-        string today = FatigueDay(DateTimeOffset.UtcNow);
+        string today = FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
         foreach (uint id in active.Distinct())
         {
             var def = EpicQuests.ClearObjective(id);
@@ -261,7 +261,7 @@ public sealed partial class CharStore
 
     // For older states, an earlier recorded fatigue day also dates the
     // completed list. Keep undated history until the next known reset.
-    private static bool ResetDailyQuests(JsonObject root, string today)
+    internal static bool ResetDailyQuests(JsonObject root, string today)
     {
         string last = root["quest_daily_day"]?.GetValue<string>();
         if (last != null && string.CompareOrdinal(last, today) >= 0) return false;
@@ -288,7 +288,7 @@ public sealed partial class CharStore
     {
         if (row == null) return null;
         var now = DateTimeOffset.UtcNow;
-        string state = NormalizeFatigueState(row.StateJson, now);
+        string state = FatigueRules.NormalizeFatigueState(row.StateJson, now);
         var current = row with { StateJson = state };
         if (rule != null && (current.Level < rule.Min ||
             !GmPanelRates.FreeFatigue && (JsonNode.Parse(state)!["fatigue"]?.GetValue<int>() ?? 0) < DungeonFatigue.Minimum(dungeon))) return null;

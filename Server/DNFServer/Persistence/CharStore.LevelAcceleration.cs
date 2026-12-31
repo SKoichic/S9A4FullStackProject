@@ -10,7 +10,7 @@ public sealed partial class CharStore
     {
         if (!route.Levels.Contains(expected.Level) || expected.Level is < 1 or >= 100 ||
             !GetBladeSong(expected.AccountId, expected.Id).HasAcceleration(expected.Id)) return null;
-        var normalized = NormalizeFatigueState(expected.StateJson, DateTimeOffset.UtcNow);
+        var normalized = FatigueRules.NormalizeFatigueState(expected.StateJson, DateTimeOffset.UtcNow);
         var root = JsonNode.Parse(normalized)!.AsObject();
         int fatigue = root["fatigue"]?.GetValue<int>() ?? GetFatigue(expected);
         int cost = GmPanelRates.Cost(route.Fatigue);

@@ -148,7 +148,7 @@ public sealed partial class CharStore
         {
             if(!AllowedBagPosition(row,item,slot))return null;
             var clock=DateTimeOffset.UtcNow;
-            var root=JsonNode.Parse(NormalizeFatigueState(state,clock)).AsObject();
+            var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(state,clock)).AsObject();
             if(!TryRestoreFatigue(row,root,item,clock))return null;
             return CommitCharacterState(row,root.ToJsonString());
         }
@@ -187,7 +187,7 @@ public sealed partial class CharStore
         int max=Math.Clamp(GetFatigueLimit(row),0,65535);
         if(root["fatigue"] is not JsonValue value || !value.TryGetValue<int>(out int left) ||
             left<0 || left>=max)return false;
-        string day=FatigueDay(clock),key=item.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string day=FatigueRules.FatigueDay(clock),key=item.ToString(System.Globalization.CultureInfo.InvariantCulture);
         int points;
         if(item is 490025830 or 490026027)
         {

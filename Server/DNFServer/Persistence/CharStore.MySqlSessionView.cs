@@ -343,6 +343,18 @@ public sealed partial class CharStore
         root["duel_wins"] = snapshot.Duel.Wins;
         root["duel_losses"] = snapshot.Duel.Losses;
 
+        // B6 计数器映射：s9_character_counters → 旧版 DungeonCounts 字段（仅当前周期生效）。
+        var counterNow = DateTimeOffset.UtcNow;
+        root["dungeon_counts_day"] = CharStore.DungeonCountsDay(counterNow);
+        root["dungeon_counts_week"] = CharStore.DungeonCountsWeek(counterNow);
+        root["prey_week"] = CharStore.PreyWeek(counterNow);
+        foreach (MySqlCharacterCounter counter in snapshot.Counters)
+        {
+            string? periodKey = StorageRuntime.DungeonCounterPeriodKey(counter.CounterKey, counterNow);
+            if (periodKey != null && periodKey == counter.PeriodKey && counter.Used > 0)
+                root[counter.CounterKey] = counter.Used;
+        }
+
         var quests = snapshot.B2.Quests.OrderBy(q => q.Position).ToList();
         var accepted = new JsonArray();
         foreach (MySqlCharacterQuest quest in quests.Where(q => q.QuestState == "accepted"))

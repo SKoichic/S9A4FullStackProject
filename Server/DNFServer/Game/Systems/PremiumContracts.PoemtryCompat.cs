@@ -48,7 +48,7 @@ public sealed partial class CharStore
         try
         {
             var node = JsonNode.Parse(row.StateJson)?["character_services"];
-            if (node == null || node["day"]?.GetValue<string>() != FatigueDay(now)) return used;
+            if (node == null || node["day"]?.GetValue<string>() != FatigueRules.FatigueDay(now)) return used;
             if (node["used"] is JsonArray arr)
                 for (int i = 0; i < 8 && i < arr.Count; i++)
                     used[i] = (byte)Math.Clamp(arr[i]?.GetValue<int>() ?? 0, 0, 255);
@@ -60,7 +60,7 @@ public sealed partial class CharStore
     public static string WithServiceUsage(string stateJson, byte slot, byte value, DateTimeOffset now)
     {
         var root = JsonNode.Parse(stateJson)!.AsObject();
-        string day = FatigueDay(now);
+        string day = FatigueRules.FatigueDay(now);
         var arr = new JsonArray();
         byte[] current = new byte[8];
         if (root["character_services"] is JsonObject old && old["day"]?.GetValue<string>() == day &&

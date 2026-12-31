@@ -501,10 +501,10 @@ internal static class MySqlB4B5B6Commands
 			Assert(restored.B2.State.TownId == 71 && restored.B2.State.AreaId == 1
 				&& restored.B2.State.PosX == 200 && restored.B2.State.PosY == 300,
 				"restart readback preserves exit position");
-			Assert(restored.Fatigue.Fatigue == 156 && restored.Fatigue.DayKey == CharStore.FatigueDay(day2)
+			Assert(restored.Fatigue.Fatigue == 156 && restored.Fatigue.DayKey == FatigueRules.FatigueDay(day2)
 				&& restored.Fatigue.Revision == 2, "restart select rolls fatigue to the new day once");
 			Assert(restored.Duel.Wins == 101 && restored.Duel.Revision == 2, "restart readback preserves duel record");
-			Assert(restored.AdventureGroup.LoginDays == 2 && restored.AdventureGroup.LastLoginDay == CharStore.FatigueDay(day2),
+			Assert(restored.AdventureGroup.LoginDays == 2 && restored.AdventureGroup.LastLoginDay == FatigueRules.FatigueDay(day2),
 				"restart select increments adventure login day once per day");
 			Assert(restored.B3.Items.Count(i => i.ItemId == 490014161 && i.Quantity == 2) == 1,
 				"restart select does not pay the guide quest reward again");
@@ -633,6 +633,26 @@ internal static class MySqlB4B5B6Commands
 		Assert(directFlags.TryGetValue("3", out bool directFlag3) && directFlag3,
 			"tutorial flag direct write commits s9_account_tutorial_flags");
 
+		// B6 counter map: DungeonCounts state fields map onto s9_character_counters
+		// rows keyed by counter_key with their day / week / prey-week period key.
+		var counterState = System.Text.Json.Nodes.JsonNode.Parse(finalStateJson)!.AsObject();
+		counterState["oculus_daily"] = 2;
+		counterState["fiend_weekly"] = 1;
+		counterState["prey_weekly"] = 3;
+		string counterStateJson = counterState.ToJsonString();
+		runtime.CommitB6Direct(account, id, finalStateJson, counterStateJson);
+		DateTimeOffset counterNow = DateTimeOffset.UtcNow;
+		var counters = await MySqlB6Repository.LoadCountersAsync(runtime.Factory, account, id).ConfigureAwait(false);
+		Assert(counters.Any(c => c.CounterKey == "oculus_daily"
+			&& c.PeriodKey == CharStore.DungeonCountsDay(counterNow) && c.Used == 2),
+			"B6 counter map writes dungeon daily counters with the day period key");
+		Assert(counters.Any(c => c.CounterKey == "fiend_weekly"
+			&& c.PeriodKey == CharStore.DungeonCountsWeek(counterNow) && c.Used == 1),
+			"B6 counter map writes dungeon weekly counters with the Thursday week key");
+		Assert(counters.Any(c => c.CounterKey == "prey_weekly"
+			&& c.PeriodKey == CharStore.PreyWeek(counterNow) && c.Used == 3),
+			"B6 counter map writes raid weekly counters with the Saturday prey-week key");
+
 		// Exit reconcile: the final view is authoritative, structured domains
 		// absorb it and the temporary session_state document is cleaned up.
 		await runtime.ReconcileSessionExitAsync(snapshot, final, null,
@@ -669,6 +689,9 @@ internal static class MySqlB4B5B6Commands
 				"re-select keeps the account cargo items and attributes");
 			Assert(restored.AccountTutorialFlags.TryGetValue("3", out bool restoredFlag3) && restoredFlag3,
 				"re-select keeps the directly committed tutorial flag");
+			Assert(restored.Counters.Any(c => c.CounterKey == "oculus_daily" && c.Used == 2)
+				&& restored.Counters.Any(c => c.CounterKey == "prey_weekly" && c.Used == 3),
+				"re-select keeps the mapped dungeon counters");
 		}
 	}
 

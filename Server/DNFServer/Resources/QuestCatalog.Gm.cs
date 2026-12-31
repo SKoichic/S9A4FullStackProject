@@ -48,7 +48,7 @@ public static partial class QuestCatalog
             state=current;
             if(!again)break;
         }
-        string token=CharStore.GmToken(new{row.Id,row.Name,row.Level,row.StateJson,revision=switches.Read().Revision,ids,awaken,faction,day=CharStore.FatigueDay(DateTimeOffset.UtcNow)});
+        string token=CharStore.GmToken(new{row.Id,row.Name,row.Level,row.StateJson,revision=switches.Read().Revision,ids,awaken,faction,day=FatigueRules.FatigueDay(DateTimeOffset.UtcNow)});
         return new(token,ids.Distinct().ToArray(),entries.Values.ToArray());
     }
     private static Plan Compute(CharRow row,ActivityControl switches,bool awaken,uint faction)
@@ -144,7 +144,7 @@ public sealed partial class CharStore
     internal static CharRow DatedQuests(CharRow row)
     {
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
-        return ResetDailyQuests(root,FatigueDay(DateTimeOffset.UtcNow))?row with{StateJson=root.ToJsonString()}:row;
+        return ResetDailyQuests(root,FatigueRules.FatigueDay(DateTimeOffset.UtcNow))?row with{StateJson=root.ToJsonString()}:row;
     }
     internal object GmCompleteLevel(CharRow original,string token,bool awaken=false,uint faction=0)
     {
@@ -220,7 +220,7 @@ public sealed partial class CharStore
         }
         if(ids.Contains(6423u))
             ApplyThirdAwakening(row with{StateJson=root.ToJsonString()},root);
-        if(ids.Any(EpicQuests.IsDaily))root["quest_daily_day"]=FatigueDay(DateTimeOffset.UtcNow);
+        if(ids.Any(EpicQuests.IsDaily))root["quest_daily_day"]=FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
         return root;
     }
 }

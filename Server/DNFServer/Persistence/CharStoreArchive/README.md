@@ -4,6 +4,9 @@
 
 - `LegacyPostgresInitialization.cs.txt`：移出前的 `SchemaSql`、`InitializeDb()` 与 `ValidateDb()` 原文。
   - 移出原因：MySQL 的 schema 由 `Persistence/Storage/Migrations/` 下的版本化迁移和 `MySqlSchemaValidator` 管理；旧 PostgreSQL 建表 SQL 不再有调用方，也不应和新 MySQL schema 混用。
+- `CharStore.DailyFatigue.cs.txt`：2026-12-31 移出。
+  - 疲劳纯规则 `FatigueDay`/`NormalizeFatigueState` 迁到 `Persistence/FatigueRules.cs`（`FatigueRules` 静态类）；视图提交 `RefreshDailyFatigue` 留在 `Persistence/CharStore.DailyFatigueCommit.cs`，跨日通知处理器留在 `Game/Systems/GameServer.DailyFatigueRefresh.cs`。
+  - 移出原因：疲劳的存储 owner 已是 MySQL B6（选角 `EnsureFatigueAsync` 跨日补满，提交点 `CommitB6Direct` 直写 `s9_character_fatigue`），原文件不再承担存储职责；全仓库 45 个文件 / 88 处调用改为 `FatigueRules.*`。
 - 本目录不是编译输入；`CharStore` 其余活动逻辑仍由迁移批次逐域迁往 MySQL。
 
 ## 归档规则（2026-12-31 起）

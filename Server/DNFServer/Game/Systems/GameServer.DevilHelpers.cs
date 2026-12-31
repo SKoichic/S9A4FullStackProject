@@ -56,7 +56,7 @@ public sealed partial class GameServer
         {
             if (s.Selected?.Id!=row.Id || s.Account!=row.AccountId || !CurrentPlayer(s)) return;
             var at=DateTimeOffset.UtcNow;
-            string day=CharStore.FatigueDay(at);
+            string day=FatigueRules.FatigueDay(at);
             var receipts=st.DevilHelperDeliveries;
             if (receipts==null) return;
             string? previous=receipts.GetValueOrDefault(row.AccountId);

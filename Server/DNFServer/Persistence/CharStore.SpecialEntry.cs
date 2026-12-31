@@ -17,7 +17,7 @@ public sealed partial class CharStore {
   if(expected==null||kind is not (5 or 6))return null;
   if(kind==6 && (mode is not (0 or 2 or 3 or 6) || now==default || !OculusUnlocked(expected,mode)))return null;
   if(kind==5 && (expected.Level<(mode==4?100:95) || mode is not (0 or 1 or 2 or 4 or 6) || now==default))return null;
-  string state=NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson,now),now,out var c);
+  string state=NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(expected.StateJson,now),now,out var c);
   var root=JsonNode.Parse(state)!.AsObject();int fatigue=root["fatigue"]?.GetValue<int>()??156;
   int cost=SpecialFatigueCost(kind,mode);
   int debit=GmPanelRates.Cost(cost);
@@ -48,7 +48,7 @@ public sealed partial class CharStore {
  public CharRow[] RefundSpecialParty(CharRow[] rows,byte kind,DateTimeOffset now){
   if(kind is not (5 or 6)||rows==null||rows.Length<1||rows.Length>4||rows.Any(r=>r==null)||rows.Select(r=>r.Id).Distinct().Count()!=rows.Length)return null;
   var plans=rows.Select(r=>{
-   var root=JsonNode.Parse(NormalizeDungeonCountsState(NormalizeFatigueState(r.StateJson,now),now,out _))!.AsObject();
+   var root=JsonNode.Parse(NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(r.StateJson,now),now,out _))!.AsObject();
    if(root["special_entry_kind"]?.GetValue<int>()!=kind)return null;
    string prefix=kind==6?"oculus":"fiend";
    if(kind!=6 || !root.Remove("oculus_entry_unlimited") && ReadCount(root,"oculus_entry_mode")!=3)
@@ -119,7 +119,7 @@ public sealed partial class CharStore {
  private string PlanExileRun(CharRow expected, ushort mode, DateTimeOffset now, bool solo)
  {
   if (!ExileUnlocked(expected) || mode is not (0 or 2 or 6)) return null;
-  string state = NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson, now), now, out var c);
+  string state = NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(expected.StateJson, now), now, out var c);
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
   int cost=ExileRun.FatigueCost, daily=c.ExileDaily, weekly=c.ExileWeekly;
@@ -164,7 +164,7 @@ public sealed partial class CharStore {
   if (rows == null || rows.Length < 1 || rows.Length > 4 || rows.Any(r => r == null) || rows.Select(r => r.Id).Distinct().Count() != rows.Length) return null;
   var plans = rows.Select(r =>
   {
-   var root = JsonNode.Parse(NormalizeDungeonCountsState(NormalizeFatigueState(r.StateJson, now), now, out _))!.AsObject();
+   var root = JsonNode.Parse(NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(r.StateJson, now), now, out _))!.AsObject();
    if (root["exile_entry_day"] == null && root["exile_entry_week"] == null) return root.ToJsonString();
    bool unlimited=root.Remove("exile_entry_unlimited");
    if (root["exile_entry_day"]?.GetValue<string>() == DungeonCountsDay(now))
@@ -186,7 +186,7 @@ public sealed partial class CharStore {
  private string PlanBlackCrowRun(CharRow expected,uint dungeonId,DateTimeOffset now,byte difficulty,bool solo)
  {
   if(expected==null || expected.Level<100 || now==default || !BlackCrowRun.ValidDifficulty(dungeonId,difficulty))return null;
-  string state=NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson,now),now,out var c);
+  string state=NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(expected.StateJson,now),now,out var c);
   var root=JsonNode.Parse(state)!.AsObject();
   int fatigue=root["fatigue"]?.GetValue<int>()??156;
   bool charged=BlackCrowRun.IsChargedDungeon(dungeonId);
@@ -262,7 +262,7 @@ public sealed partial class CharStore {
      rows.Select(r=>r.Id).Distinct().Count()!=rows.Length)return null;
   var plans=rows.Select(r=>
   {
-   var root=JsonNode.Parse(NormalizeDungeonCountsState(NormalizeFatigueState(r.StateJson,now),now,out _))!.AsObject();
+   var root=JsonNode.Parse(NormalizeDungeonCountsState(FatigueRules.NormalizeFatigueState(r.StateJson,now),now,out _))!.AsObject();
    // Network callers bind the refund to this actual paid run. The public
    // store overload uses the last admitted mode (only dailies have room bits).
    if(run!=null && !CrowPaid(r,run,open:true))return null;

@@ -49,7 +49,7 @@ public sealed partial class CharStore
             RubyFloor03.Next(run.Floor-1)!=run.Route.Dungeon ||
             previous!=null && (previous.Week!=run.Week || previous.Floor+1!=run.Floor ||
                 !RubyReceipt03(row,previous,settled:true))) return null;
-        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
         var state=RubyState03(root,run.Week);
         if (state==null)
         {

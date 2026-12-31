@@ -30,7 +30,7 @@ public sealed partial class CharStore
         int owls=lines.Where(x=>IsShopOwl(x.Offer.Item)).Sum(x=>x.Quantity);
         if (owls>0 && OwlOrderConflict(original,owls)) return null;
         if (lines.Any(x=>FatiguePotions.CashShop(x.Offer.Item)) &&
-            FatigueDay(at)!=FatigueDay(DateTimeOffset.UtcNow)) return null;
+            FatigueRules.FatigueDay(at)!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow)) return null;
         if (!lines.Any(x=>x.Offer.Item==PandaDiscountPack ||
                          WeeklyCashBag(x.Offer.Item) || MonthlyCashProduct(x.Offer.Item)!=0))
             return CommitCharacterState(original,paid.StateJson);

@@ -61,7 +61,7 @@ internal static class LukeNormal
     }
     internal static Progress At(CharRow row,DateTimeOffset now)
     {
-        string day=CharStore.FatigueDay(now), week=CharStore.DungeonCountsWeek(now);
+        string day=FatigueRules.FatigueDay(now), week=CharStore.DungeonCountsWeek(now);
         var state=JsonNode.Parse(row.StateJson)?["luke_normal"];
         int side=DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber%2;
         int step=state?["day"]?.GetValue<string>()==day ? state["step"]!.GetValue<int>() : 0;

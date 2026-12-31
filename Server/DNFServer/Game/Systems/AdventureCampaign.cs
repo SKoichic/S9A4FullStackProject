@@ -113,7 +113,7 @@ public sealed partial class GameServer
         if(dungeon is <20001 or >20032 || s.Selected?.Level!=100 || !BladeTownGuideEnabled(s) || !BladeTraveller(s))return false;
         state=_store.GetBladeSong(s.Account);
         var j=state.Journal;
-        return state.CharId==s.Selected.Id && (j.AdventureDay!=CharStore.FatigueDay(DateTimeOffset.UtcNow) ||
+        return state.CharId==s.Selected.Id && (j.AdventureDay!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow) ||
               (j.AdventureDailyClears & (1u<<(dungeon-20001)))==0);
     }
 
@@ -155,7 +155,7 @@ public sealed partial class GameServer
                    || !BladeDailyEligible(s,run.Dungeon,out var state)){await Reject("daily-result");return;}
                 if(value==1){
                     var j=state.Journal;
-                    string day=CharStore.FatigueDay(DateTimeOffset.UtcNow);
+                    string day=FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
                     if(j.AdventureDay!=day){j.AdventureDay=day;j.AdventureDailyClears=0;}
                     j.AdventureDailyClears|=1u<<(run.Dungeon-20001);
                     Blade2021.Road(j,1);

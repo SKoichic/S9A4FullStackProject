@@ -32,7 +32,7 @@ public sealed partial class CharStore
         if (!WeddingMarried(row) || WeddingPartner(row)==null) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         if (!ReadWeddingBalance(root,out int old)) return null;
-        string today=FatigueDay(now);
+        string today=FatigueRules.FatigueDay(now);
         if (root["wedding_points_day"] is {} stamp)
         {
             if (stamp is not JsonValue v || !v.TryGetValue<string>(out string day)) return null;

@@ -259,6 +259,7 @@
   "CharStore.BranchEquipment.cs",
   "CharStore.CharacterOptions.cs",
   "CharStore.ConversionRules.cs",
+  "CharStore.DailyFatigue.cs",
   "CharStore.Economy.cs",
   "CharStore.Gear.cs",
   "CharStore.GmPrivilege.cs",
@@ -337,7 +338,7 @@
   "TownRobotSettings.cs",
   "WatcherBoxCatalog.cs"
  ],
- "B_only_cs_files_count": 731,
+ "B_only_cs_files_count": 735,
  "A_only_resources": [
   "v34-stackable-tabs.json"
  ]

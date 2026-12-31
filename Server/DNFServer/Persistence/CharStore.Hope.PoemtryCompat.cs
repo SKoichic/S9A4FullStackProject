@@ -22,7 +22,7 @@ public sealed partial class CharStore
     internal CharRow? PlanHopeEntry(CharRow row,Guid ticket,int maze,DateTimeOffset now)
     {
         if(!HopeUnlocked(row) || ticket==Guid.Empty || maze is <0 or >4) return null;
-        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
         var used=HopeUsage(root,now);
         if(root.ContainsKey(HopeQueue) || (!UnlimitedEntries && (used.Daily>=HopeDailyLimit || used.Weekly>=HopeWeekLimit)) ||
             ReadCount(root,"fatigue")<HopeCost || root[HopeStamp]?.GetValue<string>()==ticket.ToString("N"))return null;
@@ -37,7 +37,7 @@ public sealed partial class CharStore
     internal CharRow? PlanHopeArea(CharRow row,Guid ticket,int maze,int area,DateTimeOffset now)
     {
         if(!HopePaid(row,ticket,maze) || area is <0 or >8)return null;
-        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
         if(root.ContainsKey("hope_settled"))return null;
         int mask=ReadCount(root,"hope_area_paid");
         if((mask & (1<<area))!=0)return row;

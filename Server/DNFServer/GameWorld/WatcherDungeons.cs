@@ -119,7 +119,7 @@ public sealed partial class CharStore
         if (run == null || run.Token == Guid.Empty || row.Id != run.Character ||
             !WatcherDungeons.Routes.Any(r => r.Layout == run.Layout)) return null;
         var now = DateTimeOffset.UtcNow;
-        var current = row with { StateJson = NormalizeFatigueState(row.StateJson, now) };
+        var current = row with { StateJson = FatigueRules.NormalizeFatigueState(row.StateJson, now) };
         if (!CanEnterWatcher(current, run.Layout.Dungeon, difficulty, privilege,activities,ringStone)) return null;
         string? paid = PlanGuideCost(current, run.Layout.Dungeon, privilege,activities,ringStone);
         if (paid == null) return null;

@@ -227,7 +227,7 @@ public sealed partial class CharStore
             plans[i]=next;
         }
         // Admission and daily limits belong to the same server day for the whole roster.
-        if (FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow)) return null;
+        if (FatigueRules.FatigueDay(now)!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow)) return null;
         var result=CommitSpecialParty(rows,plans);
         return result==null ? null : new(result,slots,item);
     }

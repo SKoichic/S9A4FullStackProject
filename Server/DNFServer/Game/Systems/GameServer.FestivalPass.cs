@@ -39,7 +39,7 @@ public sealed partial class GameServer
         {
             using var state=System.Text.Json.JsonDocument.Parse(after.StateJson);
             if (state.RootElement.TryGetProperty("fatigue_day",out var day) &&
-                day.GetString()==CharStore.FatigueDay(now)) at=now;
+                day.GetString()==FatigueRules.FatigueDay(now)) at=now;
         }
         int used=Math.Max(0,CharStore.GetFatigueAt(before,at)-CharStore.GetFatigueAt(after,at));
         if (used==0 || !credit || !CurrentPlayer(s)) return used;

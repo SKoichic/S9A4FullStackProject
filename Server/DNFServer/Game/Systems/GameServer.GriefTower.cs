@@ -14,7 +14,7 @@ internal static class GriefTowerCN
     internal const uint First=5115;
     internal static bool Handles(uint dungeon) => dungeon is >=First and <=5214;
     internal static int Limit(int level) => 1+(level>=12 ? 3 : level>=7 ? 2 : level>=2 ? 1 : 0);
-    internal static string Today() => CharStore.FatigueDay(DateTimeOffset.UtcNow);
+    internal static string Today() => FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
     internal sealed record State(string Day="", int Passed=0, int Tries=0, bool Cleared=false, Guid Entry=default)
     {
         internal int Floor => Cleared ? Passed : Passed%100+1;

@@ -13,7 +13,7 @@ public sealed partial class CharStore
             run.Character!=row.Id || run.Account!=row.AccountId || !RubyUnlocked03(row) ||
             run.Week!=DungeonCountsWeek(now) || from.Week!=run.Week || from.Floor!=run.Floor ||
             from.Portal!=run.Route.Dungeon || !RubyReceipt03(row,from,true)) return null;
-        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var root=JsonNode.Parse(FatigueRules.NormalizeFatigueState(row.StateJson,now))!.AsObject();
         var state=RubyState03(root,run.Week);
         int fatigue=ReadCount(root,"fatigue");
         if (state==null || ReadCount(state,"portal")!=run.Route.Dungeon || fatigue<GmPanelRates.Cost(RubyFloor03.TombCost))

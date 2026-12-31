@@ -13,7 +13,7 @@ internal static class SoulRushCN
 {
     internal const uint Dungeon=337;
     internal const int Limit=120000;
-    internal static string Today() => CharStore.FatigueDay(DateTimeOffset.UtcNow);
+    internal static string Today() => FatigueRules.FatigueDay(DateTimeOffset.UtcNow);
     internal static byte Rank(int p) => p switch {>=100=>4, >=65=>3, >=40=>2, >=20=>1, _=>0};
 
     // N1475. Both difficulty buttons compare the same first byte with ranks 1..4.

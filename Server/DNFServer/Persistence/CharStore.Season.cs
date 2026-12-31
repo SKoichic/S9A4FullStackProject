@@ -40,7 +40,7 @@ public sealed partial class CharStore
 
         public void Reset(DateTimeOffset now)
         {
-            string day = FatigueDay(now), week = DungeonCountsWeek(now);
+            string day = FatigueRules.FatigueDay(now), week = DungeonCountsWeek(now);
             if (week != Week)
             {
                 Array.Clear(Tree, 4, 4);

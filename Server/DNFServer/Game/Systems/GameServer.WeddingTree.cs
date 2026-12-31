@@ -27,7 +27,7 @@ public sealed partial class CharStore
             stamp==null || stamp.Length!=8 || !stamp.All(char.IsAsciiDigit) ||
             data[4] is not JsonValue water || !water.TryGetValue<int>(out int used) || used is <0 or >2)
             return false;
-        string today=FatigueDay(now);
+        string today=FatigueRules.FatigueDay(now);
         if (string.CompareOrdinal(stamp,today)>0) return false;
         crop=new(tree,expires,growth,today,stamp==today?used:0);
         return true;
@@ -60,7 +60,7 @@ public sealed partial class CharStore
             reason="请先空出花圃，再选择爱情树种子。";
             uint kind=item switch {10002766=>1u,10002768=>2u,10002767=>3u,_=>0u};
             if (kind==0 || tree!=null) return null;
-            tree=new(kind,checked((uint)now.AddDays(30).ToUnixTimeSeconds()),0,FatigueDay(now),0);
+            tree=new(kind,checked((uint)now.AddDays(30).ToUnixTimeSeconds()),0,FatigueRules.FatigueDay(now),0);
         }
         else
         {

@@ -16,8 +16,8 @@
 | B5 | 公会/申请/贡献/公会仓库 | `GameServer.Guild.cs`（`TryGuildAsync`，80+ 处 `_store` 调用） | `_file.GuildRegistry`（MySQL 会话视图里为空，未从 B5 种子） | `MySqlB5Repository` 公会系列 |
 | B5 | 好友/黑名单/婚姻 | `Social*.cs`、`Wedding*.cs`（`EditAccountFriends`/`AccountFriends`/`WeddingPartner` 等） | `_file.SocialAccounts`（视图未种子） | `MySqlB5Repository` 关系系列 |
 | B6 | 冒险团经济/档案/商店 | `AdventureEconomy.cs`、`CharStore.Adventure*.cs`（op1337/1395/1406/1491/1795-1805/1833-1836/186x…） | `_file.AdventureLedgers`/`AdventureAccounts` + 写穿账号文档 | 结构化或版本化文档命令 + 事务（当前写穿文档已保数据不丢） |
-| B6 | 疲劳/决斗 | 副本入口/结算、疲劳药、决斗结算等一切经 `CommitCharacterState` 的路径 | **已直写（2026-12-31 二批）**：提交点比对 `fatigue`、`duel_*` 并在返回前写 `s9_character_fatigue`/`s9_character_duel_records`；`NormalizeFatigueState` 等纯规则仍在 `DailyFatigue.cs` | 先把纯规则调用方迁到类型化疲劳读取，再归档 `DailyFatigue.cs` |
-| B6 | 计数器/奖励回执 | `CharStore.DungeonCounts.cs`（`oculus_daily`/`fiend_weekly`/`ozma_*`/`exile_*`/`blackcrow_*`/`sirocco_raid_*` 等 25 项日/周计数）、引导/活动奖励 | 角色状态 JSON 视图 | `MySqlB6Repository.AdjustCounterAsync/GrantRewardAsync`；需先定 `counter_key`/`period_key` 映射表，**尚未接入** |
+| B6 | 疲劳/决斗 | 副本入口/结算、疲劳药、决斗结算等一切经 `CommitCharacterState` 的路径 | **已直写（2026-12-31 二批）**：提交点比对 `fatigue`、`duel_*` 并在返回前写 `s9_character_fatigue`/`s9_character_duel_records`；纯规则已迁到 `Persistence/FatigueRules.cs`，原 `CharStore.DailyFatigue.cs` 已归档 | 无（视图提交点 `RefreshDailyFatigue` 仍留作跨日归一） |
+| B6 | 计数器/奖励回执 | `CharStore.DungeonCounts.cs`（26 个日/周/prey 周字段：`oculus_*`、`fiend_*`、`ozma_*`、`prey_*`、`exile_*`、`blackcrow_*`、`sirocco_raid_*`、`cosmofiend_*`）、引导/活动奖励 | **计数器已直写（2026-12-31 三批）**：映射表见 `StorageSessionCounters.cs`，提交点直写 `s9_character_counters`，选角由快照回播当前周期值；奖励回执仍走旧路径 | `MySqlB6Repository.GrantRewardAsync` 奖励回执待接 |
 | B6 | 战令/赛季/恶魔契约/PC房/红宝石箱/收藏箱 | `BattlePass`、`Seasons`、`DevilServices`、`PcRoomClaims`、`RubyChests`、`SharedCollectBoxes` 等账号级字典 | `FileDb` 视图（**MySQL 会话未种子**） | MySQL 账号域表/文档；需先在选角种子并纳入回彻或直写 |
 | B3 | 装备/背包交互（穿戴、分解、强化、特殊栏位等） | `Bag*.cs`、`Equipment*.cs` 等（Inventory/Equipment 关键字约 280+ 处 `_store` 调用） | 角色状态 JSON 视图（写穿/回彻） | `MySqlB3Repository` 物品/容器命令 |
 | B2 | 普通任务、技能学习/重置、转职/觉醒 | `GameServer.cs` 任务/技能分支（Quest 关键字 200+ 处） | 角色状态 JSON 视图（写穿/回彻） | `MySqlB2Repository` 技能/任务/成长命令 |
@@ -33,19 +33,25 @@
 
 - **疲劳、决斗履历**：新增 `Persistence/Storage/StorageSessionB6Direct.cs`，在唯一提交点 `CommitCharacterState` 成功发布视图后调用 `Runtime.CommitB6Direct(before, after)`：比对 `fatigue`、`duel_grade/duel_win_point/duel_wins/duel_losses`，有变化则在一个 UoW 内锁账号→角色→B6 行并写 `s9_character_fatigue` / `s9_character_duel_records`，**在提交返回前完成**（协议应答时 MySQL 已是新值）。所有经该提交点的协议路径（副本入口扣疲劳、疲劳药、每日跨日重置、决斗结算等）自动覆盖，无需逐个改接。直写失败只记 `DIAG mysql-session-write-failed what=b6-direct`，不阻断玩法，写穿泵与退出回彻仍兜底。
 - **账号教程/指引标志（op143 scope=1）**：`GameServer.cs` case 143 在 MySQL 会话中先 `await _storageRuntime.SetAccountTutorialFlagAsync(account, flag)` 提交 `s9_account_tutorial_flags`，再 `_store.SetAccountFlag(..., persist:false)` 更新视图缓存（本会话 N715 使用），然后才回 ACK；`local-file` 路径保持原样。
-- **未完成：计数器/奖励回执**。`s9_character_counters` 是通用 `(counter_key, period_key, used)` 表，而旧版计数是 `CharStore.DungeonCounts.cs` 的 25 个固定 JSON 字段（`oculus_daily`/`fiend_weekly`/`ozma_*`/`exile_*`/`blackcrow_*`/`sirocco_raid_*` 等，日/周/周六 06:00 多套周期键），接入前需先出「字段 → counter_key + period_key + 上限」映射表并在选角把行播回视图；本批未动，列为下一批首项。
-- **DailyFatigue 未归档**：`CharStore.DailyFatigue.cs` 同时包含 `FatigueDay`/`NormalizeFatigueState` 等纯规则（约 90 处调用）和 `RefreshDailyFatigue` 视图提交。直写接入后其存储职责已被 `CommitB6Direct` + `EnsureFatigueAsync` 取代，但文件本身仍被纯规则引用，不能整体移入 `CharStoreArchive`；待纯规则调用方改为类型化疲劳读取后再归档（见 §3）。
+### 第三批（2026-12-31）：DungeonCounts 计数器映射接入 + 归档 DailyFatigue
+
+- **计数器映射表**：新增 `Persistence/Storage/StorageSessionCounters.cs`。`counter_key` 沿用旧状态字段名，`period_key` 按重置周期取 China 06:00 日期键：日计数 14 项（`oculus_daily`、`oculus_abyss_reward_daily`、`fiend_daily`、`ozma_daily`、`prey_daily`、`exile_daily`、`blackcrow_daily`、`blackcrow_final_daily`、`blackcrow_daily_522..525`、`sirocco_raid_daily`、`cosmofiend_daily`）→ `DungeonCountsDay`；周四周计数 8 项（`oculus_weekly`、`oculus_reward_weekly`、`fiend_weekly`、`exile_weekly`、`exile_boss_reward_weekly`、`exile_card_weekly`、`blackcrow_weekly`、`blackcrow_reward_weekly`）→ `DungeonCountsWeek`；周六 prey 周 4 项（`prey_weekly`、`ozma_weekly`、`sirocco_raid_weekly`、`cosmofiend_weekly`）→ `PreyWeek`。
+- **提交点直写**：`CommitB6Direct` 同时比对上述 26 个字段，变化项在同一个 UoW 内 `SetCounterAsync`（新增于 `MySqlB6Repository`，按绝对 `used` 写入；同 `counter_key` 的旧周期行同事务删除，避免按日累积）。
+- **选角回播**：`BuildMySqlLegacyState` 先写入当前 `dungeon_counts_day`/`dungeon_counts_week`/`prey_week`，再把 `snapshot.Counters` 中周期匹配的行写回状态字段，避免 `NormalizeDungeonCountsState` 把新一天的值误清零。
+- **奖励回执未接**：`GrantRewardAsync`（`s9_character_reward_receipts`）仍只有选角引导 6404 与测试在用，玩法内奖励仍走旧状态字段。
+- **DailyFatigue 已归档**：`CharStore.DailyFatigue.cs` → `CharStoreArchive/CharStore.DailyFatigue.cs.txt`。纯规则 `FatigueDay`/`NormalizeFatigueState` 迁入 `Persistence/FatigueRules.cs`（`CharStore.StateViews`/`ResetDailyQuests`/`ResetDiamond`/`ResetRoom` 改为 internal 供调用）；视图提交 `RefreshDailyFatigue` 留在 `Persistence/CharStore.DailyFatigueCommit.cs`，跨日通知处理器留在 `Game/Systems/GameServer.DailyFatigueRefresh.cs`；全仓库 45 个文件 88 处调用改为 `FatigueRules.*`。
 
 ## 3. 归档规则（CharStoreArchive）
 
 - 只有当某域的**存储 owner 已完全在 MySQL**、协议/计算路径不再通过 `FileDb` 视图读写该域数据后，才把该域的 `CharStore*.cs` 片段（或整文件）以 `.cs.txt` 移入 `Persistence/CharStoreArchive/`，并在该目录 `README.md` 追加一行：文件名、移出原因、原调用方改用的 MySQL 命令。
 - 归档文件不参与编译，不允许生产代码引用；归档前须确认 `grep _store.<域方法>` 与 `CharStore.<域方法>` 无活动调用方。
-- 当前**没有新增归档**：各域协议路径仍在使用视图/旧文件（见上表）；`CharStore.DailyFatigue.cs` 因纯规则（`FatigueDay`/`NormalizeFatigueState`，约 90 处调用）仍被引用而不能归档。最先满足归档条件的候选依次是 `CharStore.DailyFatigue.cs`（搬走纯规则调用方后）与 `CharStore.AccountCargo.cs`（接 B3 金库直写后）。
+- 已归档：2026-12-31 `CharStore.DailyFatigue.cs` → `CharStoreArchive/CharStore.DailyFatigue.cs.txt`（纯规则改由 `FatigueRules` 提供，疲劳存储由 MySQL B6 承担）。
+- 下一个满足归档条件的候选是 `CharStore.AccountCargo.cs` / `CharStore.AccountCargoItems.cs`（需先把金库开启/扩容、存取金币与物品的协议路径改为 `MySqlB3Repository` 直写，并迁完 `AccountCargoSnapshot` 的视图读取方）。
 
 ## 4. 后续批次顺序（建议）
 
-1. B6 剩余：计数器/奖励回执（先定 `DungeonCounts` 字段→`s9_character_counters` 映射表，选角播回视图）；随后把疲劳纯规则调用方迁出 `CharStore` 并归档 `DailyFatigue.cs`。
-2. B3 直写：背包/装备交互与金库操作改走 `MySqlB3Repository`；随后归档 `CharStore.AccountCargo*.cs`。
+1. ~~B6 疲劳/决斗/教程标志直写~~（二批已完成）；~~DungeonCounts 计数器映射接入 + 归档 DailyFatigue~~（三批已完成）；剩余奖励回执 `GrantRewardAsync` 待接。
+2. **B3 直写（下一批）**：背包/装备交互与金库操作改走 `MySqlB3Repository`；随后归档 `CharStore.AccountCargo*.cs`。
 3. B4 邮箱：`AuctionHouse.cs` 邮件路径改 `MySqlMailRepository`，`AuctionState` 邮件字段退场。
 4. B5 社交/公会/婚姻：视图种子缺位，优先级高于单纯性能类改造；接 `MySqlB5Repository`。
 5. B6 账号级字典（战令/赛季/契约/PC房/红宝箱/收藏箱）建表或受限文档并接入选角种子。

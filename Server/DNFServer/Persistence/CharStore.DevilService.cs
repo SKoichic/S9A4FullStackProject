@@ -38,7 +38,7 @@ public sealed partial class CharStore
     private CharRow? CommitService(CharRow row,DateTimeOffset at,Func<DevilService,ServiceEdit?> plan,
         bool termsOnly=false)
     {
-        string account=row.AccountId, day=FatigueDay(at);
+        string account=row.AccountId, day=FatigueRules.FatigueDay(at);
         ServiceEdit? Edit(DevilService? prior)
         {
             var current=(prior??new DevilService(day)).Today(day);

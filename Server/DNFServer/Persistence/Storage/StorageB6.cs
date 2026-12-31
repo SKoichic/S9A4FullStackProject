@@ -55,7 +55,7 @@ internal static class MySqlB6Repository
 		if (character == null)
 			throw new ArgumentNullException(nameof(character));
 		DateTime now = nowUtc ?? DateTime.UtcNow;
-		string dayKey = CharStore.FatigueDay(new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc)));
+		string dayKey = FatigueRules.FatigueDay(new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc)));
 		await unitOfWork.ExecuteAsync(
 			"INSERT INTO `s9_character_fatigue` (`character_id`, `day_key`, `fatigue`, `fatigue_limit`, `revision`, "
 			+ "`updated_at_utc`) VALUES (@character, @day, @fatigue, @limit, 1, UTC_TIMESTAMP(6))", parameters =>
@@ -90,7 +90,7 @@ internal static class MySqlB6Repository
 		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
 		MySqlCharacterFatigue fatigue = await LockFatigueAsync(unitOfWork, characterId, cancellationToken).ConfigureAwait(false)
 			?? throw Error("character_progress_incomplete", "Character fatigue has not been initialized.");
-		string today = CharStore.FatigueDay(now);
+		string today = FatigueRules.FatigueDay(now);
 		if (string.CompareOrdinal(fatigue.DayKey, today) >= 0)
 			return fatigue;
 		await unitOfWork.ExecuteAsync(
@@ -476,6 +476,60 @@ internal static class MySqlB6Repository
 		}
 		return await LockCounterAsync(unitOfWork, characterId, counterKey, periodKey, cancellationToken).ConfigureAwait(false)
 			?? throw new MySqlStorageException("Counter row disappeared inside its transaction.");
+	}
+
+	// 绝对写入口：把旧版状态里的计数字段直接映射为一条 (counter_key, period_key, used) 行。
+	// 同一 counter_key 只保留当前周期的一行，旧周期行在同事务内清理（避免按日累积）。
+	internal static async Task SetCounterAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int characterId, string counterKey, string periodKey,
+		int used, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		ValidateCharacterId(characterId);
+		counterKey = MySqlStorageValidation.AsciiToken(counterKey, nameof(counterKey), 64);
+		periodKey = MySqlStorageValidation.AsciiToken(periodKey, nameof(periodKey), 32);
+		if (used < 0 || used > MaxCounterUse)
+			throw new ArgumentOutOfRangeException(nameof(used), "Counter value is out of range.");
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		await LockCharacterAsync(unitOfWork, accountId, characterId, cancellationToken).ConfigureAwait(false);
+		MySqlCharacterCounter? current = await LockCounterAsync(unitOfWork, characterId, counterKey, periodKey,
+			cancellationToken).ConfigureAwait(false);
+		await unitOfWork.ExecuteAsync(
+			"DELETE FROM `s9_character_counters` WHERE `character_id` = @character AND `counter_key` = @key "
+			+ "AND `period_key` <> @period", parameters =>
+			{
+				parameters.AddWithValue("@character", characterId);
+				parameters.AddWithValue("@key", counterKey);
+				parameters.AddWithValue("@period", periodKey);
+			}, cancellationToken).ConfigureAwait(false);
+		if (current == null)
+		{
+			if (used == 0) return;
+			await unitOfWork.ExecuteAsync(
+				"INSERT INTO `s9_character_counters` (`character_id`, `counter_key`, `period_key`, `used`, `revision`, "
+				+ "`updated_at_utc`) VALUES (@character, @key, @period, @used, 1, UTC_TIMESTAMP(6))", parameters =>
+				{
+					parameters.AddWithValue("@used", used);
+					parameters.AddWithValue("@character", characterId);
+					parameters.AddWithValue("@key", counterKey);
+					parameters.AddWithValue("@period", periodKey);
+				}, cancellationToken).ConfigureAwait(false);
+		}
+		else if (current.Used != used)
+		{
+			await unitOfWork.ExecuteAsync(
+				"UPDATE `s9_character_counters` SET `used` = @used, `revision` = `revision` + 1, "
+				+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `character_id` = @character AND `counter_key` = @key "
+				+ "AND `period_key` = @period", parameters =>
+				{
+					parameters.AddWithValue("@used", used);
+					parameters.AddWithValue("@character", characterId);
+					parameters.AddWithValue("@key", counterKey);
+					parameters.AddWithValue("@period", periodKey);
+				}, cancellationToken).ConfigureAwait(false);
+		}
 	}
 
 	public static async Task<IReadOnlyList<MySqlCharacterCounter>> LoadCountersAsync(

@@ -725,7 +725,7 @@ internal static class MySqlB0Commands
 				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
 			MySqlCharacterDuelRecord firstDuel = await MySqlB6Repository.LoadDuelRecordAsync(
 				factory, "legacy-first", first.CharacterId).ConfigureAwait(false);
-			string gameDay = CharStore.FatigueDay(new DateTimeOffset(
+			string gameDay = FatigueRules.FatigueDay(new DateTimeOffset(
 				DateTime.SpecifyKind(completionNow, DateTimeKind.Utc)));
 			Assert(firstState.Skills.Count == SkillBranches.Initial(0, 1, 1).Length
 				&& firstState.State.TownId == 38 && firstState.State.AreaId == 0

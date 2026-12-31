@@ -68,7 +68,7 @@ public sealed partial class CharStore
         {
             if(!RestoreWeeklyDaily(row,root,item,now) ||
                WriteDebitedInventory(row,root,remaining,now) is not {} dailyState ||
-               FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow))return null;
+               FatigueRules.FatigueDay(now)!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow))return null;
             return CommitCharacterState(row,dailyState);
         }
         root=JsonNode.Parse(NormalizeDungeonCountsState(root.ToJsonString(),now,out var c))!.AsObject();
@@ -138,7 +138,7 @@ public sealed partial class CharStore
             default:return null;
         }
         if (WriteDebitedInventory(row,root,remaining,now) is not {} state ||
-            FatigueDay(now)!=FatigueDay(DateTimeOffset.UtcNow)) return null;
+            FatigueRules.FatigueDay(now)!=FatigueRules.FatigueDay(DateTimeOffset.UtcNow)) return null;
         return CommitCharacterState(row,state);
     }
 }

@@ -19,7 +19,7 @@ public sealed partial class CharStore
         var data=new byte[5+8*9];
         data[0]=1;
         data[1]=1;
-        var terms=ReadDevilService(row.AccountId)?.Today(FatigueDay(at));
+        var terms=ReadDevilService(row.AccountId)?.Today(FatigueRules.FatigueDay(at));
         void Put(int id,long until,int used)
         {
             if (until<=now || until>uint.MaxValue) return;
