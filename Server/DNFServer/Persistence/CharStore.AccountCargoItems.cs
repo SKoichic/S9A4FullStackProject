@@ -81,6 +81,22 @@ public sealed partial class CharStore {
   var virtualRow=AccountCargoVirtual(expected,snapshot);var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,0);
   return FinishAccountCargoPlan(expected,snapshot,plan);
  }
+ // C19 仓储物品存取：只规划不提交（C19 独立 MySQL 命令用）。与 MoveAccountCargo
+ // 同一校验/规划（PlanPersonalCargo），返回（新角色状态 JSON, 新账号金库快照 JSON, 落点槽）。
+ internal (string State,string Cargo,int Slot) PlanAccountCargoMove(CharRow expected,bool deposit,int source,int target,uint count,long item){
+  if(expected==null)return(null,null,0);var snapshot=AccountCargoSnapshot(expected.AccountId);int capacity=snapshot["Capacity"]?.GetValue<int>()??0;if(capacity<=0)return(null,null,0);
+  if(deposit&&(!AccountCargoPolicy.Allows(item,GetUnsealed(expected).ContainsKey(source))||source<=1))return(null,null,0);
+  if(deposit && SharedStone(item) && DatedJarStone(expected,source))return(null,null,0);
+  if(deposit && GetCraftState(expected).GetValueOrDefault(source) is {} craft &&
+     craft.Item==item && (craft.PurifiedSoul || craft.Inherited || craft.Fusion!=null || craft.BoundByWear))return(null,null,0);
+  var virtualRow=AccountCargoVirtual(expected,snapshot);var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,null,0);
+  var state=JsonNode.Parse(plan.State)!.AsObject();var next=(JsonObject)snapshot.DeepClone();next["Items"]=state["personal_cargo_items"]!.DeepClone();
+  CopySpiritCargoWeek(next,state);CopyRaidCargoWeek(next,state);CopyPcCargoDay(next,state);CopySpecialWeek(next,state);
+  var attributes=new JsonObject();
+  foreach(string key in CargoAttributes){var selected=new JsonObject();if(state[key] is JsonObject all)foreach(var pair in all)if(int.TryParse(pair.Key,out int n)&&n>=131072&&n<196608)selected[pair.Key]=pair.Value?.DeepClone();attributes[key]=selected;}next["Attributes"]=attributes;
+  var original=JsonNode.Parse(expected.StateJson)!.AsObject();if(original["personal_cargo_items"]==null)state.Remove("personal_cargo_items");else state["personal_cargo_items"]=original["personal_cargo_items"]!.DeepClone();CopySpiritCargoWeek(state,original);CopyRaidCargoWeek(state,original);CopyPcCargoDay(state,original);CopySpecialWeek(state,original);ReplaceCargoAttributes(state,original);
+  return(state.ToJsonString(),next.ToJsonString(),plan.Slot);
+ }
  // C307 存金币 / C308 取金币（110cn 协议索引：4B U32 金额，ACK=[1]+U32
  // 金额由客户端增减身上金币）。此前未实作，客户端送 307 无回复，
  // 金钱存不进账号仓库（2026-12-25 日志 unknown opcode=307）。
@@ -199,7 +215,27 @@ public static partial class Packets {
 }
 public sealed partial class GameServer {
  private async Task HandleAccountCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort target,uint count,uint item,byte[] body){
-  var moved=CurrentPlayer(s)&&s.Phase=="Town"&&!GoodsReplay(s,s.Selected.Id,19,body)&&(source==0&&destination==12||source==12&&destination==0)?_store.MoveAccountCargo(s.Selected,source==0,sourceSlot,target,count,item):(Row:(CharRow)null,Slot:0);
+  (CharRow Row,int Slot) moved=(null,0);
+  if(s.MySqlSession!=null && _storageRuntime!=null)
+  {
+   // B3 直写：先用同一 PlanPersonalCargo 在视图行上算出计划，再作为独立 MySQL 事务提交
+   // （背包容器 + 账号金库），提交成功后用旧视图方法同步缓存。
+   if(CurrentPlayer(s)&&s.Phase=="Town"&&!GoodsReplay(s,s.Selected.Id,19,body)&&(source==0&&destination==12||source==12&&destination==0))
+   {
+    var expected=s.Selected;
+    var plan=_store.PlanAccountCargoMove(expected,source==0,sourceSlot,target,count,item);
+    if(plan.State!=null)
+    {
+     try
+     {
+      if(await _storageRuntime.MoveAccountCargoAsync(s.Account!,expected.Id,plan.State,plan.Cargo))
+       moved=_store.MoveAccountCargo(expected,source==0,sourceSlot,target,count,item);
+     }
+     catch(MySqlDomainException ex){ _log.Write("DIAG account-cargo-move-direct-failed code="+ex.Code); }
+    }
+   }
+  }
+  else moved=CurrentPlayer(s)&&s.Phase=="Town"&&!GoodsReplay(s,s.Selected.Id,19,body)&&(source==0&&destination==12||source==12&&destination==0)?_store.MoveAccountCargo(s.Selected,source==0,sourceSlot,target,count,item):(Row:(CharRow)null,Slot:0);
   if(moved.Row==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,source,destination,item),"account-cargo-move-rejected19");return;}
   GoodsReplay(s,moved.Row.Id,19,body,true);
   ApplyTicketRow(s,moved.Row);await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(source,sourceSlot,count,destination,(ushort)moved.Slot),"account-cargo-moved19");await SendItemMain13Async(stream,s);

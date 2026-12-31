@@ -831,6 +831,23 @@ internal static class MySqlB4B5B6Commands
 				"account cargo gold withdraw credits the character wallet");
 			Assert(!await restarted.MoveAccountCargoGoldAsync(cargoAccount, cargoHero.CharacterId, false, 6_000),
 				"account cargo gold withdraw rejects more than the cargo balance");
+
+			// C19 direct command: the legacy plan output is applied transactionally
+			// to the bag container and the account cargo snapshot.
+			var c19State = System.Text.Json.Nodes.JsonNode.Parse(CharStore.NewState(0, 60, 1))!.AsObject();
+			c19State["inventory"] = new System.Text.Json.Nodes.JsonArray(
+				new System.Text.Json.Nodes.JsonArray(5, 3037, 40));
+			string c19PlannedCargo = "{\"Capacity\":24,\"Gold\":5000,\"Items\":[[0,3037,60]],\"Attributes\":{}}";
+			Assert(await restarted.MoveAccountCargoAsync(cargoAccount, cargoHero.CharacterId,
+					c19State.ToJsonString(), c19PlannedCargo), "C19 direct command commits the bag and account cargo plan");
+			var heroAfterC19 = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(heroAfterC19.Items.Any(i => i.Container == MySqlB3Repository.ContainerInventory
+				&& i.ItemId == 3037 && i.Quantity == 40), "C19 direct command updates the bag stack");
+			var cargoAfterC19 = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(cargoAfterC19.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == 3037 && i.Quantity == 60),
+				"C19 direct command stores the deposited cargo item");
 		}
 	}
 

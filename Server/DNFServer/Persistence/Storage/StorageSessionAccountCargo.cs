@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using MySqlConnector;
@@ -144,6 +145,72 @@ internal sealed partial class StorageRuntime
 		return value == null || value == DBNull.Value ? 0
 			: Convert.ToInt64(value, CultureInfo.InvariantCulture);
 	}
+
+	// C19 仓储物品存取直写：处理器先用 CharStore.PlanAccountCargoMove 在视图行上算出
+	// 计划（同旧版 PlanPersonalCargo 规则），本命令把计划结果——角色背包与账号金库——
+	// 在一个 UoW 内作为独立事务提交（背包 SyncCharacterContainerAsync、金库
+	// SyncAccountCargoAsync）。提交成功后处理器再调用旧视图方法同步缓存。
+	public async Task<bool> MoveAccountCargoAsync(string account, int characterId, string plannedStateJson,
+		string plannedCargoJson, CancellationToken cancellationToken = default)
+	{
+		if (string.IsNullOrEmpty(plannedStateJson) || string.IsNullOrEmpty(plannedCargoJson)) return false;
+		JsonObject cargo;
+		try
+		{
+			if (JsonNode.Parse(plannedCargoJson) is not JsonObject parsed) return false;
+			cargo = parsed;
+		}
+		catch { return false; }
+		int capacity = Math.Max(0, ReadJsonInt(cargo["Capacity"]));
+		long gold = Math.Max(0, ReadJsonLong(cargo["Gold"]));
+		var items = new List<MySqlContainerRow>();
+		if (cargo["Items"] is JsonArray rows)
+		{
+			foreach (JsonNode? node in rows)
+			{
+				if (node is not JsonArray row || row.Count < 3) continue;
+				int slot = ReadJsonInt(row[0]);
+				long itemId = ReadJsonLong(row[1]);
+				long count = ReadJsonLong(row[2]);
+				if (slot is < 0 or > short.MaxValue || itemId is <= 0 or > uint.MaxValue || count < 1) continue;
+				items.Add(new MySqlContainerRow(slot, (uint)itemId, (int)Math.Min(count, int.MaxValue)));
+			}
+		}
+		var attributes = new Dictionary<int, string>();
+		var bySlot = new Dictionary<int, JsonObject>();
+		foreach (string attributeKey in new[] { "unsealed", "durability", "equipment_craft", "change_ability", "AdventureExpiry" })
+		{
+			if (cargo[attributeKey] is not JsonObject group) continue;
+			foreach (var pair in group)
+			{
+				if (!int.TryParse(pair.Key, out int key) || key < 131072 || key >= 196608 || pair.Value == null) continue;
+				int slot = key - 131072;
+				if (!bySlot.TryGetValue(slot, out JsonObject? obj)) bySlot[slot] = obj = new JsonObject();
+				obj[attributeKey] = pair.Value.DeepClone();
+			}
+		}
+		foreach (var (slot, perSlot) in bySlot) attributes[slot] = perSlot.ToJsonString();
+		var plannedRow = new CharRow(characterId, account, 0, string.Empty, 1, 0, plannedStateJson);
+		List<MySqlContainerRow> inventory = BuildInventoryRows(plannedRow);
+		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockAccountRowAsync(uow, account, cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockCharacterRowAsync(uow, characterId, cancellationToken).ConfigureAwait(false);
+		await MySqlB3Repository.SyncCharacterContainerAsync(uow, account, characterId,
+			MySqlB3Repository.ContainerInventory, inventory, cancellationToken).ConfigureAwait(false);
+		await MySqlB3Repository.SyncAccountCargoAsync(uow, account, capacity, gold, items, attributes, cancellationToken)
+			.ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return true;
+	}
+
+	private static int ReadJsonInt(JsonNode? node)
+		=> node is JsonValue value && value.TryGetValue<int>(out int parsed) ? parsed
+			: node is JsonValue longValue && longValue.TryGetValue<long>(out long longParsed)
+				? (int)Math.Clamp(longParsed, int.MinValue, int.MaxValue) : 0;
+
+	private static long ReadJsonLong(JsonNode? node)
+		=> node is JsonValue value && value.TryGetValue<long>(out long parsed) ? parsed
+			: node is JsonValue intValue && intValue.TryGetValue<int>(out int intParsed) ? intParsed : 0;
 
 	private static async Task<int> ReadCharacterLevelAsync(MySqlUnitOfWork uow, int characterId,
 		CancellationToken cancellationToken)

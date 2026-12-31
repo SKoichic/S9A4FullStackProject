@@ -70,6 +70,13 @@
 - **C19 存取物品现状**：`HandleAccountCargoMoveAsync` → `_store.MoveAccountCargo` → `CommitAccountCargoItems` 内部先 `CommitCharacterState`（`CommitB3Direct` 同步背包容器）再 `EnqueueAccountCargoDocument`（`CommitAccountCargoDirect` → `SyncAccountCargoAsync` 同步账号金库物品/属性），两步都在返回前同步落库，因此 C19 在 ACK 前已写入 MySQL（失败只记 DIAG）。尚未改成独立的「仓储命令先提交」形态：`PlanPersonalCargo` 是 100+ 行依赖视图状态的堆叠/属性/锁槽/过期规则，需整段移植到类型化模型后再做，留待下一批。
 - 自测：C307 存 2 万（角色 5 万→3 万、仓库 0→2 万）、C308 取 1.5 万（仓库 2 万→5 千、角色 3 万→4.5 万）、超余额取款拒绝；隔离套件全过。
 
+### 第八批（2026-12-31）：C19 存取物品独立命令（移植 PlanPersonalCargo）
+
+- `CharStore.AccountCargoItems.cs` 新增 `PlanAccountCargoMove(expected, deposit, source, target, count, item)`：与 `MoveAccountCargo` 同一校验（`AccountCargoPolicy.Allows`、`SharedStone/DatedJarStone`、craft 绑定判定）与 `PlanPersonalCargo` 规划，但只返回（新角色状态 JSON、新账号金库快照 JSON、落点槽），不提交视图。
+- 新增 `StorageRuntime.MoveAccountCargoAsync(account, characterId, plannedStateJson, plannedCargoJson)`：解析计划里的金库（容量/仓库金币/物品/属性 key `131072+slot`）与背包（`BuildInventoryRows`），单 UoW 锁账号→角色，`SyncCharacterContainerAsync(inventory)` + `SyncAccountCargoAsync` 作为独立 MySQL 事务提交。
+- `HandleAccountCargoMoveAsync` 在 MySQL 会话：先 `PlanAccountCargoMove` 得到计划 → `MoveAccountCargoAsync` 提交 → 成功后 `_store.MoveAccountCargo` 同步视图缓存（钩子幂等）；`local-file` 不变。C19 至此与 C305/C306/C64/C307/C308 同为「仓储命令先提交、视图后同步」形态。
+- 自测：给出计划输出（背包 `3037×100→40`、金库新增 `[0,3037,60]`）断言事务落库后 DB 背包数量 40、账号金库行存在；隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过。
+
 
 
 ## 3. 归档规则（CharStoreArchive）
