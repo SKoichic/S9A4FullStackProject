@@ -11,7 +11,8 @@ public sealed partial class GameServer
     // 仅 C21 当前普通城镇，沿用总入口拒绝、同帧防重和 N14 背包回读。
     // 本版两个战舰主图的特米横坐标相差一，其余商人各相位坐标相同。
     private CharStore.NpcBuyResult? BuyDungeonTrade(GameSession s,CharRow row,uint npc,uint shop,
-        uint item,uint qty,NativeDungeonTrades.Price price,out string reason)
+        uint item,uint qty,NativeDungeonTrades.Price price,out string reason,
+        System.Text.Json.Nodes.JsonObject? cargoSnapshot=null)
     {
         reason="";
         if (s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s)) return null;
@@ -43,13 +44,14 @@ public sealed partial class GameServer
             (100000365,100000778,44,0) => row.Level>=1 && Near(380,200),
             _ => false
         };
-        return at ? _store.ExchangeDungeonTrade(row,item,qty,price,out reason) : null;
+        return at ? _store.ExchangeDungeonTrade(row,item,qty,price,out reason,cargoSnapshot) : null;
     }
 }
 
 public sealed partial class CharStore
 {
-    internal NpcBuyResult? ExchangeDungeonTrade(CharRow row,uint item,uint qty,NativeDungeonTrades.Price price,out string reason)
+    internal NpcBuyResult? ExchangeDungeonTrade(CharRow row,uint item,uint qty,NativeDungeonTrades.Price price,out string reason,
+        System.Text.Json.Nodes.JsonObject? cargoSnapshot=null)
     {
         reason="";
         if (PostgresUp || qty is 0 or >ushort.MaxValue || qty>StackCapacity(item) ||
@@ -63,7 +65,7 @@ public sealed partial class CharStore
         {
             if (!_file.Characters.Contains(row)) return null;
             if (JewelCraftCN.AntonOffer(item) && !JewelOfferReady(row,item,out reason)) return null;
-            if (NativeConversionCN.OldFight(item) && !HasOldFightSource(row,item))
+            if (NativeConversionCN.OldFight(item) && !HasOldFightSource(row,item,cargoSnapshot))
             {
                 reason="这本转换书需要旧版斗气装备。背包、穿戴、个人仓库和账号金库中没有可用原件，未扣材料。";
                 return null;

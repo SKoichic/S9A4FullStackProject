@@ -10,11 +10,11 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    private object PanelVaultStamp(CharRow row)=>AccountCargoSnapshot(row.AccountId);
-    private object PanelInventory(CharRow row,bool cargo)
+    private object PanelVaultStamp(CharRow row,JsonObject? cargoSnapshot=null)=>cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
+    private object PanelInventory(CharRow row,bool cargo,JsonObject? cargoSnapshot=null)
     {
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
-        var vault=cargo?AccountCargoSnapshot(row.AccountId):new JsonObject();
+        var vault=cargo?(cargoSnapshot ?? AccountCargoSnapshot(row.AccountId)):new JsonObject();
         var craft=GetCraftState(row);
         object[] Items(IEnumerable<(int Slot,long ItemId,long Count)> items,bool bag)=>items.OrderBy(i=>i.Slot).Select(x=>
         {
@@ -30,7 +30,7 @@ public sealed partial class CharStore
             capacity=vault["Capacity"],gold=GetGold(row),saved=vault["Gold"]};
     }
 
-    private object PanelInventoryWrite(CharRow row,JsonElement edit,bool cargo)
+    private object PanelInventoryWrite(CharRow row,JsonElement edit,bool cargo,JsonObject? cargoSnapshot=null)
     {
         string action=edit.ActionName();
         int N(string k,int max=int.MaxValue)=>edit.Number(k,1,max);
@@ -45,7 +45,7 @@ public sealed partial class CharStore
             return new{message=$"已删除格位 {slot} 的 #{id} × {n}。"};
         }
         bool shared=edit.GetProperty("shared").GetBoolean();
-        var before=AccountCargoSnapshot(row.AccountId);
+        var before=cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
         var after=before.DeepClone().AsObject();
         int size=shared?before["Capacity"]!.GetValue<int>():GetCargoCapacity(row);
         if(action=="expand")

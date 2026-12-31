@@ -105,3 +105,13 @@
 
 - `TransferAccountGold` 拆出 `TransferAccountGoldWith(row, deposit, amount, before)`；新增 `TransferAccountGoldAsync`：MySQL 会话经 `LoadAccountCargoSnapshotAsync` 从 `MySqlB3Repository` 读取金库快照再走同一规划与 `CommitAccountCargoItems` 视图提交（快照 JSON 先序列化再解析，数字表示与旧 `AccountCargoSnapshot` 一致，保证内部 `DeepEquals` 比对成立）；`AccountGoldTransferAsync` 处理器在 MySQL 会话调用异步版本。
 - 剩余读取方：`GmPanelStorage`（3 处，调用点在 `GameServer.GmPanel.cs:157/165/174`）、`StackMerge`、`NativeConversionCN`、`AttendanceStone`/`Epic` 的 `TransportEpic`——均需把同步规划器 async 化并透传 `await`。
+
+### 第十一批（2026-12-31）：读取方迁移 2/7–7/7 完成
+
+- 统一做法：读取方规划函数增加可选参数 `cargoSnapshot`（未传时仍取视图 `AccountCargoSnapshot`，保 `local-file`），MySQL 会话下由异步入口先 `await LoadAccountCargoSnapshotAsync` 从 `MySqlB3Repository` 读金库快照再传入：
+  - `NormalizeStacks`（`StackMerge.cs`）：进城调用点（`GameServer.cs:2594`）预读快照。
+  - `HasOldFightSource` / `ExchangeDungeonTrade` / `BuyDungeonTrade`（`NativeConversionCN.cs`、`NativeDungeonTrades.cs`）：参数透传 `cargoSnapshot`；`BuyDungeonTrade` 目前无调用方。
+  - `TransportEpic` ×2（`AttendanceStone.cs` / `Epic.cs`）：各自异步处理器（`UseAttendanceStoneAsync` / `HandleEpicAsync`）预读快照后传入。
+  - GmPanel：`Panel` / `PanelVaultStamp` / `PanelInventory` / `PanelInventoryWrite` 增加 `cargoSnapshot` 参数，`GmPanelAsync` 在 MySQL 视图激活时预读后传入。
+- 至此除 `CharStore.AccountCargo*.cs` 内部与兜底回退外，不再有外部读取方直接读 `AccountCargoSnapshot`；下一步即可归档 `CharStore.AccountCargo.cs` 并逐步收拢 `AccountCargoItems.cs`。
+- 验证：隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8；门禁通过；Release 0 警告 0 错误；FreshRoot 部署 dist。

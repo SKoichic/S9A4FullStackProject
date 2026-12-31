@@ -74,7 +74,7 @@ public sealed partial class CharStore
 
     // 三种老斗气转换书的原件已停止掉落。退换盒只能换书，不能退回塔尔玛的象征。
     // 只在直接购买原书时检查，不挪动、不解锁装备。实际制作仍要求指定背包格。
-    private bool HasOldFightSource(CharRow row,uint ticket)
+    private bool HasOldFightSource(CharRow row,uint ticket,System.Text.Json.Nodes.JsonObject? cargoSnapshot=null)
     {
         bool Fits(CharRow owner,long item,int key) =>
             NativeConversionCN.Target(ticket,item)>0 && NativeConversionSource(owner,key,item)!=null;
@@ -87,7 +87,7 @@ public sealed partial class CharStore
             GetEquipment(row).Any(x=>x.EquipSlot==EquipmentMetadata.WornSlot(x.ItemId) &&
                 Fits(row,x.ItemId,65536+x.EquipSlot)) ||
             InVault(row,GetCargoCapacity(row))) return true;
-        var vault=AccountCargoSnapshot(row.AccountId);
+        var vault=cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
         int size=vault["Capacity"]?.GetValue<int>() ?? 0;
         return size>0 && InVault(AccountCargoVirtual(row,vault),size);
     }

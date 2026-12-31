@@ -42,7 +42,7 @@ public sealed partial class CharStore {
      List<(int Slot,long ItemId,long Count)> b)=>
   a.Count==b.Count && a.OrderBy(i=>i.Slot).SequenceEqual(b.OrderBy(i=>i.Slot));
  // 进城合并既有分开叠。无重复时不写存档、回原列。
- public CharRow NormalizeStacks(CharRow expected)
+ public CharRow NormalizeStacks(CharRow expected,System.Text.Json.Nodes.JsonObject cargoSnapshot=null)
  {
   if(expected==null)return null;
   var row=expected;
@@ -65,7 +65,7 @@ public sealed partial class CharStore {
    if(saved!=null)row=saved;
   }
   // 账号仓库同样合并（属性键带 131072 偏移）。
-  var snapshot=AccountCargoSnapshot(row.AccountId);
+  var snapshot=cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
   if(snapshot["Items"] is JsonArray items && items.Count>1)
   {
    var rows=items.Select(n=>(n![0]!.GetValue<int>(),n[1]!.GetValue<long>(),

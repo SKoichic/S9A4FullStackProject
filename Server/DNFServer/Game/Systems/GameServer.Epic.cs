@@ -9,7 +9,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    public (CharRow Row,int Slot) TransportEpic(CharRow row,ushort stone,ushort gear)
+    public (CharRow Row,int Slot) TransportEpic(CharRow row,ushort stone,ushort gear,System.Text.Json.Nodes.JsonObject cargoSnapshot=null)
     {
         if(row.Level<100 || gear is <9 or >64 || stone is not (>=3 and <=8 or >=65 and <=120))return default;
         var inv=GetInventory(row);
@@ -26,7 +26,7 @@ public sealed partial class CharStore
             EquipmentMetadata.Rarity(item.ItemId)!=4 ||
             GetCraftState(row).TryGetValue(gear,out var craft) && (craft.Item!=item.ItemId || craft.Fusion!=null || craft.Inherited || craft.NoEpicExchange) ||
             !EpicSpend(root,inv,stone,(uint)source.ItemId,1))return default;
-        var snapshot=AccountCargoSnapshot(row.AccountId);
+        var snapshot=cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
         int capacity=snapshot["Capacity"]?.GetValue<int>()??0;
         if(capacity is <=0 or >ushort.MaxValue)return default;
         var staging=AccountCargoVirtual(row with {StateJson=WithInventory(root.ToJsonString(),inv)},snapshot);
@@ -96,7 +96,9 @@ public sealed partial class GameServer
         if(op==549 && CanOpenStone(s) && body.Length==9 && body[4]==0 && BitConverter.ToUInt32(body,5)==0)
         {
             ushort stone=BitConverter.ToUInt16(body),gear=BitConverter.ToUInt16(body,2);
-            var result=_store.TransportEpic(before,stone,gear);
+            System.Text.Json.Nodes.JsonObject epicCargo=null;
+            if(s.MySqlSession!=null && _storageRuntime!=null) epicCargo=await _storageRuntime.LoadAccountCargoSnapshotAsync(before.AccountId);
+            var result=_store.TransportEpic(before,stone,gear,epicCargo);
             saved=result.Row;
             if(saved!=null)
             {

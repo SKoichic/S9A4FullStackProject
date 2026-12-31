@@ -21,7 +21,7 @@ public sealed partial class CharStore
     }
 
     internal (CharRow? Row,int Slot) TransportEpic(CharRow row,ushort stone,ushort gear,
-        out long item,out string reason)
+        out long item,out string reason,System.Text.Json.Nodes.JsonObject? cargoSnapshot=null)
     {
         item=0;
         reason=AttendanceStoneProblem(row,stone) ?? "";
@@ -43,7 +43,7 @@ public sealed partial class CharStore
         // [set ban transport stone] is independent and is set on PurifiedSoul.
         if (craft!=null && (craft.Item!=item || craft.PurifiedSoul || craft.Inherited || craft.Fusion!=null ||
             craft.GrowthUntil!=0 || craft.PrivilegeLease!=0)) return default;
-        var snapshot=AccountCargoSnapshot(row.AccountId);
+        var snapshot=cargoSnapshot ?? AccountCargoSnapshot(row.AccountId);
         int capacity=snapshot["Capacity"]?.GetValue<int>() ?? 0;
         reason="请先在赛丽亚房间开启账号金库。";
         if (capacity<=0 || capacity>ushort.MaxValue) return default;
@@ -112,7 +112,9 @@ public sealed partial class GameServer
         {
             stone=BitConverter.ToUInt16(body,0);
             gear=BitConverter.ToUInt16(body,2);
-            move=_store.TransportEpic(row,stone,gear,out item,out reason);
+            System.Text.Json.Nodes.JsonObject? stoneCargo=null;
+            if(s.MySqlSession!=null && _storageRuntime!=null) stoneCargo=await _storageRuntime.LoadAccountCargoSnapshotAsync(row.AccountId);
+            move=_store.TransportEpic(row,stone,gear,out item,out reason,stoneCargo);
         }
         if (move.Row==null || row==null)
         {

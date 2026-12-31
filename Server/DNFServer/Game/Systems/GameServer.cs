@@ -2591,7 +2591,9 @@ public sealed partial class GameServer
 		// 进城合并背包/个人/账号仓库既有同 ID 分开叠，总量不变。
 		if (s.Selected != null && s.Account == s.Selected.AccountId)
 		{
-			var mergedRow = _store.NormalizeStacks(s.Selected);
+			System.Text.Json.Nodes.JsonObject townCargoSnapshot = null;
+			if (s.MySqlSession != null && _storageRuntime != null && !string.IsNullOrEmpty(s.Account)) townCargoSnapshot = await _storageRuntime.LoadAccountCargoSnapshotAsync(s.Account);
+			var mergedRow = _store.NormalizeStacks(s.Selected, townCargoSnapshot);
 			if (mergedRow != null) ApplyTicketRow(s, mergedRow);
 		}
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);

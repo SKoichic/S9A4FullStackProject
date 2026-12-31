@@ -64,7 +64,9 @@ public sealed partial class GameServer
             var data=GmPanelRates.ReadPerks(_store,row);
             return new{panel,data,token=JsonSerializer.SerializeToElement(data).Required("token")};
         }
-        return _store.Panel(row,panel,write,edit,token,CheckRole,Activities);
+        System.Text.Json.Nodes.JsonObject? panelCargo = null;
+        if (_store.MySqlViewActive && _storageRuntime != null && !string.IsNullOrEmpty(row.AccountId)) panelCargo = await _storageRuntime.LoadAccountCargoSnapshotAsync(row.AccountId);
+        return _store.Panel(row,panel,write,edit,token,CheckRole,Activities,panelCargo);
     }
 
     internal static object GmGlobalRates(JsonElement request,bool write)
@@ -148,13 +150,13 @@ public sealed partial class GameServer
 
 public sealed partial class CharStore
 {
-    internal object Panel(CharRow row,string panel,bool write,JsonElement edit,string token,Action checkRole,ActivityControl activities)
+    internal object Panel(CharRow row,string panel,bool write,JsonElement edit,string token,Action checkRole,ActivityControl activities,System.Text.Json.Nodes.JsonObject? cargoSnapshot=null)
     {
         lock(_gate)
         {
             if(PostgresUp || FindCharacter(row.Id)!=row)throw new InvalidDataException("只支持本区单机角色，请重新读取。");
             object? shared=panel switch{
-                "cargo"=>PanelVaultStamp(row),"guild"=>PanelGuildStamp(row),"role"=>PremiumExpirations(row.AccountId),
+                "cargo"=>PanelVaultStamp(row,cargoSnapshot),"guild"=>PanelGuildStamp(row),"role"=>PremiumExpirations(row.AccountId),
                 "challenges"=>PanelChallengeStamp(row),"jobs"=>activities.Read().Revision,
                 _=>null
             };
@@ -162,7 +164,7 @@ public sealed partial class CharStore
             if(!write)
             {
                 object data=panel switch{
-                    "role"=>PanelProfile(row),"bag" or "cargo"=>PanelInventory(row,panel=="cargo"),
+                    "role"=>PanelProfile(row),"bag" or "cargo"=>PanelInventory(row,panel=="cargo",cargoSnapshot),
                     "affix"=>PanelGear(row),"jobs"=>PanelQuests(row,activities),"guild"=>PanelGuild(row),
                     "challenges"=>PanelChallenge(row),"maps"=>PanelMaps(row),"team"=>PanelTeam(row),
                     _=>throw new InvalidDataException("找不到此管理页。")};
@@ -171,7 +173,7 @@ public sealed partial class CharStore
             checkRole();
             if(revision!=token)throw new InvalidDataException("页面内容已变动，请刷新。");
             return panel switch{
-                "role"=>PanelProfileWrite(row,edit),"bag" or "cargo"=>PanelInventoryWrite(row,edit,panel=="cargo"),
+                "role"=>PanelProfileWrite(row,edit),"bag" or "cargo"=>PanelInventoryWrite(row,edit,panel=="cargo",cargoSnapshot),
                 "affix"=>PanelGearWrite(row,edit),"jobs"=>PanelQuestWrite(row,edit,activities),"guild"=>PanelGuildWrite(row,edit),
                 "challenges"=>PanelChallengeWrite(row,edit),
                 _=>throw new InvalidDataException("此页不支持该操作。")};
