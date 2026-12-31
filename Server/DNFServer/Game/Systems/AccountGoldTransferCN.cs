@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.IO;
 using System.Linq;
@@ -35,9 +35,25 @@ public sealed partial class CharStore
     };
 
     internal (CharRow? Row,uint Balance,byte Error) TransferAccountGold(CharRow row,bool deposit,uint amount)
+        => TransferAccountGoldWith(row,deposit,amount,AccountCargoSnapshot(row.AccountId));
+
+    // 读取方迁移（1/7）：MySQL 会话下先从 MySqlB3Repository 读取账号金库快照
+    // （AccountCargoSnapshot 同形状），再做同一规划与视图提交。
+    internal async Task<(CharRow? Row,uint Balance,byte Error)> TransferAccountGoldAsync(CharRow row,bool deposit,uint amount,
+        System.Threading.CancellationToken cancellationToken=default)
     {
         if (amount is 0 or > int.MaxValue) return (null,0,10);
-        var before=AccountCargoSnapshot(row.AccountId);
+        if (_mySqlViewActive && _mySqlStateSink is {} sink)
+        {
+            var snapshot=await sink.LoadAccountCargoSnapshotAsync(row.AccountId,cancellationToken).ConfigureAwait(false);
+            return TransferAccountGoldWith(row,deposit,amount,snapshot);
+        }
+        return TransferAccountGold(row,deposit,amount);
+    }
+
+    private (CharRow? Row,uint Balance,byte Error) TransferAccountGoldWith(CharRow row,bool deposit,uint amount,System.Text.Json.Nodes.JsonObject before)
+    {
+        if (amount is 0 or > int.MaxValue) return (null,0,10);
         int limit=AccountGoldCapacity(before["Capacity"]?.GetValue<int>()??0);
         if (limit==0 || before["Gold"] is not {} gold) return (null,0,10);
         long bank=gold.Deserialize<long>();
@@ -72,7 +88,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(10),"account-gold-request");
             return;
         }
-        var result=_store.TransferAccountGold(row,op==307,BitConverter.ToUInt32(body));
+        var result=s.MySqlSession!=null && _storageRuntime!=null?await _store.TransferAccountGoldAsync(row,op==307,BitConverter.ToUInt32(body)):_store.TransferAccountGold(row,op==307,BitConverter.ToUInt32(body));
         if (result.Row is not {} saved)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(result.Error),"account-gold-rejected");

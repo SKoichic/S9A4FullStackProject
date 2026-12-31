@@ -100,3 +100,8 @@
 - 新增 `StorageRuntime.LoadAccountCargoSnapshotAsync(account)`：直接由 `MySqlB3Repository.LoadAccountAssetsAsync`（`s9_account_assets.cargo_capacity/cargo_gold` + `s9_account_items`）构造与旧 `AccountCargoSnapshot` 同形状的 JSON（`Capacity` / `Gold` / `Items:[[slot,item,qty]]` / `Attributes:{unsealed/durability/equipment_craft/change_ability/AdventureExpiry:{ "131072+slot": 值 }}`），作为 7 个读取方的迁移原语。
 - 读取方现状（尚未改调用点）：`StackMerge` `MergeStacks`、`AccountGoldTransferCN.TransferAccountGold`、`GameServer.AttendanceStone.TransportEpic`、`GameServer.Epic.TransportEpic`、`NativeConversionCN` 的 `InVault` 判定、`GmPanelStorage`（`PanelVaultStamp`/`PanelInventory`/编辑）。它们都是同步规划函数，内部还调用 `CommitAccountCargoItems` / `FinishCargoMove` / `AccountCargoVirtual` 等视图提交助手；改为 MySQL 读取需要把这 6 个规划器改为 async 并向其调用链（共 9 处入口）透传 `await`，属于独立一批改造。
 - 自测：`LoadAccountCargoSnapshotAsync` 返回容量 24、金币 5000、物品行 `[0,3037,60]`；隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过。
+
+### 第十批（2026-12-31）：读取方迁移 1/7 —— AccountGoldTransferCN
+
+- `TransferAccountGold` 拆出 `TransferAccountGoldWith(row, deposit, amount, before)`；新增 `TransferAccountGoldAsync`：MySQL 会话经 `LoadAccountCargoSnapshotAsync` 从 `MySqlB3Repository` 读取金库快照再走同一规划与 `CommitAccountCargoItems` 视图提交（快照 JSON 先序列化再解析，数字表示与旧 `AccountCargoSnapshot` 一致，保证内部 `DeepEquals` 比对成立）；`AccountGoldTransferAsync` 处理器在 MySQL 会话调用异步版本。
+- 剩余读取方：`GmPanelStorage`（3 处，调用点在 `GameServer.GmPanel.cs:157/165/174`）、`StackMerge`、`NativeConversionCN`、`AttendanceStone`/`Epic` 的 `TransportEpic`——均需把同步规划器 async 化并透传 `await`。
