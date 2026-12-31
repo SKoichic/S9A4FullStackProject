@@ -614,6 +614,27 @@ internal static partial class MySqlB3Repository
 		}
 	}
 
+	// 只改账号金库容量（保留仓库金币与物品），供金库升级/商城购买容量等直写命令使用。
+	internal static async Task SetAccountCargoCapacityAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, int capacity, CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		if (capacity < 0 || capacity > 65535)
+			throw Error("account_cargo_invalid", "Account cargo capacity is out of range.");
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		MySqlAccountAssets assets = await LockAccountAssetsAsync(unitOfWork, accountId, cancellationToken)
+			.ConfigureAwait(false);
+		if (assets.CargoCapacity == capacity) return;
+		await unitOfWork.ExecuteAsync(
+			"UPDATE `s9_account_assets` SET `cargo_capacity` = @capacity, `revision` = `revision` + 1, "
+			+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `account_id` = @account", parameters =>
+			{
+				parameters.AddWithValue("@capacity", capacity);
+				parameters.AddWithValue("@account", accountId);
+			}, cancellationToken).ConfigureAwait(false);
+	}
+
 	public static async Task<MySqlPremiumContract> SetPremiumContractAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int contractType, DateTime? expiresAtUtc,
 		CancellationToken cancellationToken = default)

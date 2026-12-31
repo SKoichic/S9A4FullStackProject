@@ -57,6 +57,13 @@
 - 自测新增：`cera=777` 直写；`CreateAccountCargoAsync` 未满 60 级拒绝、60 级 +15 万金币成功开 1 格并扣 10 万、重复调用拒绝。
 - 仍未做：C306 升级（含 3037 材料消耗 4000）、C64 商城购容量（点券价）、C307/C308 存取金币、C19 存取物品与 `AccountCargoSnapshot` 的 7 个读取方迁移 → 完成后归档 `CharStore.AccountCargo*.cs`。
 
+### 第六批（2026-12-31）：C306 升级与 C64 商城购容量直写
+
+- 新增 `StorageSessionAccountCargo.cs`：`UpgradeAccountCargoAsync`（容量 1→8 扣 2,000,000 金币；16→24、24→32 从 DB 背包消耗 `3037×4000`，跳过视图 `LockedInBag` 锁定槽位；`SyncCharacterContainerAsync` 落库剩余堆叠）与 `BuyAccountCargoAsync`（按 `AccountCargoSales` 索引 8→16 / 24+8k→32+8k，校验容量档与等级 ≥60，扣账号点券）。`MySqlB3Repository.SetAccountCargoCapacityAsync` 只改容量不动仓库金币/物品。
+- 两个处理器（C305 同款模式）：MySQL 会话先跑直写命令，提交成功后调用旧视图方法（`UpgradeAccountCargo` / `BuyAccountCargo`）同步会话缓存，其提交钩子因 DB 已同步而幂等。
+- 自测：C306 1→8 扣 200 万金；C64 8→16 扣点券；C306 16→24 扣 `3037×4000` 且剩 100 个；三次容量断言（8/16/24）。隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过。
+- 仍未做：C307/C308 存取金币、C19 存取物品（`PlanPersonalCargo`/`AccountCargoPolicy` 规则较多），以及 `AccountCargoSnapshot` 的 7 个读取方迁移 → 之后归档 `CharStore.AccountCargo*.cs`。
+
 
 
 ## 3. 归档规则（CharStoreArchive）

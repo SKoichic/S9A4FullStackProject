@@ -763,6 +763,52 @@ internal static class MySqlB4B5B6Commands
 				"account cargo creation deducts 100000 gold");
 			Assert(!await restarted.CreateAccountCargoAsync(cargoAccount, cargoHero.CharacterId),
 				"account cargo creation is rejected once already open");
+
+			// C306 upgrade: 1→8 costs 2,000,000 gold.
+			var heroWalletNow = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			await using (MySqlUnitOfWork upgradeGoldUow = await restarted.Lease.BeginUnitOfWorkAsync())
+			{
+				await MySqlB3Repository.AdjustGoldAsync(upgradeGoldUow, cargoAccount, cargoHero.CharacterId, 2_000_000,
+					heroWalletNow.Wallets[MySqlB3Repository.CurrencyGold].Revision);
+				await upgradeGoldUow.CommitAsync();
+			}
+			Assert(await restarted.UpgradeAccountCargoAsync(cargoAccount, cargoHero.CharacterId, ""),
+				"account cargo upgrade 1→8 commits with 2,000,000 gold");
+			var afterUpgrade = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(afterUpgrade.Assets.CargoCapacity == 8, "account cargo upgrade sets capacity 8");
+			var heroAfterUpgrade = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(heroAfterUpgrade.Wallets[MySqlB3Repository.CurrencyGold].Balance == 50_000,
+				"account cargo upgrade deducts 2,000,000 gold");
+
+			// C64 cash purchase: 8→16 costs cera.
+			long ceraBefore = afterUpgrade.Wallets[MySqlB3Repository.CurrencyCera].Balance;
+			Assert(await restarted.BuyAccountCargoAsync(cargoAccount, cargoHero.CharacterId, 100534, 100_000),
+				"account cargo cash purchase 8→16 commits");
+			var afterBuy = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(afterBuy.Assets.CargoCapacity == 16, "account cargo cash purchase sets capacity 16");
+			Assert(afterBuy.Wallets[MySqlB3Repository.CurrencyCera].Balance == ceraBefore - 100_000,
+				"account cargo cash purchase deducts cera");
+
+			// C306 material branch: 16→24 consumes 4000 × item 3037 from the bag.
+			await using (MySqlUnitOfWork materialUow = await restarted.Lease.BeginUnitOfWorkAsync())
+			{
+				await MySqlB3Repository.AddCharacterItemAsync(materialUow, cargoAccount, cargoHero.CharacterId,
+					MySqlB3Repository.ContainerInventory, 5, 3037, 4100);
+				await materialUow.CommitAsync();
+			}
+			Assert(await restarted.UpgradeAccountCargoAsync(cargoAccount, cargoHero.CharacterId, ""),
+				"account cargo upgrade 16→24 consumes 4000 cube 3037");
+			var heroAfterMaterial = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(heroAfterMaterial.Items.Any(i => i.Container == MySqlB3Repository.ContainerInventory
+				&& i.ItemId == 3037 && i.Quantity == 100), "account cargo upgrade leaves the remaining 3037 stack");
+			var afterMaterial = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(afterMaterial.Assets.CargoCapacity == 24, "account cargo upgrade sets capacity 24");
 		}
 	}
 
