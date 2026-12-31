@@ -626,6 +626,14 @@ internal static class MySqlB4B5B6Commands
 			&& directCargoAssets.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == cargoItemId && i.Quantity == 3),
 			"B3 direct write commits account cargo capacity, gold and items before exit");
 
+		// B3 cera direct write: the account point wallet follows committed view changes.
+		var ceraState = System.Text.Json.Nodes.JsonNode.Parse(finalStateJson)!.AsObject();
+		ceraState["cera"] = 777;
+		runtime.CommitB3Direct(account, id, finalStateJson, ceraState.ToJsonString());
+		var ceraAssets = await MySqlB3Repository.LoadAccountAssetsAsync(runtime.Factory, account).ConfigureAwait(false);
+		Assert(ceraAssets.Wallets.TryGetValue(MySqlB3Repository.CurrencyCera, out var directCera)
+			&& directCera.Balance == 777, "B3 direct write commits the account cera wallet before exit");
+
 		// B6 direct write: fatigue and the duel record reach their MySQL rows at
 		// commit time, before exit, and the tutorial flag commits on its own.
 		runtime.CommitB6Direct(account, id, CharStore.NewState(0, 1, 1), finalStateJson);
@@ -729,6 +737,32 @@ internal static class MySqlB4B5B6Commands
 			Assert(restoredMaterialAssets.Materials.Any(m => m.MaterialKind == "soul"
 				&& m.MaterialId == 10099775 && m.Quantity == 7),
 				"re-select keeps the account materials rows");
+
+			// B3 account cargo creation (C305) direct command.
+			const string cargoAccount = "b46-cargo-direct";
+			Assert(await restarted.RegisterLocalAsync(cargoAccount, "session-password"),
+				"cargo account registers");
+			MySqlCharacter cargoHero = await restarted.CreateCharacterAsync(cargoAccount, "CargoHero", 0, 0, 1);
+			Assert(!await restarted.CreateAccountCargoAsync(cargoAccount, cargoHero.CharacterId),
+				"account cargo creation requires level 60");
+			await using (MySqlUnitOfWork levelUow = await restarted.Lease.BeginUnitOfWorkAsync())
+			{
+				await MySqlB2Repository.SetCharacterLevelAsync(levelUow, cargoAccount, cargoHero.CharacterId, 60);
+				await MySqlB3Repository.AdjustGoldAsync(levelUow, cargoAccount, cargoHero.CharacterId, 150_000, 1);
+				await levelUow.CommitAsync();
+			}
+			Assert(await restarted.CreateAccountCargoAsync(cargoAccount, cargoHero.CharacterId),
+				"account cargo creation commits for a level 60 character with 100000 gold");
+			var cargoAccountAssets = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, cargoAccount)
+				.ConfigureAwait(false);
+			Assert(cargoAccountAssets.Assets.CargoCapacity == 1,
+				"account cargo creation opens capacity 1");
+			var cargoHeroAssets = await MySqlB3Repository
+				.LoadCharacterAssetsAsync(restarted.Factory, cargoAccount, cargoHero.CharacterId).ConfigureAwait(false);
+			Assert(cargoHeroAssets.Wallets[MySqlB3Repository.CurrencyGold].Balance == 50_000,
+				"account cargo creation deducts 100000 gold");
+			Assert(!await restarted.CreateAccountCargoAsync(cargoAccount, cargoHero.CharacterId),
+				"account cargo creation is rejected once already open");
 		}
 	}
 

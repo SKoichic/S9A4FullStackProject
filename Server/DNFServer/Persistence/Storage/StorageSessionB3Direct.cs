@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using MySqlConnector;
 
 namespace FreshRoot;
 
@@ -20,6 +21,7 @@ internal sealed partial class StorageRuntime
 		JsonObject? after = TryParseStateJson(afterStateJson);
 		if (after == null) return;
 		bool goldChanged = Changed(before, after, "gold");
+		bool ceraChanged = Changed(before, after, "cera");
 		bool equipmentChanged = after["equipment"] is JsonArray && Changed(before, after, "equipment");
 		bool inventoryChanged = after["inventory"] is JsonArray && Changed(before, after, "inventory");
 		bool avatarChanged = after["avatar_inventory"] is JsonArray && Changed(before, after, "avatar_inventory");
@@ -30,12 +32,14 @@ internal sealed partial class StorageRuntime
 		bool stagesChanged = invStage != ClampStage(before, null, "inventory_expansion_stage", 3)
 			|| avatarStage != ClampStage(before, null, "avatar_expansion_stage", 44)
 			|| personalStage != ClampStage(before, null, "personal_cargo_expansion_stage", 16);
-		if (!goldChanged && !equipmentChanged && !inventoryChanged && !avatarChanged && !cargoChanged && !stagesChanged)
+		if (!goldChanged && !ceraChanged && !equipmentChanged && !inventoryChanged && !avatarChanged && !cargoChanged
+			&& !stagesChanged)
 			return;
 		int gold = ReadOptionalInt(after, "gold") ?? -1;
+		int cera = ReadOptionalInt(after, "cera") ?? -1;
 		try
 		{
-			CommitB3DirectAsync(account, characterId, after, goldChanged, gold, stagesChanged,
+			CommitB3DirectAsync(account, characterId, after, goldChanged, gold, ceraChanged, cera, stagesChanged,
 				invStage, avatarStage, personalStage, equipmentChanged, inventoryChanged, avatarChanged, cargoChanged)
 				.GetAwaiter().GetResult();
 		}
@@ -47,7 +51,8 @@ internal sealed partial class StorageRuntime
 	}
 
 	private async Task CommitB3DirectAsync(string account, int characterId, JsonObject after,
-		bool goldChanged, int targetGold, bool stagesChanged, int invStage, int avatarStage, int personalStage,
+		bool goldChanged, int targetGold, bool ceraChanged, int targetCera, bool stagesChanged,
+		int invStage, int avatarStage, int personalStage,
 		bool equipmentChanged, bool inventoryChanged, bool avatarChanged, bool cargoChanged)
 	{
 		var afterRow = new CharRow(characterId, account, 0, string.Empty, 1, 0, after.ToJsonString());
@@ -67,6 +72,17 @@ internal sealed partial class StorageRuntime
 			{
 				await MySqlB3Repository.AdjustGoldAsync(uow, account, characterId, targetGold - wallet.Balance,
 					wallet.Revision, CancellationToken.None).ConfigureAwait(false);
+				changed = true;
+			}
+		}
+		if (ceraChanged && targetCera >= 0)
+		{
+			MySqlAccountWallet? wallet = await MySqlB3Repository.LockAccountWalletAsync(uow, account,
+				MySqlB3Repository.CurrencyCera, CancellationToken.None).ConfigureAwait(false);
+			if (wallet != null && wallet.Balance != targetCera)
+			{
+				await MySqlB3Repository.AdjustAccountWalletAsync(uow, account, MySqlB3Repository.CurrencyCera,
+					targetCera - wallet.Balance, wallet.Revision, CancellationToken.None).ConfigureAwait(false);
 				changed = true;
 			}
 		}
@@ -133,6 +149,52 @@ internal sealed partial class StorageRuntime
 		await MySqlB3Repository.SyncAccountCargoAsync(uow, account, cargo.Capacity, cargo.Gold, cargo.Items,
 			cargo.AttributesBySlot, CancellationToken.None).ConfigureAwait(false);
 		await uow.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+	}
+
+	// 账号金库开启（C305）直写：与旧规则一致——角色 ≥60 级、身上金币 ≥100000，
+	// 事务内扣 100000 金币并把 s9_account_assets.cargo_capacity 从 0 开到 1。
+	// 返回 true 表示事务已提交；调用方随后把同样的变化同步到会话视图缓存。
+	public async Task<bool> CreateAccountCargoAsync(string account, int characterId,
+		CancellationToken cancellationToken = default)
+	{
+		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockAccountRowAsync(uow, account, cancellationToken).ConfigureAwait(false);
+		await MySqlB2Repository.LockCharacterRowAsync(uow, characterId, cancellationToken).ConfigureAwait(false);
+		int level;
+		using (MySqlCommand levelCommand = uow.CreateCommand(
+			"SELECT `level` FROM `s9_characters` WHERE `character_id` = @character"))
+		{
+			levelCommand.Parameters.AddWithValue("@character", characterId);
+			level = Convert.ToInt32(await levelCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+				System.Globalization.CultureInfo.InvariantCulture);
+		}
+		int capacity;
+		using (MySqlCommand capacityCommand = uow.CreateCommand(
+			"SELECT `cargo_capacity` FROM `s9_account_assets` WHERE `account_id` = @account"))
+		{
+			capacityCommand.Parameters.AddWithValue("@account", account);
+			object? value = await capacityCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+			capacity = value == null || value == DBNull.Value ? 0
+				: Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+		}
+		if (level < 60 || capacity != 0)
+		{
+			await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+			return false;
+		}
+		MySqlCharacterWallet? wallet = await MySqlB3Repository.LockCharacterWalletAsync(uow, characterId,
+			MySqlB3Repository.CurrencyGold, cancellationToken).ConfigureAwait(false);
+		if (wallet == null || wallet.Balance < 100000)
+		{
+			await uow.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+			return false;
+		}
+		await MySqlB3Repository.AdjustGoldAsync(uow, account, characterId, -100000, wallet.Revision, cancellationToken)
+			.ConfigureAwait(false);
+		await MySqlB3Repository.SyncAccountCargoAsync(uow, account, 1, 0,
+			Array.Empty<MySqlContainerRow>(), new Dictionary<int, string>(), cancellationToken).ConfigureAwait(false);
+		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return true;
 	}
 
 	// 账号材料（小晶块/灵魂共享仓，AccountCubes 余额）直写 s9_account_materials。

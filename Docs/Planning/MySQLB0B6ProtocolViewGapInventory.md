@@ -50,6 +50,13 @@
 - **账号材料（`s9_account_materials`）迁移**：`SetAccountMaterialAsync`（新增于 B3 仓储，按绝对余额写，0 余额不建行）；映射表 `StorageRuntime.AccountMaterialKind`：`3033–3037` 与金色小晶块 `3262` → `cube`，`10100115/10100116/10099773/10099774/10099775/10158124`（灵魂固定槽 369–374）→ `soul`，`fixed` 暂未产生。视图 `SaveFile` 账号级阶段检测到 `AccountCubes` 余额变化即 `CommitAccountMaterialsDirect` 直写；选角 `BeginMySqlSessionView` 用 `accountAssets.Materials` 回播 `AccountCubes`（`account_cubes` 文档可覆盖为更新值）。
 - **自测**：`session-write-through-reconcile-and-reselect` 增加 B3 直写断言（金币 25000、背包扩容阶段 2 / 个人金库阶段 3、背包物品、账号金库容量 24/金币 150000/物品/属性、材料 `cube 3033=120` 与 `soul 10099775=7`）与重选读回断言；隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过（含城镇突发帧回归）。
 
+### 第五批（2026-12-31）：B3 点券直写 + 金库开启 C305 直写命令
+
+- **点券（`cera`）直写**：`CommitB3Direct` 增补 `cera` 比对 → `LockAccountWalletAsync(CurrencyCera)` + `AdjustAccountWalletAsync` 补差额，账号点券在提交返回前落库（此前只在退出回彻写）。
+- **C305 账号金库开启改为 MySQL 直写命令**：新增 `StorageRuntime.CreateAccountCargoAsync(account, characterId)` —— 单 UoW 内锁账号→角色，校验 `s9_characters.level >= 60` 且 `s9_account_assets.cargo_capacity == 0`、角色金币 ≥ 100000，扣 100000 金币（`AdjustGoldAsync`）并 `SyncAccountCargoAsync(capacity=1)`，提交成功后才由处理器应答；处理器 `CreateAccountCargoAsync` 在 MySQL 会话走直写命令，再用 `ChangeAccountCargo(0→1, 100000, 0)` 把同样的变化同步进视图缓存（其提交钩子因 DB 已是新值而幂等跳过）。`ChangeAccountCargo` 由 private 改 internal 供处理器复用。`local-file` 路径保持原样。
+- 自测新增：`cera=777` 直写；`CreateAccountCargoAsync` 未满 60 级拒绝、60 级 +15 万金币成功开 1 格并扣 10 万、重复调用拒绝。
+- 仍未做：C306 升级（含 3037 材料消耗 4000）、C64 商城购容量（点券价）、C307/C308 存取金币、C19 存取物品与 `AccountCargoSnapshot` 的 7 个读取方迁移 → 完成后归档 `CharStore.AccountCargo*.cs`。
+
 
 
 ## 3. 归档规则（CharStoreArchive）

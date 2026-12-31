@@ -1,4 +1,4 @@
-﻿using System;using System.Linq;using System.Collections.Generic;using System.Data.Common;using System.Text.Json;using Npgsql;
+using System;using System.Linq;using System.Collections.Generic;using System.Data.Common;using System.Text.Json;using Npgsql;
 namespace FreshRoot;
 public sealed partial class CharStore {
  public int AccountCargoCapacity(string account){
@@ -22,7 +22,7 @@ public sealed partial class CharStore {
   _mySqlStateSink.CommitAccountCargoDirect(account, MySqlViewAccountCargoSnapshot(account));
  }
  public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
- private CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
+ internal CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
   if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
   var inventory=GetInventory(expected);
   if(materialCount>0)
@@ -63,6 +63,20 @@ public sealed partial class CharStore {
 public sealed partial class GameServer {
  private byte[] AccountCargo13(GameSession s)=>Packets.AccountCargoItems13(s.Selected,_store.AccountCargoSnapshot(s.Account));
  private async System.Threading.Tasks.Task CreateAccountCargoAsync(System.IO.Stream stream,GameSession s,byte[] body){
+  if(s.MySqlSession!=null && _storageRuntime!=null)
+  {
+   // B3 直写：先在 MySQL 事务里扣金币并开启金库（容量 0→1），成功后同步视图缓存。
+   bool opened=false;
+   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0&&s.Selected!=null&&s.Selected.AccountId==s.Account&&
+      s.Selected.Level>=60&&CharStore.GetGold(s.Selected)>=100000)
+   {
+    try{ opened=await _storageRuntime.CreateAccountCargoAsync(s.Account!,s.Selected.Id); }
+    catch(MySqlDomainException ex){ _log.Write("DIAG account-cargo-create-direct-failed code="+ex.Code); }
+   }
+   var directRow=opened?_store.ChangeAccountCargo(s.Selected,0,1,100000,0):null;
+   if(directRow==null){await SendAsync(stream,s,1,305,Packets.Fail(20),"account-cargo-create-rejected305");return;}
+   ApplyTicketRow(s,directRow);await SendAsync(stream,s,1,305,new byte[]{1},"account-cargo-created305");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");return;
+  }
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0?_store.CreateAccountCargo(s.Selected):null;
   if(row==null){await SendAsync(stream,s,1,305,Packets.Fail(20),"account-cargo-create-rejected305");return;}
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,305,new byte[]{1},"account-cargo-created305");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
