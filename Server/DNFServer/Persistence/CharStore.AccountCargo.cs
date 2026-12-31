@@ -13,6 +13,12 @@ public sealed partial class CharStore {
  return capacity switch {1=>ChangeAccountCargo(expected,1,8,2000000,0),16=>ChangeAccountCargo(expected,16,24,0,0,4000),24=>ChangeAccountCargo(expected,24,32,0,0,4000),_=>null};
  }
  public static readonly uint[] AccountCargoSales={100534,102045,102108,102316,102659,103665,103666,103667,103668,103669,103670,103671,104893,104894,104895,104896,104897,104898,104899,104900,104901,104902,104903,104904,104905,104906,104907};
+ // MySQL 会话视图下账号金库（容量/金币/物品/属性）是账号级状态：
+ // 变更后立刻写穿 account_cargo 账号文档，供崩溃恢复和随后的退出回彻使用。
+ private void EnqueueAccountCargoDocument(string account){
+  if(!_mySqlViewActive || _mySqlStateSink == null) return;
+  _mySqlStateSink.EnqueueAccountDocument(account, StorageRuntime.AccountCargoDocumentKey, AccountCargoSnapshot(account).ToJsonString());
+ }
  public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
  private CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
   if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
@@ -33,7 +39,7 @@ public sealed partial class CharStore {
        !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot))) return null;
     _file.AccountCargoCapacity[owner]=after;
     CharRow saved=null;
-    try { saved=CommitCharacterState(expected,next.StateJson);return saved; }
+    try { saved=CommitCharacterState(expected,next.StateJson); if(saved!=null)EnqueueAccountCargoDocument(owner); return saved; }
     finally
     {
      if(saved==null)

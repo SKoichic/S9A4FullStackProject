@@ -604,9 +604,25 @@ internal static class MySqlB4B5B6Commands
 			&& crashState.Contains("\"gold\":25000"),
 			"write-through persists a session_state document for crash recovery");
 
+		// Account cargo (B3) changes live in the view's account snapshot. They
+		// write through an account document and reconcile into s9_account_* at exit.
+		const int cargoItemId = 3332;
+		string cargoDoc = "{\"Capacity\":24,\"Gold\":150000,\"Items\":[[0," + cargoItemId
+			+ ",3]],\"Attributes\":{\"unsealed\":{\"131072\":true}}}";
+		runtime.EnqueueAccountDocument(account, StorageRuntime.AccountCargoDocumentKey, cargoDoc);
+		await runtime.FlushSessionWritesAsync(account, id).ConfigureAwait(false);
+		(string? _, string? _, string? _, string? cargoJson) = await runtime
+			.LoadAccountSessionDocsAsync(account).ConfigureAwait(false);
+		Assert(cargoJson != null
+			&& System.Text.Json.Nodes.JsonNode.Parse(cargoJson)?["Gold"]?.GetValue<long>() == 150000,
+			"write-through persists the account cargo document for crash recovery");
+
 		// Exit reconcile: the final view is authoritative, structured domains
 		// absorb it and the temporary session_state document is cleaned up.
-		await runtime.ReconcileSessionExitAsync(snapshot, final).ConfigureAwait(false);
+		await runtime.ReconcileSessionExitAsync(snapshot, final, null,
+			new StorageRuntime.MySqlAccountCargoExit(24, 150000,
+				new[] { new MySqlContainerRow(0, cargoItemId, 3) },
+				new Dictionary<int, string> { [0] = "{\"unsealed\":true}" })).ConfigureAwait(false);
 		Assert(await runtime.LoadSessionStateAsync(account, id).ConfigureAwait(false) == null,
 			"exit reconcile deletes the temporary session_state document");
 
@@ -628,6 +644,13 @@ internal static class MySqlB4B5B6Commands
 			Assert(restored.B2.State.SpSpent == 120, "re-select keeps the spent SP");
 			Assert(restored.Fatigue.Fatigue == 100, "re-select keeps the dungeon fatigue");
 			Assert(restored.Duel.Wins == 7, "re-select keeps the duel progress");
+			var restoredAssets = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, account)
+				.ConfigureAwait(false);
+			Assert(restoredAssets.Assets.CargoCapacity == 24 && restoredAssets.Assets.CargoGold == 150000,
+				"re-select keeps the account cargo capacity and gold");
+			Assert(restoredAssets.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == cargoItemId
+				&& i.Quantity == 3 && i.AttributesJson != null && i.AttributesJson.Contains("unsealed")),
+				"re-select keeps the account cargo items and attributes");
 		}
 	}
 

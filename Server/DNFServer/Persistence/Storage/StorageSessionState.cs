@@ -24,6 +24,7 @@ internal sealed partial class StorageRuntime
 	internal const string AdventureLedgerDocumentKey = "adventure_ledger";
 	internal const string AdventureProfileDocumentKey = "adventure_profile";
 	internal const string AccountCubesDocumentKey = "account_cubes";
+	internal const string AccountCargoDocumentKey = "account_cargo";
 	private const int SessionStateFormatVersion = 1;
 	private static readonly TimeSpan SessionStateWriteDelay = TimeSpan.FromSeconds(1);
 
@@ -230,11 +231,14 @@ internal sealed partial class StorageRuntime
 		}
 	}
 
-	public async Task<(string? Ledger, string? Profile, string? Cubes)> LoadAccountSessionDocsAsync(
+	public async Task<(string? Ledger, string? Profile, string? Cubes, string? Cargo)> LoadAccountSessionDocsAsync(
 		string account, CancellationToken cancellationToken = default)
 	{
-		string? ledger = null, profile = null, cubes = null;
-		foreach (string docKey in new[] { AdventureLedgerDocumentKey, AdventureProfileDocumentKey, AccountCubesDocumentKey })
+		string? ledger = null, profile = null, cubes = null, cargo = null;
+		foreach (string docKey in new[]
+		{
+			AdventureLedgerDocumentKey, AdventureProfileDocumentKey, AccountCubesDocumentKey, AccountCargoDocumentKey
+		})
 		{
 			var document = await MySqlB2Repository.LoadAccountDocumentAsync(Factory, account, docKey, cancellationToken)
 				.ConfigureAwait(false);
@@ -242,9 +246,10 @@ internal sealed partial class StorageRuntime
 			if (string.IsNullOrWhiteSpace(body)) continue;
 			if (docKey == AdventureLedgerDocumentKey) ledger = body;
 			else if (docKey == AdventureProfileDocumentKey) profile = body;
-			else cubes = body;
+			else if (docKey == AccountCubesDocumentKey) cubes = body;
+			else cargo = body;
 		}
-		return (ledger, profile, cubes);
+		return (ledger, profile, cubes, cargo);
 	}
 
 	private async Task SaveSessionStateDocumentAsync(string account, int characterId, string stateJson, int level,

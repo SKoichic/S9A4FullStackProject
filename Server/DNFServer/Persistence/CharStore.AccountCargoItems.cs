@@ -41,7 +41,7 @@ public sealed partial class CharStore {
     var saved=_file.AccountCargoItems.GetValueOrDefault(expected.AccountId,"{}");
     if(!JsonNode.DeepEquals(JsonNode.Parse(saved),before))return false;
     _file.AccountCargoItems[expected.AccountId]=after.ToJsonString();
-    SaveFile();return true;
+    SaveFile();EnqueueAccountCargoDocument(expected.AccountId);return true;
    }
   }
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
@@ -118,6 +118,7 @@ public sealed partial class CharStore {
     {
      _file.AccountCargoItems[expected.AccountId]=after.ToJsonString();
      saved=CommitCharacterState(expected,state);
+     if(saved!=null)EnqueueAccountCargoDocument(expected.AccountId);
      return saved;
     }
     finally

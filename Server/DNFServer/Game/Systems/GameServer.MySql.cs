@@ -380,8 +380,8 @@ public sealed partial class GameServer
 			confirmed, cancellationToken).ConfigureAwait(false);
 		// 3) Mirror the final view into the structured domains and delete the
 		//    session_state document (cleanup required by the storage direction).
-		await runtime.ReconcileSessionExitAsync(snapshot, row, CharStore.GetCera(row), cancellationToken)
-			.ConfigureAwait(false);
+		await runtime.ReconcileSessionExitAsync(snapshot, row, CharStore.GetCera(row),
+			_store.MySqlViewAccountCargoSnapshot(session.Account!), cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<bool> TryEndMySqlTownAsync(Stream stream, GameSession session, StorageRuntime runtime,
@@ -706,11 +706,11 @@ public sealed partial class GameServer
 			MySqlRosterSnapshot roster = await runtime.LoadRosterAsync(session.Account!, cancellationToken).ConfigureAwait(false);
 			MySqlAccountAssetSnapshot assets = await runtime.LoadAccountAssetsAsync(session.Account!, cancellationToken)
 				.ConfigureAwait(false);
-			(string? ledger, string? profile, string? cubes) = await runtime.LoadAccountSessionDocsAsync(
+			(string? ledger, string? profile, string? cubes, string? cargo) = await runtime.LoadAccountSessionDocsAsync(
 				session.Account!, cancellationToken).ConfigureAwait(false);
 			string? sessionState = await runtime.LoadSessionStateAsync(session.Account!, characterId, cancellationToken)
 				.ConfigureAwait(false);
-			var documents = new MySqlSessionDocuments(sessionState, ledger, profile, cubes,
+			var documents = new MySqlSessionDocuments(sessionState, ledger, profile, cubes, cargo,
 				snapshot.AccountTutorialFlags);
 			runtime.TrackSessionAccount(characterId, session.Account!);
 			_store.SetMySqlStateSink(runtime);

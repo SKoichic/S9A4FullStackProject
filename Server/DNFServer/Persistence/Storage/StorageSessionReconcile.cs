@@ -16,8 +16,16 @@ namespace FreshRoot;
 // no stale view data survives a clean exit.
 internal sealed partial class StorageRuntime
 {
+	// Account cargo lives in the legacy view's account snapshot until exit.
+	// The reconcile mirrors it into s9_account_assets / s9_account_items.
+	internal sealed record MySqlAccountCargoExit(
+		int Capacity, long Gold,
+		IReadOnlyList<MySqlContainerRow> Items,
+		IReadOnlyDictionary<int, string> AttributesBySlot);
+
 	public async Task ReconcileSessionExitAsync(MySqlSessionSnapshot expected, CharRow final,
-		int? viewAccountCera = null, CancellationToken cancellationToken = default)
+		int? viewAccountCera = null, MySqlAccountCargoExit? accountCargo = null,
+		CancellationToken cancellationToken = default)
 	{
 		if (final == null || expected == null)
 			throw new ArgumentNullException(expected == null ? nameof(expected) : nameof(final));
@@ -59,6 +67,13 @@ internal sealed partial class StorageRuntime
 			try { await ReconcileContainersAsync(uow, account, characterId, root, cancellationToken).ConfigureAwait(false); }
 			catch (Exception ex) when (ex is MySqlDomainException or InvalidOperationException or ArgumentOutOfRangeException)
 			{ Log?.Write("DIAG mysql-exit-containers-failed account=" + account + " char=" + characterId + " " + ex.GetType().Name + " " + ex.Message); }
+			try
+			{
+				if (accountCargo != null)
+					await ReconcileAccountCargoAsync(uow, account, accountCargo, cancellationToken).ConfigureAwait(false);
+			}
+			catch (Exception ex) when (ex is MySqlDomainException or InvalidOperationException or ArgumentOutOfRangeException)
+			{ Log?.Write("DIAG mysql-exit-account-cargo-failed account=" + account + " " + ex.GetType().Name + " " + ex.Message); }
 			try { await ReconcileProgressAsync(uow, account, characterId, root, cancellationToken).ConfigureAwait(false); }
 			catch (Exception ex) when (ex is MySqlDomainException or InvalidOperationException or ArgumentOutOfRangeException)
 			{ Log?.Write("DIAG mysql-exit-progress-failed account=" + account + " char=" + characterId + " " + ex.GetType().Name + " " + ex.Message); }
@@ -212,6 +227,13 @@ internal sealed partial class StorageRuntime
 			|| personal != containers.PersonalCargoExpansionStage)
 			await MySqlB3Repository.SetContainerStagesAsync(uow, account, characterId, containers.Revision,
 				inventory, avatar, personal, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task ReconcileAccountCargoAsync(MySqlUnitOfWork uow, string account,
+		MySqlAccountCargoExit cargo, CancellationToken cancellationToken)
+	{
+		await MySqlB3Repository.SyncAccountCargoAsync(uow, account, cargo.Capacity, cargo.Gold,
+			cargo.Items, cargo.AttributesBySlot, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task ReconcileProgressAsync(MySqlUnitOfWork uow, string account, int characterId,

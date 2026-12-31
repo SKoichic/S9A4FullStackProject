@@ -19,7 +19,7 @@ namespace FreshRoot;
 // and shared cube balances, and the persisted account tutorial flags.
 internal sealed record MySqlSessionDocuments(
     string? SessionStateJson, string? AdventureLedgerJson, string? AdventureProfileJson,
-    string? AccountCubesJson, IReadOnlyDictionary<string, bool> AccountFlags);
+    string? AccountCubesJson, string? AccountCargoJson, IReadOnlyDictionary<string, bool> AccountFlags);
 
 public sealed partial class CharStore
 {
@@ -33,6 +33,51 @@ public sealed partial class CharStore
     {
         lock (_gate)
             return _file.AccountCera.TryGetValue(account, out int cera) ? cera : 0;
+    }
+
+    // 退出回彻用：把视图里的账号金库（容量/金币/物品/属性）转成 B3 同步入参。
+    internal StorageRuntime.MySqlAccountCargoExit MySqlViewAccountCargoSnapshot(string account)
+    {
+        lock (_gate)
+        {
+            JsonObject root = AccountCargoSnapshot(account);
+            int capacity = Math.Max(0, root["Capacity"]?.GetValue<int>() ?? 0);
+            long gold = 0;
+            if (root["Gold"] is JsonValue goldValue && goldValue.TryGetValue<long>(out long parsedGold) && parsedGold >= 0)
+                gold = parsedGold;
+            var items = new List<MySqlContainerRow>();
+            if (root["Items"] is JsonArray rows)
+            {
+                foreach (JsonNode? node in rows)
+                {
+                    if (node is not JsonArray row || row.Count < 3) continue;
+                    int slot = row[0]?.GetValue<int>() ?? -1;
+                    long itemId = row[1] is JsonValue itemValue && itemValue.TryGetValue<long>(out long parsedItem)
+                        ? parsedItem : 0;
+                    long count = row[2] is JsonValue countValue && countValue.TryGetValue<long>(out long parsedCount)
+                        ? parsedCount : 0;
+                    if (slot is < 0 or > short.MaxValue || itemId is <= 0 or > uint.MaxValue || count < 1) continue;
+                    items.Add(new MySqlContainerRow(slot, (uint)itemId, (int)Math.Min(count, int.MaxValue)));
+                }
+            }
+            var attributes = new Dictionary<int, string>();
+            var bySlot = new Dictionary<int, JsonObject>();
+            foreach (string attributeKey in CargoAttributes)
+            {
+                if (root[attributeKey] is not JsonObject group) continue;
+                foreach (var pair in group)
+                {
+                    if (!int.TryParse(pair.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int key)
+                        || key < 131072 || key >= 196608 || pair.Value == null) continue;
+                    int slot = key - 131072;
+                    if (!bySlot.TryGetValue(slot, out var perSlot)) bySlot[slot] = perSlot = new JsonObject();
+                    perSlot[attributeKey] = pair.Value.DeepClone();
+                }
+            }
+            foreach (var (slot, perSlot) in bySlot)
+                attributes[slot] = perSlot.ToJsonString();
+            return new StorageRuntime.MySqlAccountCargoExit(capacity, gold, items, attributes);
+        }
     }
 
 
@@ -185,6 +230,22 @@ public sealed partial class CharStore
                 if (JsonSerializer.Deserialize<long[]>(documents.AccountCubesJson) is { } cubes &&
                     cubes.Length == AccountCubesCubeCount)
                     _file.AccountCubes[account] = cubes;
+            }
+            catch { }
+        }
+        if (!string.IsNullOrEmpty(documents.AccountCargoJson))
+        {
+            try
+            {
+                // The write-through cargo snapshot is newer than the last
+                // reconciled s9_account_assets row; it restores the crashed
+                // session's account cargo until the next exit reconcile.
+                if (JsonNode.Parse(documents.AccountCargoJson) is JsonObject cargo)
+                {
+                    _file.AccountCargoCapacity[account] = Math.Max(0,
+                        cargo["Capacity"]?.GetValue<int>() ?? 0);
+                    _file.AccountCargoItems[account] = cargo.ToJsonString();
+                }
             }
             catch { }
         }
