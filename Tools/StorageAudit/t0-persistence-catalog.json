@@ -8217,7 +8217,7 @@
       "sourceFile": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
       "occurrences": [
         {
-          "line": 202,
+          "line": 205,
           "count": 1
         }
       ],
@@ -8226,7 +8226,6 @@
         "AccountCargoItems",
         "AccountCera",
         "AccountCubes",
-        "AccountTutorialFlags",
         "AdventureAccounts",
         "AdventureLedgers",
         "Characters"
@@ -8239,7 +8238,6 @@
         "s9_cargo_capacity",
         "s9_character_domain",
         "s9_characters",
-        "s9_tutorial_flags",
         "s9_wallets"
       ],
       "targetTable": "s9_character_domain",
@@ -9143,7 +9141,7 @@
           "count": 1
         },
         {
-          "line": 12,
+          "line": 17,
           "count": 1
         }
       ],
@@ -10374,7 +10372,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Cutscenes.cs",
-        "sha256": "5a1bcf2d74fddaaaa5213fe9499d9824b9e71c738b53c9b4eba14ec594dc4eaf"
+        "sha256": "c274701d1bb77417ecc5df8657afdc8f675e554fbb5268715ff81e2c3477d6f4"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.DailyFatigueCommit.cs",
@@ -10690,7 +10688,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlSessionView.cs",
-        "sha256": "278dd57a1ea134ea2e04b665bec89eee175182a4d0443ce8cb68c2354ddbde1c"
+        "sha256": "db799308832caa53b632335fe9de0527da9447436f1a97f83cf11d5286794e98"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.MySqlTutorialRewards.cs",
@@ -10922,7 +10920,7 @@
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.Wisdom.cs",
-        "sha256": "3d4dde1506d3775b119114457b2b3aab022b823b73e74128f740faf6dc7919bc"
+        "sha256": "7274a7b44169d3646fabbb1f0d5d08d5bd72ff8ca3ea7bc77d7eb43a1589cacb"
       },
       {
         "path": "Server/DNFServer/Persistence/CharStore.WisdomBuff.cs",

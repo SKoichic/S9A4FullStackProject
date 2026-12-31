@@ -16,10 +16,10 @@ namespace FreshRoot;
 // to the roster or disconnecting and never writes store.json.
 // Documents loaded from MySQL at select time: the last write-through of the
 // session view (crash recovery), the account-scoped adventure ledger/profile
-// and shared cube balances, and the persisted account tutorial flags.
+// and shared cube balances.
 internal sealed record MySqlSessionDocuments(
     string? SessionStateJson, string? AdventureLedgerJson, string? AdventureProfileJson,
-    string? AccountCubesJson, string? AccountCargoJson, IReadOnlyDictionary<string, bool> AccountFlags);
+    string? AccountCubesJson, string? AccountCargoJson);
 
 public sealed partial class CharStore
 {
@@ -175,6 +175,9 @@ public sealed partial class CharStore
                 // the view file; the caller must receive that replaced row so
                 // session.Selected keeps matching _file.Characters exactly.
                 selectedRow = ApplyMySqlSessionDocuments(account, snapshot.Character.CharacterId, selectedRow, documents);
+                selectedRow = RestoreMySqlEntryProgress(selectedRow, snapshot.B2);
+                selectedRow = RestoreNativeGroundMaterial(selectedRow, snapshot.B3.Items);
+                _file.Characters[_file.Characters.FindIndex(c => c.Id == selectedRow.Id)] = selectedRow;
             }
             // B6 奖励回执回播：s9_character_reward_receipts 里的旧状态回执键（dungeon-reward:）
             // 并回 dungeon_reward_receipts；即使崩溃恢复文档比直写旧，也不会丢回执。
@@ -257,15 +260,26 @@ public sealed partial class CharStore
             }
             catch { }
         }
-        var flags = new List<byte>();
-        foreach (string key in documents.AccountFlags.Keys)
-        {
-            if (!int.TryParse(key, out int flag) || flag is < 0 or >= 16) continue;
-            if (documents.AccountFlags[key]) flags.Add((byte)flag);
-        }
-        if (flags.Count > 0)
-            _file.AccountTutorialFlags[account] = flags.Distinct().Order().ToList();
         return selectedRow;
+    }
+
+    // Only these entry domains have dedicated MySQL writers. Leave unrelated
+    // legacy quests, cutscenes and skills to their existing recovery policy.
+    internal static CharRow RestoreMySqlEntryProgress(CharRow row, MySqlCharacterB2Snapshot b2)
+    {
+        const uint quest = StorageRuntime.EntryQuestId;
+        var accepted = GetAcceptedQuests(row).Where(id => id != quest).ToList();
+        var completed = GetCompletedQuests(row).Where(id => id != quest).ToList();
+        if (b2.Quests.Any(q => q.QuestId == quest && q.QuestState == "completed")) completed.Add(quest);
+        else if (b2.Quests.Any(q => q.QuestId == quest && q.QuestState == "accepted")) accepted.Add(quest);
+        string state = WithCompletedQuests(WithAcceptedQuests(row.StateJson, accepted), completed);
+        var root = JsonNode.Parse(state)!.AsObject();
+        root["tutorial_finished"] = b2.State.TutorialFinished;
+        var watched = GetWatchedCutscenes(row).Where(flag => flag != StorageRuntime.TutorialPotionFlag);
+        if (StorageRuntime.TutorialPotionSeen(b2.Documents)) watched = watched.Append(StorageRuntime.TutorialPotionFlag);
+        WriteWatchedCutscenes(root, watched);
+        WriteWisdomReady(root, quest, accepted.Contains(quest) && StorageRuntime.EntryQuestReady(b2) ? true : null);
+        return row with { StateJson = root.ToJsonString() };
     }
 
     internal static CharStore? MySqlViewInstance { get; private set; }
@@ -309,6 +323,35 @@ public sealed partial class CharStore
     {
         if (!_mySqlViewActive) return null;
         return CommitCharacterState(before, planned.StateJson, planned.Level);
+    }
+
+    // For this migrated pickup the cache is only a packet projection: no
+    // enqueue, SaveFile or B3/B6 legacy write-through after native commit.
+    internal CharRow? ApplyCommittedMySqlGroundMaterial(CharRow before, string projected)
+    {
+        lock (_gate)
+        {
+            if (!_mySqlViewActive) return null;
+            int index = _file.Characters.IndexOf(before);
+            if (index < 0) return null;
+            return _file.Characters[index] = before with { StateJson = projected };
+        }
+    }
+
+    internal static CharRow RestoreNativeGroundMaterial(CharRow row, IReadOnlyList<MySqlItemInstance> items)
+    {
+        var bag = GetInventory(row);
+        // A recovery document can predate a native commit (or be written
+        // later by the old pump). The typed slots win for this material only.
+        var durable = items.Where(i => i.Container == MySqlB3Repository.ContainerInventory).ToArray();
+        var slots = bag.Where(i => i.ItemId == StorageRuntime.NativePickupMaterial).Select(i => i.Slot)
+            .Concat(durable.Where(i => i.ItemId == StorageRuntime.NativePickupMaterial).Select(i => i.SlotIndex))
+            .ToHashSet();
+        if (slots.Count == 0) return row;
+        bag.RemoveAll(i => slots.Contains(i.Slot));
+        bag.AddRange(durable.Where(i => slots.Contains(i.SlotIndex))
+            .Select(i => (i.SlotIndex, (long)i.ItemId, (long)i.Quantity)));
+        return row with { StateJson = WithInventory(row.StateJson, bag) };
     }
 
     // 把 s9_character_reward_receipts 回播的旧回执键并进视图行的 dungeon_reward_receipts。
@@ -435,7 +478,7 @@ public sealed partial class CharStore
         root["accepted_quests"] = accepted;
         root["completed_quests"] = completed;
         if (StorageRuntime.EntryQuestReady(snapshot.B2))
-            root["wisdom_map_ready"] = new JsonObject { [StorageRuntime.EntryQuestId.ToString(CultureInfo.InvariantCulture)] = true };
+            WriteWisdomReady(root, StorageRuntime.EntryQuestId, true);
 
         var skills = new JsonArray();
         var duelSkills = new JsonArray();

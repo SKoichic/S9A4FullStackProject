@@ -957,7 +957,10 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 426, InformNoticePackets.Second(s.Selected), "select-426");
 		await SendAsync(stream, s, 0, 397, S100LogBytes.Select397.ToArray(), "select-397");
 		await SendAsync(stream, s, 0, 1372, S100LogBytes.Select1372.ToArray(), "select-1372");
-		await SendAsync(stream, s, 0, 715, CharStore.AccountTutorialFlagsPacket(_store.GetAccountTutorialFlags(s.Account ?? "")), "select-715");
+		byte[] accountFlags = s.MySqlSession is { } mysqlFlags
+			? StorageRuntime.ProjectAccountTutorialFlags(mysqlFlags.AccountTutorialFlags)
+			: _store.GetAccountTutorialFlags(s.Account ?? "");
+		await SendAsync(stream, s, 0, 715, CharStore.AccountTutorialFlagsPacket(accountFlags), "select-715");
         // The current native STORY_DIGEST_INFO is1370, not1375 (ONE_COLOR_BALL).
         await PublishWatcherBalanceAsync(stream,s,"select-2086");
         await SendDevilStatusAsync(stream,s);
@@ -4822,20 +4825,24 @@ public sealed partial class GameServer
 				if (flagS1 < 16)
 				{
 					bool addedS1;
-					if (s.MySqlSession != null && _storageRuntime != null)
+					if (s.MySqlSession is { } selectedFlags)
 					{
-						// B6 直写：先提交 s9_account_tutorial_flags 事务，再更新视图缓存并应答。
+						string key = flagS1.ToString(System.Globalization.CultureInfo.InvariantCulture);
 						try
 						{
-							addedS1 = await _storageRuntime.SetAccountTutorialFlagAsync(
-								s.Account, flagS1.ToString(System.Globalization.CultureInfo.InvariantCulture));
+							if (_storageRuntime == null || !CurrentPlayer(s) || selectedFlags.Character.AccountId != s.Account ||
+								selectedFlags.Character.CharacterId != s.Selected.Id)
+								throw new MySqlDomainException("tutorial_flag_owner", "Tutorial flag does not match the selected account.");
+							addedS1 = await _storageRuntime.SetAccountTutorialFlagAsync(s.Account, key);
+							s.MySqlSession = selectedFlags with { AccountTutorialFlags =
+								new Dictionary<string, bool>(selectedFlags.AccountTutorialFlags) { [key] = true } };
 						}
 						catch (MySqlDomainException ex)
 						{
 							_log.Write("DIAG tutorial-flag143-direct-failed code=" + ex.Code);
-							addedS1 = false;
+							await SendAsync(stream,s,1,143,Packets.Fail(20),"mysql-tutorial-flag143-rejected");
+							break;
 						}
-						_store.SetAccountFlag(s.Account, (byte)flagS1, persist: false);
 					}
 					else
 					{
@@ -6191,8 +6198,11 @@ public sealed partial class GameServer
             if(SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId))
             {
                 if(sceneRemoval || !CurrentPlayer(s) ||
-                    _store.ReserveConquestGround(s,(ushort)sid,DateTimeOffset.UtcNow,out conquestDrop) is not {} marked) break;
+                    _store.ReserveConquestGround(s,(ushort)sid,DateTimeOffset.UtcNow,out conquestDrop,out var receiptKey) is not {} marked) break;
                 if(marked!=s.Selected)ApplyTicketRow(s,marked);
+                if(s.MySqlSession!=null && conquestDrop!=null && receiptKey!=null &&
+                    (await ReadMySqlGameplayRewardReceiptsAsync(s,marked,[receiptKey])).Contains(receiptKey))
+                    conquestDrop=null;
             }
             if(!sceneRemoval)
             {
@@ -7964,5 +7974,3 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-

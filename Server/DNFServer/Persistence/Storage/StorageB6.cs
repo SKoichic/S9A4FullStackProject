@@ -32,7 +32,7 @@ internal sealed record MySqlRewardGrantResult(
 
 // B6 selection-time progress: fatigue day balance, duel record, account tutorial
 // flags, adventure login days, daily/weekly counters and idempotent rewards.
-internal static class MySqlB6Repository
+internal static partial class MySqlB6Repository
 {
 	internal const int InitialFatigue = 156;
 	internal const int InitialFatigueLimit = 156;
@@ -726,6 +726,48 @@ internal static class MySqlB6Repository
 		}
 		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 		return keys;
+	}
+
+	// Query only the requested receipt keys. Use the original payload key to
+	// preserve ordinal identity even for hashed keys or a collating SQL match.
+	internal static async Task<HashSet<string>> ReadGameplayRewardReceiptsAsync(MySqlConnectionFactory factory,
+		string accountId, int characterId, IEnumerable<string> keys, CancellationToken ct = default)
+	{
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		ValidateCharacterId(characterId);
+		var requested = keys.ToHashSet(StringComparer.Ordinal);
+		var result = new HashSet<string>(StringComparer.Ordinal);
+		if (requested.Count == 0) return result;
+		await using var connection = await factory.OpenAsync(ct).ConfigureAwait(false);
+		using var transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+		await RequireCharacterAsync(connection, transaction, accountId, characterId, ct).ConfigureAwait(false);
+		foreach (var batch in requested.Select(LegacyRewardReceiptKey).Distinct(StringComparer.Ordinal).Chunk(128))
+		{
+			string[] parameters = Enumerable.Range(0, batch.Length).Select(i => $"@key{i}").ToArray();
+			using var command = new MySqlCommand(
+				"SELECT `receipt_key`, CAST(`payload_json` AS CHAR) FROM `s9_character_reward_receipts` "
+				+ "WHERE `character_id` = @character AND `receipt_key` IN (" + string.Join(",", parameters) + ")",
+				connection, transaction);
+			command.Parameters.AddWithValue("@character", characterId);
+			for (int i = 0; i < batch.Length; i++) command.Parameters.AddWithValue(parameters[i], batch[i]);
+			using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+			while (await reader.ReadAsync(ct).ConfigureAwait(false))
+				if (ReadGameplayRewardReceiptKey(reader.GetString(1)) is { } key && requested.Contains(key)
+					&& string.Equals(reader.GetString(0), LegacyRewardReceiptKey(key), StringComparison.Ordinal))
+					result.Add(key);
+		}
+		await transaction.CommitAsync(ct).ConfigureAwait(false);
+		return result;
+	}
+
+	private static string? ReadGameplayRewardReceiptKey(string payloadJson)
+	{
+		if (ReadLegacyRewardReceiptKey(payloadJson) is { } legacy) return legacy;
+		using var document = JsonDocument.Parse(payloadJson);
+		var root = document.RootElement;
+		return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("kind", out var kind) &&
+			kind.ValueKind == JsonValueKind.String && kind.GetString() == "ground-material-v1" &&
+			root.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
 	}
 
 	private static string? ReadLegacyRewardReceiptKey(string payloadJson)

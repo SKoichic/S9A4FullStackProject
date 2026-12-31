@@ -144,11 +144,26 @@ internal sealed partial class StorageRuntime
 	{
 		var state = await MySqlB2Repository.LockStateAsync(uow, characterId, cancellationToken).ConfigureAwait(false)
 			?? throw new MySqlDomainException("character_state_incomplete", "State row is missing.");
-		uint[] accepted = CharStore.GetAcceptedQuests(final).Where(id => id is >= 1 and <= int.MaxValue).ToArray();
-		uint[] completed = CharStore.GetCompletedQuests(final).Where(id => id is >= 1 and <= int.MaxValue).ToArray();
+		var accepted = CharStore.GetAcceptedQuests(final).Where(id => id is >= 1 and <= int.MaxValue && id != EntryQuestId)
+			.Select(id => (int)id).ToList();
+		var completed = CharStore.GetCompletedQuests(final).Where(id => id is >= 1 and <= int.MaxValue && id != EntryQuestId)
+			.Select(id => (int)id).ToList();
+		// 3145 already has a native command for every transition. Never recreate
+		// or remove it from a stale legacy view. Read under the exit's owner locks.
+		using (var command = uow.CreateCommand("SELECT `quest_state` FROM `s9_character_quests` "
+			+ "WHERE `character_id` = @id AND `quest_id` = @quest"))
+		{
+			command.Parameters.AddWithValue("@id", characterId);
+			command.Parameters.AddWithValue("@quest", EntryQuestId);
+			using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+			while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+			{
+				if (reader.GetString(0) == "accepted") accepted.Add(EntryQuestId);
+				else if (reader.GetString(0) == "completed") completed.Add(EntryQuestId);
+			}
+		}
 		await MySqlB2Repository.SetQuestsAsync(uow, account, characterId, state.Revision,
-			accepted.Select(id => (int)id).ToList(), completed.Select(id => (int)id).ToList(),
-			cancellationToken).ConfigureAwait(false);
+			accepted, completed, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task ReconcileWalletsAsync(MySqlUnitOfWork uow, string account, int characterId,

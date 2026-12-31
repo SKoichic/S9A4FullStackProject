@@ -459,6 +459,15 @@ internal static class MySqlB4B5B6Commands
 		Assert(legacyReceipts.Count == 3 && legacyReceipts.Contains(legacyKey)
 			&& legacyReceipts.Contains(longLegacyKey) && legacyReceipts.Contains(nonAsciiLegacyKey),
 			"select replay returns every legacy reward key including hashed ones");
+		string[] queried = Enumerable.Range(0, 129).Select(i => $"missing:{i}").Concat(
+			[legacyKey, legacyKey, longLegacyKey, nonAsciiLegacyKey, "reward-1", legacyKey.ToUpperInvariant()]).ToArray();
+		var matched = await MySqlB6Repository.ReadGameplayRewardReceiptsAsync(factory, account, id, queried);
+		Assert(matched.SetEquals([legacyKey, longLegacyKey, nonAsciiLegacyKey]),
+			"typed lookup handles multi-batch, duplicate, missing, hashed and case-mismatched keys without a view");
+		Assert((await MySqlB6Repository.ReadGameplayRewardReceiptsAsync(factory, account, questChar.CharacterId, queried)).Count == 0,
+			"different character on the same account cannot read the receipt");
+		await ExpectCodeAsync(() => MySqlB6Repository.ReadGameplayRewardReceiptsAsync(factory, "wrong-receipt-owner", id, queried),
+			"character_not_found");
 	}
 
 	private static async Task TestSelectFlowAsync(string connectionString)
@@ -795,6 +804,7 @@ internal static class MySqlB4B5B6Commands
 			Assert(restoredMaterialAssets.Materials.Any(m => m.MaterialKind == "soul"
 				&& m.MaterialId == 10099775 && m.Quantity == 7),
 				"re-select keeps the account materials rows");
+			await TestGroundMaterialAsync(restarted, account, id, finalStateJson);
 
 			// B3 account cargo creation (C305) direct command.
 			const string cargoAccount = "b46-cargo-direct";
@@ -977,6 +987,41 @@ internal static class MySqlB4B5B6Commands
 		T result = await operation(uow).ConfigureAwait(false);
 		await uow.CommitAsync().ConfigureAwait(false);
 		return result;
+	}
+
+	private static async Task TestGroundMaterialAsync(StorageRuntime runtime, string account, int id, string staleJson)
+	{
+		const uint material = StorageRuntime.NativePickupMaterial;
+		var entered = DateTimeOffset.UtcNow;
+		string Key(uint drop) => FormattableString.Invariant($"pickup:{entered.UtcTicks}:{drop}");
+		Task<MySqlItemInstance?> Pickup(uint drop, (int Slot, long Before)? plan) =>
+			runtime.ReceiveGroundMaterialAsync(account, id, entered, drop, material, 1, plan);
+		var initial = await runtime.LoadSessionSnapshotAsync(account, id);
+		var slots = initial.B3.Items.Where(i => i.Container == MySqlB3Repository.ContainerInventory)
+			.Select(i => i.SlotIndex).ToHashSet();
+		int slot = Enumerable.Range(121, 32).First(i => !slots.Contains(i));
+		var legacyView = new CharRow(id, account, 0, string.Empty, initial.Character.Level, initial.Character.Job, staleJson);
+		Assert(CharStore.BagRange(legacyView, material).Start == 121, "verified material uses the native material tab");
+		await ExpectCodeAsync(() => Pickup(1, null), "inventory_full");
+		await ExpectCodeAsync(() => Pickup(1, (slot, 2)), "ground_material_stale");
+		Assert((await MySqlB6Repository.ReadGameplayRewardReceiptsAsync(runtime.Factory, account, id, [Key(1)])).Count == 0,
+			"failed credit rolls back the staged receipt");
+		var granted = await Pickup(1, (slot, 0));
+		Assert(granted is { Quantity: 1 } && await Pickup(1, null) == null, "new stack and replay");
+		await ExpectCodeAsync(() => Pickup(2, (slot, 0)), "slot_occupied");
+		var stacked = await Pickup(2, (slot, 1));
+		Assert(stacked is { Quantity: 2 } && stacked.InstanceId == granted!.InstanceId && await Pickup(2, null) == null,
+			"late slot conflict rolls back; retry stacks once without replacing the instance");
+		await RunUowAsync(runtime.Lease, uow => MySqlB6Repository.EnsureLegacyRewardReceiptAsync(uow, id,
+			MySqlB6Repository.LegacyRewardReceiptKey(Key(3)), MySqlB6Repository.LegacyRewardReceiptPayload(Key(3))));
+		Assert(await Pickup(3, (slot, 2)) == null, "pre-upgrade receipt blocks a native replay");
+		var restored = await runtime.LoadSessionSnapshotAsync(account, id);
+		Assert(restored.B3.Items.Single(i => i.InstanceId == granted!.InstanceId).Quantity == 2 &&
+			!restored.LegacyRewardReceipts.Contains(Key(1)) && !restored.LegacyRewardReceipts.Contains(Key(2)) &&
+			(await MySqlB6Repository.ReadGameplayRewardReceiptsAsync(runtime.Factory, account, id, [Key(1), Key(2), Key(3)]))
+			.SetEquals([Key(1), Key(2), Key(3)]) &&
+			CharStore.GetInventory(CharStore.RestoreNativeGroundMaterial(legacyView, restored.B3.Items))
+			.Contains((slot, (long)material, 2L)), "fresh read restores typed material and receipts without replaying native keys into JSON");
 	}
 
 	private static async Task ExpectCodeAsync(Func<Task> action, string code)

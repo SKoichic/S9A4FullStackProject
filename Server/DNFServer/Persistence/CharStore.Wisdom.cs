@@ -7,10 +7,14 @@ public sealed partial class CharStore {
  public static bool WisdomReady(CharRow row,uint quest)=>row!=null&&WisdomQuest(quest)&&JsonNode.Parse(row.StateJson)?["wisdom_map_ready"]?[quest.ToString()]?.GetValue<bool>()==true;
  public CharRow SetWisdomReady(CharRow expected,uint quest,bool ready) {
   if(expected==null||!WisdomQuest(quest))return null;
-  if(ready && (!GetAcceptedQuests(expected).Contains(quest) || GetCompletedQuests(expected).Contains(quest)))return null;
-  var root=JsonNode.Parse(expected.StateJson).AsObject();
-  if(root["wisdom_map_ready"] is not JsonObject)root["wisdom_map_ready"]=new JsonObject();
-  root["wisdom_map_ready"][quest.ToString()]=ready;
-  return CommitCharacterState(expected,root.ToJsonString());
+   if(ready && (!GetAcceptedQuests(expected).Contains(quest) || GetCompletedQuests(expected).Contains(quest)))return null;
+   var root=JsonNode.Parse(expected.StateJson).AsObject();
+   WriteWisdomReady(root,quest,ready);
+   return CommitCharacterState(expected,root.ToJsonString());
+  }
+  private static void WriteWisdomReady(JsonObject root,uint quest,bool? ready) {
+   if(ready==null){if(root["wisdom_map_ready"] is JsonObject progress)progress.Remove(quest.ToString());return;}
+   if(root["wisdom_map_ready"] is not JsonObject)root["wisdom_map_ready"]=new JsonObject();
+   root["wisdom_map_ready"][quest.ToString()]=ready.Value;
  }
 }

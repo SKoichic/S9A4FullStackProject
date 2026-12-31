@@ -34,7 +34,6 @@ internal sealed partial class StorageRuntime
 	private readonly object _sessionWriteGate = new();
 	private readonly Dictionary<int, PendingCharacterState> _pendingCharacterStates = new();
 	private readonly Dictionary<string, List<PendingAccountDoc>> _pendingAccountDocs = new();
-	private readonly Dictionary<string, List<(string Flag, bool Enabled)>> _pendingAccountFlags = new();
 	private Task? _sessionWritePump;
 
 	// Called from CharStore commit paths. Never blocks the gameplay thread.
@@ -65,31 +64,16 @@ internal sealed partial class StorageRuntime
 		}
 	}
 
-	public void EnqueueAccountFlag(string account, string flagKey, bool enabled)
-	{
-		if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(flagKey)) return;
-		lock (_sessionWriteGate)
-		{
-			List<(string, bool)> flags = _pendingAccountFlags.TryGetValue(account, out var list)
-				? list : _pendingAccountFlags[account] = new List<(string, bool)>();
-			flags.Add((flagKey, enabled));
-			EnsurePumpStartedLocked();
-			Monitor.PulseAll(_sessionWriteGate);
-		}
-	}
-
 	// Synchronously persists everything queued for this account/character.
 	// Used before the exit reconcile so the reconcile sees the final state.
 	public async Task FlushSessionWritesAsync(string account, int characterId, CancellationToken cancellationToken = default)
 	{
 		List<PendingAccountDoc>? docs;
-		List<(string, bool)>? flags;
 		PendingCharacterState? state;
 		Dictionary<int, PendingCharacterState> states;
 		lock (_sessionWriteGate)
 		{
 			_pendingAccountDocs.Remove(account, out docs);
-			_pendingAccountFlags.Remove(account, out flags);
 			states = new Dictionary<int, PendingCharacterState>();
 			foreach (var (id, pending) in _pendingCharacterStates)
 			{
@@ -101,8 +85,6 @@ internal sealed partial class StorageRuntime
 		if (state != null)
 			await SaveSessionStateDocumentAsync(account, characterId, state.StateJson, state.Level, cancellationToken)
 				.ConfigureAwait(false);
-		foreach ((string flagKey, bool enabled) in flags ?? new List<(string, bool)>())
-			await SaveAccountFlagAsync(account, flagKey, enabled, cancellationToken).ConfigureAwait(false);
 		foreach (var (docKey, bodyJson) in docs ?? new List<PendingAccountDoc>())
 			await SaveAccountSessionDocumentAsync(account, docKey, bodyJson, cancellationToken).ConfigureAwait(false);
 	}
@@ -119,14 +101,13 @@ internal sealed partial class StorageRuntime
 		{
 			List<(string Account, int CharacterId)> characters;
 			List<(string Account, string DocKey, string Body)> docs;
-			List<(string Account, string Flag, bool Enabled)> flags;
 			lock (_sessionWriteGate)
 			{
-				if (_pendingCharacterStates.Count == 0 && _pendingAccountDocs.Count == 0 && _pendingAccountFlags.Count == 0)
+				if (_pendingCharacterStates.Count == 0 && _pendingAccountDocs.Count == 0)
 				{
 					// Keep the pump alive; exit flush writes synchronously.
 					Monitor.Wait(_sessionWriteGate, SessionStateWriteDelay);
-					if (_pendingCharacterStates.Count == 0 && _pendingAccountDocs.Count == 0 && _pendingAccountFlags.Count == 0)
+					if (_pendingCharacterStates.Count == 0 && _pendingAccountDocs.Count == 0)
 						continue;
 				}
 				characters = new List<(string, int)>();
@@ -140,11 +121,6 @@ internal sealed partial class StorageRuntime
 					foreach (var doc in list)
 						docs.Add((account, doc.DocKey, doc.BodyJson));
 				_pendingAccountDocs.Clear();
-				flags = new List<(string, string, bool)>();
-				foreach (var (account, list) in _pendingAccountFlags)
-					foreach (var (flag, enabled) in list)
-						flags.Add((account, flag, enabled));
-				_pendingAccountFlags.Clear();
 			}
 			foreach ((string account, int characterId) in characters)
 			{
@@ -175,17 +151,6 @@ internal sealed partial class StorageRuntime
 				catch (Exception ex)
 				{
 					LogSessionWriteFailure(docKey, account, 0, ex);
-				}
-			}
-			foreach ((string account, string flag, bool enabled) in flags)
-			{
-				try
-				{
-					await SaveAccountFlagAsync(account, flag, enabled, CancellationToken.None).ConfigureAwait(false);
-				}
-				catch (Exception ex)
-				{
-					LogSessionWriteFailure("flag:" + flag, account, 0, ex);
 				}
 			}
 		}
@@ -288,14 +253,6 @@ internal sealed partial class StorageRuntime
 		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task SaveAccountFlagAsync(string account, string flagKey, bool enabled, CancellationToken cancellationToken)
-	{
-		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
-		await MySqlB6Repository.SetAccountTutorialFlagAsync(uow, account, flagKey, enabled, cancellationToken)
-			.ConfigureAwait(false);
-		await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
-	}
-
 	public async Task DeleteSessionStateAsync(string account, int characterId, CancellationToken cancellationToken = default)
 	{
 		await using MySqlUnitOfWork uow = await Lease.BeginUnitOfWorkAsync(cancellationToken).ConfigureAwait(false);
@@ -312,4 +269,3 @@ internal sealed partial class StorageRuntime
 			_sessionStateAccounts[characterId] = account;
 	}
 }
-

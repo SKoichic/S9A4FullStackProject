@@ -710,8 +710,7 @@ public sealed partial class GameServer
 				session.Account!, cancellationToken).ConfigureAwait(false);
 			string? sessionState = await runtime.LoadSessionStateAsync(session.Account!, characterId, cancellationToken)
 				.ConfigureAwait(false);
-			var documents = new MySqlSessionDocuments(sessionState, ledger, profile, cubes, cargo,
-				snapshot.AccountTutorialFlags);
+			var documents = new MySqlSessionDocuments(sessionState, ledger, profile, cubes, cargo);
 			runtime.TrackSessionAccount(characterId, session.Account!);
 			_store.SetMySqlStateSink(runtime);
 			CharRow selectedRow = _store.BeginMySqlSessionView(session.Account!, roster, snapshot, assets, documents);
@@ -926,6 +925,10 @@ public sealed partial class GameServer
 			|| session.MySqlSession.B2.State != afterQuest.State)
 			throw new InvalidOperationException("entry quest could not be accepted again after abandon");
 		await Frame(143, new byte[] { 0x00, 0x24, 0x00, 0x00, 0x00, 0x01 }).ConfigureAwait(false);
+		await Frame(143, [1, 3, 0, 0, 0, 1]).ConfigureAwait(false);
+		if (!StorageRuntime.ProjectAccountTutorialFlags(session.MySqlSession.AccountTutorialFlags).SequenceEqual(new byte[] {3})
+			|| _store.GetAccountTutorialFlags(account).Length != 0)
+			throw new InvalidOperationException("account guide did not publish from the committed MySQL snapshot alone");
 		await Frame(1256, new byte[] { 0x25, 0, 0, 0, 0, 0, 0, 0, 0xA8, 0xDC, 0x14, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0 })
 			.ConfigureAwait(false);
 		await Frame(433, new byte[] { 0x06, 1, 2, 3, 4, 5, 6 }).ConfigureAwait(false);
@@ -954,6 +957,8 @@ public sealed partial class GameServer
 			ids, cancellationToken);
 		if (next.MySqlSession == null || next.AcceptedQuests.Count(q => q == 3145) != 1)
 			throw new InvalidOperationException("reselect did not restore the accepted entry quest");
+		if (!StorageRuntime.ProjectAccountTutorialFlags(next.MySqlSession.AccountTutorialFlags).SequenceEqual(new byte[] {3}))
+			throw new InvalidOperationException("reselect did not restore the durable account guide");
 		AssertMySqlTutorialRewardsReselected(next);
 		var potion = next.MySqlSession.B3.Items.Single(i => i.ItemId == StorageRuntime.TutorialPotionItem);
 		byte[] use = new byte[15];
@@ -1016,12 +1021,29 @@ public sealed partial class GameServer
 		s.KilledByMap[route.Target] = Packets.BaseRoomMonsters(route.Target).Select(m => (uint)m.Item1).ToHashSet();
 		await RecordStoryRoomAsync(stream,s,route);
 		if (!StorageRuntime.EntryQuestReady(s.MySqlSession.B2)) throw new InvalidOperationException("verified 3145 room clear did not persist");
+		var stale = System.Text.Json.Nodes.JsonNode.Parse(s.Selected.StateJson)!.AsObject();
+		stale["tutorial_finished"] = false;
+		stale["watched_cutscenes"] = new System.Text.Json.Nodes.JsonArray(36);
+		stale["accepted_quests"] = new System.Text.Json.Nodes.JsonArray();
+		stale["completed_quests"] = new System.Text.Json.Nodes.JsonArray(StorageRuntime.EntryQuestId);
+		stale["wisdom_map_ready"] = new System.Text.Json.Nodes.JsonObject { ["42"] = true };
 		s.Phase = "Town";
 		await HandleMySqlReturnRosterAsync(stream,s,runtime,ids,ct);
+		await using (var uow = await runtime.Lease.BeginUnitOfWorkAsync(ct))
+		{
+			await MySqlB2Repository.UpsertCharacterDocumentForcedAsync(uow,account,id,StorageRuntime.SessionStateDocumentKey,
+				1,new System.Text.Json.Nodes.JsonObject { ["state"] = stale }.ToJsonString(),ct);
+			await uow.CommitAsync(ct);
+		}
 		await Select();
 		if (!StorageRuntime.EntryQuestReady(s.MySqlSession.B2)
-			|| CharStore.QuestRemaining(s.Selected,StorageRuntime.EntryQuestId) != 0)
-			throw new InvalidOperationException("selected quest did not restore the room objective");
+			|| CharStore.QuestRemaining(s.Selected,StorageRuntime.EntryQuestId) != 0
+			|| !s.AcceptedQuests.Contains((uint)StorageRuntime.EntryQuestId)
+			|| CharStore.GetCompletedQuests(s.Selected).Contains((uint)StorageRuntime.EntryQuestId)
+			|| !CharStore.IsTutorialFinished(s.Selected) || !CharStore.GetWatchedCutscenes(s.Selected).Contains((byte)38)
+			|| !CharStore.GetWatchedCutscenes(s.Selected).Contains((byte)36)
+			|| System.Text.Json.Nodes.JsonNode.Parse(s.Selected.StateJson)?["wisdom_map_ready"]?["42"]?.GetValue<bool>() != true)
+			throw new InvalidOperationException("stale session document overrode native tutorial/quest data or lost unrelated progress");
 		var pending = s.MySqlSession;
 		var basis = CharStore.MySqlEntryHandInBasis(s.Selected,pending.B2);
 		var planned = _store.PlanEntryQuestHandIn(basis,ushort.MaxValue,out _)

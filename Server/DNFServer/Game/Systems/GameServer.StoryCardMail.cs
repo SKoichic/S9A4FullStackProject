@@ -72,6 +72,15 @@ public sealed partial class GameServer
         var row=s.Selected;
         if (row==null || row.AccountId!=s.Account ||
             !row.StateJson.Contains(CharStore.StoryMailQueue,StringComparison.Ordinal)) return;
+        var root=JsonNode.Parse(row.StateJson)!;
+        if (root[CharStore.StoryMailQueue] is not JsonObject pending) return;
+        var cardKeys = pending.Select(entry => entry.Key)
+            .Where(key => key.StartsWith("card:",StringComparison.Ordinal));
+        var receipts = s.MySqlSession != null
+            ? await ReadMySqlGameplayRewardReceiptsAsync(s,row,cardKeys)
+            : cardKeys.Where(key => root["dungeon_reward_receipts"]?[key]?.GetValue<bool>()==true)
+                .ToHashSet(StringComparer.Ordinal);
+        if (receipts.Count==0) return;
         var auction=await EnsureAuctionStateAsync();
         bool sent=false;
         await _auctionLock.WaitAsync();
@@ -79,13 +88,10 @@ public sealed partial class GameServer
         {
             // A second notification may see an older session snapshot.
             if (s.Selected!=row || _store.FindCharacter(row.Id)?.StateJson!=row.StateJson) return;
-            var root=JsonNode.Parse(row.StateJson)!;
-            if (root[CharStore.StoryMailQueue] is not JsonObject pending) return;
             var confirmed=new Dictionary<string,string>();
             foreach (var (key,value) in pending)
             {
-                if (!key.StartsWith("card:",StringComparison.Ordinal) ||
-                    root["dungeon_reward_receipts"]?[key]?.GetValue<bool>()!=true) continue;
+                if (!receipts.Contains(key)) continue;
                 bool stacked = DaybreakCard.Read(value,out var item,out var count);
                 bool hope = !stacked && OperationHope.ReadFragmentMail(value,out item,out count);
                 bool luke=key.StartsWith("card:luke:",StringComparison.Ordinal) &&

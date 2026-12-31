@@ -126,7 +126,13 @@ public sealed partial class GameServer {
      }
      pickupKey=receipt;
     }
-    var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var petsBefore=PetInventory.Read(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,pickupKey,new List<(long,long)>{(drop.Item,drop.Count)});if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
+     var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var petsBefore=PetInventory.Read(s.Selected);
+     bool nativeMaterial=s.MySqlSession!=null && s.SpecialRunKind==0 && s.MiangRun==null && s.Land==null &&
+      IsStoryDropRoom(s) && !SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) &&
+      drop.Item==StorageRuntime.NativePickupMaterial && drop.Count==1 && !CharStore.IsPvfAccountMaterial(drop.Item);
+     var row=nativeMaterial ? await TryReceiveMySqlGroundMaterialAsync(s,drop)
+      : _store.GrantDungeonLoot(s.Selected,pickupKey,new List<(long,long)>{(drop.Item,drop.Count)});
+     if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
     if(CharStore.IsPetTabItem(drop.Item)){
      var pet=PetInventory.Read(row).FirstOrDefault(p=>p.Item==drop.Item&&petsBefore.All(old=>old.Slot!=p.Slot));
      drop=drop with{Picked=true,Slot=pet?.Slot??0};

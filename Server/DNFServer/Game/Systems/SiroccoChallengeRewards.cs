@@ -102,9 +102,11 @@ public sealed partial class CharStore
     private static string DropReceipt(ConquestDraw draw,uint key) => $"pickup:{draw.FirstEntry}:{key}";
     // Each entrance pays once. Keep the actual result, including a miss,
     // across re-entry. A successful C43 already records its receipt atomically.
-    internal CharRow? ReserveConquestGround(GameSession s,ushort actor,DateTimeOffset now,out DungeonGroundDrop? result)
+    internal CharRow? ReserveConquestGround(GameSession s,ushort actor,DateTimeOffset now,
+        out DungeonGroundDrop? result,out string? receiptKey)
     {
         result=null;
+        receiptKey=null;
         if(PostgresUp || s.Selected is not {} row || s.Account!=row.AccountId || s.Phase!="Dungeon" ||
             s.SettlementStarted || s.SettlementPublished || s.PlayerDead || s.DungeonEnteredAt==default ||
             s.SiroccoChallenge is not {} run || run.CharId!=row.Id || run.CurrentDungeon!=s.DungeonId ||
@@ -138,10 +140,11 @@ public sealed partial class CharStore
             next=CommitCharacterState(row,root.ToJsonString());
             if(next==null)return null;
         }
-        if(draw.Item>0 && draw.Count>0 &&
-            root["dungeon_reward_receipts"]?[DropReceipt(draw,key)]==null)
+        if(draw.Item>0 && draw.Count>0)
         {
-            result=new(key,checked((ushort)(1000+s.GroundDrops.Count)),draw.Item,draw.Count,s.MapId);
+            receiptKey=DropReceipt(draw,key);
+            if(s.MySqlSession!=null || root["dungeon_reward_receipts"]?[receiptKey]==null)
+                result=new(key,checked((ushort)(1000+s.GroundDrops.Count)),draw.Item,draw.Count,s.MapId);
         }
         return next;
     }

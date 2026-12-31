@@ -75,9 +75,7 @@ public sealed partial class CharStore
             return Array.Empty<byte>();
         }
     }
-    // persist=false：调用方已在 MySQL 事务中直写 s9_account_tutorial_flags，
-    // 这里只更新视图缓存（本会话 N715 用），不再重复入写穿队列。
-    public bool SetAccountFlag(string accountId, byte flag, bool persist = true)
+    public bool SetAccountFlag(string accountId, byte flag)
     {
         if (accountId.Length == 0 || flag >= 16) return false;
         lock (_gate)
@@ -90,9 +88,6 @@ public sealed partial class CharStore
             var next = _file.Stage();
             next.AccountTutorialFlags = new(_file.AccountTutorialFlags) { [accountId] = flags };
             SaveFile(next);
-            // 新手指引标记是账号级：MySQL 会话视图下写穿到 s9_account_tutorial_flags。
-            if (_mySqlViewActive && persist)
-                _mySqlStateSink?.EnqueueAccountFlag(accountId, flag.ToString(System.Globalization.CultureInfo.InvariantCulture), true);
             return true;
         }
     }
@@ -105,4 +100,3 @@ public sealed partial class CharStore
         return body;
     }
 }
-

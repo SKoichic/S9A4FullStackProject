@@ -92,8 +92,10 @@ public sealed partial class GameServer
         if(!draw.Has(p) || !draw.Items.ContainsKey(p.Selected.Id) || !draw.Granted.Add(p.Selected.Id))return;
         var before=CharStore.GetInventory(p.Selected);
         var row=_store.RecoverRaidCards(p.Selected,draw.Key);
-        bool receipt=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)?["dungeon_reward_receipts"]?[draw.Key]!=null;
         ApplyTicketRow(p,row);
+        bool receipt = p.MySqlSession != null
+            ? (await ReadMySqlGameplayRewardReceiptsAsync(p,row,[draw.Key])).Contains(draw.Key)
+            : System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)?["dungeon_reward_receipts"]?[draw.Key]!=null;
         if(!receipt){
             _log.Write($"DIAG raid-draw-pending char={p.Selected.Id} key={draw.Key}");
             return;

@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -137,8 +139,13 @@ internal sealed partial class StorageRuntime
 		return changes;
 	}
 
-	// op143 scope=1：账号指引/教程标志直写 s9_account_tutorial_flags，
-	// 提交成功后才向客户端应答，并同步视图缓存供本会话 N715 包使用。
+	// N715 accepts only canonical numeric C143 scope=1 keys. Other typed
+	// account flags are used by their own features, not this packet.
+	internal static byte[] ProjectAccountTutorialFlags(IReadOnlyDictionary<string, bool> flags) =>
+		Enumerable.Range(0, 16).Where(i => flags.TryGetValue(i.ToString(CultureInfo.InvariantCulture), out bool value) && value)
+			.Select(i => (byte)i).ToArray();
+
+	// C143 commits before the selected account snapshot (and ACK) is updated.
 	public async Task<bool> SetAccountTutorialFlagAsync(string account, string flagKey,
 		CancellationToken cancellationToken = default)
 	{
