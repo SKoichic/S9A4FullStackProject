@@ -19,7 +19,9 @@
 | B6 | 疲劳/决斗 | 副本入口/结算、疲劳药、决斗结算等一切经 `CommitCharacterState` 的路径 | **已直写（2026-12-31 二批）**：提交点比对 `fatigue`、`duel_*` 并在返回前写 `s9_character_fatigue`/`s9_character_duel_records`；纯规则已迁到 `Persistence/FatigueRules.cs`，原 `CharStore.DailyFatigue.cs` 已归档 | 无（视图提交点 `RefreshDailyFatigue` 仍留作跨日归一） |
 | B6 | 计数器/奖励回执 | `CharStore.DungeonCounts.cs`（26 个日/周/prey 周字段：`oculus_*`、`fiend_*`、`ozma_*`、`prey_*`、`exile_*`、`blackcrow_*`、`sirocco_raid_*`、`cosmofiend_*`）、引导/活动奖励 | **计数器已直写（2026-12-31 三批）**：映射表见 `StorageSessionCounters.cs`，提交点直写 `s9_character_counters`，选角由快照回播当前周期值；奖励回执仍走旧路径 | `MySqlB6Repository.GrantRewardAsync` 奖励回执待接 |
 | B6 | 战令/赛季/恶魔契约/PC房/红宝石箱/收藏箱 | `BattlePass`、`Seasons`、`DevilServices`、`PcRoomClaims`、`RubyChests`、`SharedCollectBoxes` 等账号级字典 | `FileDb` 视图（**MySQL 会话未种子**） | MySQL 账号域表/文档；需先在选角种子并纳入回彻或直写 |
-| B3 | 装备/背包交互（穿戴、分解、强化、特殊栏位等） | `Bag*.cs`、`Equipment*.cs` 等（Inventory/Equipment 关键字约 280+ 处 `_store` 调用） | 角色状态 JSON 视图（写穿/回彻） | `MySqlB3Repository` 物品/容器命令 |
+| B3 | 装备/背包交互（穿戴、卸下、分解、强化、移动、出售、购买扩容、特殊栏位等） | `Bag*.cs`、`Equipment*.cs` 等（Inventory/Equipment 关键字约 280+ 处 `_store` 调用，全部经 `CommitCharacterState`） | **已直写（2026-12-31 四批）**：提交点 `CommitB3Direct` 比对金币、装备/背包/装扮/个人仓库物品、扩容阶段并同步 `s9_character_wallets`/`s9_character_items`/`s9_character_containers`；协议处理器本身仍读写视图缓存 | 后续把协议逐条改为直接调用 B3 仓储命令（去掉视图前提）后再归档对应 CharStore 片段 |
+| B3 | 账号金库（开启/扩容、存取金币、存取物品、共享展示） | `CharStore.AccountCargo*.cs`（C305/C306/C307/C308/C19 等） | **已直写（2026-12-31 四批）**：`EnqueueAccountCargoDocument` 三处提交点成功后同步 `SyncAccountCargoAsync`（容量/仓库金币/物品/属性），写穿 `account_cargo` 文档与退出回彻继续兜底 | 迁完 `AccountCargoSnapshot` 的 7 个视图读取方后归档 `CharStore.AccountCargo*.cs` |
+| B3 | 账号材料（共享小晶块/灵魂，`AccountCubes`） | 仓库固定槽 363–374；`CharStore.AccountCubes.cs`、`StageAccountCubes` | **已直写（2026-12-31 四批）**：映射 `3033–3037/3262`→`cube`、`10100115/10100116/10099773–75/10158124`→`soul`，余额变化时 `SetAccountMaterialAsync` 写 `s9_account_materials`；选角 `BeginMySqlSessionView` 由 `accountAssets.Materials` 回播 `AccountCubes`（`account_cubes` 文档可覆盖） | 视图仍以仓库槽镜像表现余额；后续改类型化读取 |
 | B2 | 普通任务、技能学习/重置、转职/觉醒 | `GameServer.cs` 任务/技能分支（Quest 关键字 200+ 处） | 角色状态 JSON 视图（写穿/回彻） | `MySqlB2Repository` 技能/任务/成长命令 |
 | B1 | 改名 C135 | `GameServer.cs: case 135` | 显式拒绝 | B1 资格核销 + 名字保留事务 |
 
@@ -40,6 +42,15 @@
 - **选角回播**：`BuildMySqlLegacyState` 先写入当前 `dungeon_counts_day`/`dungeon_counts_week`/`prey_week`，再把 `snapshot.Counters` 中周期匹配的行写回状态字段，避免 `NormalizeDungeonCountsState` 把新一天的值误清零。
 - **奖励回执未接**：`GrantRewardAsync`（`s9_character_reward_receipts`）仍只有选角引导 6404 与测试在用，玩法内奖励仍走旧状态字段。
 - **DailyFatigue 已归档**：`CharStore.DailyFatigue.cs` → `CharStoreArchive/CharStore.DailyFatigue.cs.txt`。纯规则 `FatigueDay`/`NormalizeFatigueState` 迁入 `Persistence/FatigueRules.cs`（`CharStore.StateViews`/`ResetDailyQuests`/`ResetDiamond`/`ResetRoom` 改为 internal 供调用）；视图提交 `RefreshDailyFatigue` 留在 `Persistence/CharStore.DailyFatigueCommit.cs`，跨日通知处理器留在 `Game/Systems/GameServer.DailyFatigueRefresh.cs`；全仓库 45 个文件 88 处调用改为 `FatigueRules.*`。
+
+### 第四批（2026-12-31）：B3 背包/装备/金库/账号材料直写
+
+- **`StorageSessionB3Direct.cs`**：`CommitCharacterState` 提交点（与 B6 直写同一位置）调用 `CommitB3Direct(before, after)`，比对 `gold`、`equipment`、`inventory`、`avatar_inventory`、`personal_cargo_items`、三个 `*_expansion_stage`；有变化则在单个 UoW 内锁账号→角色后：金币走 `AdjustGoldAsync`（按目标余额补差额）、阶段走 `SetContainerStagesAsync`、四个容器走 `SyncCharacterContainerAsync` 按 `(slot,itemId)` 同步，提交返回前落库。容器目标行复用 `CharStore.GetEquipment/GetInventory/GetAvatarInventory/GetPersonalCargo`，与退出回彻同一口径，避免双份解析规则。失败只记 `DIAG mysql-session-write-failed what=b3-direct`，写穿泵与退出回彻兜底。
+- **账号金库直写**：`EnqueueAccountCargoDocument`（`ChangeAccountCargo`/`CommitAccountCargoSnapshot`/`CommitAccountCargoItems` 三处提交成功后）追加 `CommitAccountCargoDirect` → `SyncAccountCargoAsync` 写 `s9_account_assets`/`s9_account_items`；`MySqlB3Repository.SyncAccountCargoAsync` 由「仅退出回彻」变为「提交点即写」。写穿 `account_cargo` 文档与退出回彻保留兜底。
+- **账号材料（`s9_account_materials`）迁移**：`SetAccountMaterialAsync`（新增于 B3 仓储，按绝对余额写，0 余额不建行）；映射表 `StorageRuntime.AccountMaterialKind`：`3033–3037` 与金色小晶块 `3262` → `cube`，`10100115/10100116/10099773/10099774/10099775/10158124`（灵魂固定槽 369–374）→ `soul`，`fixed` 暂未产生。视图 `SaveFile` 账号级阶段检测到 `AccountCubes` 余额变化即 `CommitAccountMaterialsDirect` 直写；选角 `BeginMySqlSessionView` 用 `accountAssets.Materials` 回播 `AccountCubes`（`account_cubes` 文档可覆盖为更新值）。
+- **自测**：`session-write-through-reconcile-and-reselect` 增加 B3 直写断言（金币 25000、背包扩容阶段 2 / 个人金库阶段 3、背包物品、账号金库容量 24/金币 150000/物品/属性、材料 `cube 3033=120` 与 `soul 10099775=7`）与重选读回断言；隔离套件 b0 10 / b1 11 / b2b3 9 / b4b6 8 全过（含城镇突发帧回归）。
+
+
 
 ## 3. 归档规则（CharStoreArchive）
 

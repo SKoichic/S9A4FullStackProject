@@ -158,6 +158,10 @@ public sealed partial class CharStore
             db.AccountCargoItems[account] = cargo.ToJsonString();
             if (!string.IsNullOrEmpty(snapshot.AdventureGroup.Name))
                 db.AdventureGroups[account] = snapshot.AdventureGroup.Name!;
+            // B3 账号材料（s9_account_materials）→ 视图共享晶块/灵魂余额；
+            // 写穿文档（account_cubes）若存在会在 ApplyMySqlSessionDocuments 中覆盖为更新值。
+            if (AccountCubesFromMaterials(accountAssets.Materials) is { } seededCubes)
+                db.AccountCubes[account] = seededCubes;
 
             _file = db;
             _mySqlViewActive = true;
@@ -312,6 +316,26 @@ public sealed partial class CharStore
     }
 
     private static int ClampCera(long value) => (int)Math.Clamp(value, 0L, int.MaxValue);
+
+    // s9_account_materials 的 cube/soul 行 → AccountCubes 余额数组（无相关行返回 null）。
+    private static long[]? AccountCubesFromMaterials(IReadOnlyList<MySqlAccountMaterial>? materials)
+    {
+        if (materials == null || materials.Count == 0) return null;
+        int[] items = AccountCubeItemIds;
+        var cubes = new long[items.Length];
+        bool any = false;
+        foreach (MySqlAccountMaterial material in materials)
+        {
+            for (int i = 0; i < items.Length; i++)
+            {
+                if ((uint)items[i] != material.MaterialId || StorageRuntime.AccountMaterialKind(material.MaterialId)
+                    != material.MaterialKind) continue;
+                cubes[i] = Math.Max(0, material.Quantity);
+                any = true;
+            }
+        }
+        return any ? cubes : null;
+    }
 
     private string BuildMySqlLegacyState(MySqlCharacter character, MySqlSessionSnapshot? snapshot, long gold, int cera)
     {

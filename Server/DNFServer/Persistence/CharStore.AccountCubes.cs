@@ -14,6 +14,9 @@ public sealed partial class CharStore
     // part; a legacy material-tab gold cube remains at its original address.
     internal static int AccountCubesCubeCount => CubeItems.Length;
 
+    // B3 账号材料映射（StorageSessionB3Direct.AccountMaterialKind）用的固定物品表。
+    internal static int[] AccountCubeItemIds => CubeItems;
+
     private static readonly int[] CubeItems =
         [3033,3034,3035,3036,3037,GoldCube,10100115,10100116,10099773,10099774,10099775,10158124];
     private const int FirstCubeSlot=363;

@@ -18,6 +18,8 @@ public sealed partial class CharStore {
  private void EnqueueAccountCargoDocument(string account){
   if(!_mySqlViewActive || _mySqlStateSink == null) return;
   _mySqlStateSink.EnqueueAccountDocument(account, StorageRuntime.AccountCargoDocumentKey, AccountCargoSnapshot(account).ToJsonString());
+  // B3 直写：账号金库容量/仓库金币/物品/属性在提交返回前同步 s9_account_assets/s9_account_items。
+  _mySqlStateSink.CommitAccountCargoDirect(account, MySqlViewAccountCargoSnapshot(account));
  }
  public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
  private CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){

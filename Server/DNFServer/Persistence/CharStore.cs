@@ -326,13 +326,21 @@ public sealed partial class CharStore
 				{
 					StageAccountCera(next);
 					StageAccountCubes(next);
+					string? cubeAccount = _file.Accounts.Count > 0 ? _file.Accounts[0].Id : null;
+					long[]? previousCubes = null;
+					if (cubeAccount != null) _file.AccountCubes.TryGetValue(cubeAccount, out previousCubes);
 					_file = next;
 					// Account-scoped view state (shared cube balances) is written
 					// through as a MySQL account document, coalesced by the pump.
-					if (_mySqlStateSink != null && _file.Accounts.Count > 0 &&
-						_file.AccountCubes.TryGetValue(_file.Accounts[0].Id, out var cubes) && cubes != null)
-						_mySqlStateSink.EnqueueAccountDocument(_file.Accounts[0].Id,
+					if (_mySqlStateSink != null && cubeAccount != null &&
+						_file.AccountCubes.TryGetValue(cubeAccount, out var cubes) && cubes != null)
+					{
+						_mySqlStateSink.EnqueueAccountDocument(cubeAccount,
 							StorageRuntime.AccountCubesDocumentKey, JsonSerializer.Serialize(cubes));
+						// B3 直写：晶块/灵魂余额变化时同步 s9_account_materials。
+						if (previousCubes == null || !previousCubes.AsSpan().SequenceEqual(cubes))
+							_mySqlStateSink.CommitAccountMaterialsDirect(cubeAccount, cubes);
+					}
 				}
 			}
 			return;

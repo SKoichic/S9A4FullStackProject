@@ -567,6 +567,53 @@ internal static partial class MySqlB3Repository
 			.ConfigureAwait(false);
 	}
 
+	// 绝对写入口：把账号级材料（小晶块/灵魂，AccountCubes 镜像）按当前余额落到
+	// s9_account_materials。0 余额不建行，已有行改为 0 时保留行并更新修订。
+	internal static async Task SetAccountMaterialAsync(
+		MySqlUnitOfWork unitOfWork, string accountId, string materialKind, uint materialId, long quantity,
+		CancellationToken cancellationToken = default)
+	{
+		if (unitOfWork == null)
+			throw new ArgumentNullException(nameof(unitOfWork));
+		accountId = MySqlIdentityRules.AccountId(accountId);
+		if (materialKind is not ("cube" or "soul" or "fixed"))
+			throw Error("material_kind_invalid", "Account material kind is not supported.");
+		if (materialId == 0)
+			throw new ArgumentOutOfRangeException(nameof(materialId));
+		if (quantity < 0)
+			throw new ArgumentOutOfRangeException(nameof(quantity));
+		await LockActiveAccountAsync(unitOfWork, accountId, cancellationToken).ConfigureAwait(false);
+		MySqlAccountMaterial material = await LockAccountMaterialAsync(unitOfWork, accountId, materialKind, materialId,
+			cancellationToken).ConfigureAwait(false);
+		if (material == null)
+		{
+			if (quantity == 0) return;
+			await unitOfWork.ExecuteAsync(
+				"INSERT INTO `s9_account_materials` (`account_id`, `material_kind`, `material_id`, `quantity`, "
+				+ "`revision`, `updated_at_utc`) VALUES (@account, @kind, @material, @quantity, 1, UTC_TIMESTAMP(6))",
+				parameters =>
+				{
+					parameters.AddWithValue("@account", accountId);
+					parameters.AddWithValue("@kind", materialKind);
+					parameters.AddWithValue("@material", materialId);
+					parameters.AddWithValue("@quantity", quantity);
+				}, cancellationToken).ConfigureAwait(false);
+		}
+		else if (material.Quantity != quantity)
+		{
+			await unitOfWork.ExecuteAsync(
+				"UPDATE `s9_account_materials` SET `quantity` = @quantity, `revision` = `revision` + 1, "
+				+ "`updated_at_utc` = UTC_TIMESTAMP(6) WHERE `account_id` = @account AND `material_kind` = @kind "
+				+ "AND `material_id` = @material", parameters =>
+				{
+					parameters.AddWithValue("@quantity", quantity);
+					parameters.AddWithValue("@account", accountId);
+					parameters.AddWithValue("@kind", materialKind);
+					parameters.AddWithValue("@material", materialId);
+				}, cancellationToken).ConfigureAwait(false);
+		}
+	}
+
 	public static async Task<MySqlPremiumContract> SetPremiumContractAsync(
 		MySqlUnitOfWork unitOfWork, string accountId, int contractType, DateTime? expiresAtUtc,
 		CancellationToken cancellationToken = default)

@@ -616,6 +616,15 @@ internal static class MySqlB4B5B6Commands
 		Assert(cargoJson != null
 			&& System.Text.Json.Nodes.JsonNode.Parse(cargoJson)?["Gold"]?.GetValue<long>() == 150000,
 			"write-through persists the account cargo document for crash recovery");
+		var cargoExit = new StorageRuntime.MySqlAccountCargoExit(24, 150000,
+			new[] { new MySqlContainerRow(0, cargoItemId, 3) },
+			new Dictionary<int, string> { [0] = "{\"unsealed\":true}" });
+		runtime.CommitAccountCargoDirect(account, cargoExit);
+		var directCargoAssets = await MySqlB3Repository.LoadAccountAssetsAsync(runtime.Factory, account)
+			.ConfigureAwait(false);
+		Assert(directCargoAssets.Assets.CargoCapacity == 24 && directCargoAssets.Assets.CargoGold == 150000
+			&& directCargoAssets.CargoItems.Any(i => i.SlotIndex == 0 && i.ItemId == cargoItemId && i.Quantity == 3),
+			"B3 direct write commits account cargo capacity, gold and items before exit");
 
 		// B6 direct write: fatigue and the duel record reach their MySQL rows at
 		// commit time, before exit, and the tutorial flag commits on its own.
@@ -626,6 +635,20 @@ internal static class MySqlB4B5B6Commands
 			.LoadDuelRecordAsync(runtime.Factory, account, id).ConfigureAwait(false);
 		Assert(directFatigue.Fatigue == 100, "B6 direct write commits fatigue before exit");
 		Assert(directDuel.Wins == 7, "B6 direct write commits the duel record before exit");
+
+		// B3 direct write: gold, inventory items and expansion stages reach their
+		// MySQL rows at commit time, before exit reconcile runs.
+		runtime.CommitB3Direct(account, id, CharStore.NewState(0, 1, 1), finalStateJson);
+		var directAssets = await MySqlB3Repository.LoadCharacterAssetsAsync(runtime.Factory, account, id)
+			.ConfigureAwait(false);
+		Assert(directAssets.Wallets.TryGetValue(MySqlB3Repository.CurrencyGold, out var directGold)
+			&& directGold.Balance == 25000, "B3 direct write commits the character gold before exit");
+		Assert(directAssets.Containers.InventoryExpansionStage == 2
+			&& directAssets.Containers.PersonalCargoExpansionStage == 3,
+			"B3 direct write commits the bag and cargo expansion stages before exit");
+		Assert(directAssets.Items.Any(i => i.Container == MySqlB3Repository.ContainerInventory
+			&& i.ItemId == boughtItemId && i.Quantity == boughtItemCount),
+			"B3 direct write commits inventory items before exit");
 		Assert(await runtime.SetAccountTutorialFlagAsync(account, "3").ConfigureAwait(false),
 			"tutorial flag direct write applies the flag");
 		var directFlags = await MySqlB6Repository
@@ -653,12 +676,21 @@ internal static class MySqlB4B5B6Commands
 			&& c.PeriodKey == CharStore.PreyWeek(counterNow) && c.Used == 3),
 			"B6 counter map writes raid weekly counters with the Saturday prey-week key");
 
+		// B3 account materials: shared cube/soul balances map onto s9_account_materials.
+		var cubeBalances = new long[CharStore.AccountCubesCubeCount];
+		cubeBalances[0] = 120;
+		cubeBalances[10] = 7;
+		runtime.CommitAccountMaterialsDirect(account, cubeBalances);
+		var materialAssets = await MySqlB3Repository.LoadAccountAssetsAsync(runtime.Factory, account)
+			.ConfigureAwait(false);
+		Assert(materialAssets.Materials.Any(m => m.MaterialKind == "cube" && m.MaterialId == 3033 && m.Quantity == 120),
+			"account materials direct write stores cube balances in s9_account_materials");
+		Assert(materialAssets.Materials.Any(m => m.MaterialKind == "soul" && m.MaterialId == 10099775 && m.Quantity == 7),
+			"account materials direct write maps soul balances to the soul kind");
+
 		// Exit reconcile: the final view is authoritative, structured domains
 		// absorb it and the temporary session_state document is cleaned up.
-		await runtime.ReconcileSessionExitAsync(snapshot, final, null,
-			new StorageRuntime.MySqlAccountCargoExit(24, 150000,
-				new[] { new MySqlContainerRow(0, cargoItemId, 3) },
-				new Dictionary<int, string> { [0] = "{\"unsealed\":true}" })).ConfigureAwait(false);
+		await runtime.ReconcileSessionExitAsync(snapshot, final, null, cargoExit).ConfigureAwait(false);
 		Assert(await runtime.LoadSessionStateAsync(account, id).ConfigureAwait(false) == null,
 			"exit reconcile deletes the temporary session_state document");
 
@@ -692,6 +724,11 @@ internal static class MySqlB4B5B6Commands
 			Assert(restored.Counters.Any(c => c.CounterKey == "oculus_daily" && c.Used == 2)
 				&& restored.Counters.Any(c => c.CounterKey == "prey_weekly" && c.Used == 3),
 				"re-select keeps the mapped dungeon counters");
+			var restoredMaterialAssets = await MySqlB3Repository.LoadAccountAssetsAsync(restarted.Factory, account)
+				.ConfigureAwait(false);
+			Assert(restoredMaterialAssets.Materials.Any(m => m.MaterialKind == "soul"
+				&& m.MaterialId == 10099775 && m.Quantity == 7),
+				"re-select keeps the account materials rows");
 		}
 	}
 
